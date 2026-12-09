@@ -12,6 +12,7 @@ const c172s: AircraftProfile = {
   maxRampWeight: 2558,
   maxTakeoffWeight: 2550,
   maxLandingWeight: 2550,
+  stations: [],
 };
 
 describe('resolveWeightLimits', () => {
@@ -40,6 +41,7 @@ describe('resolveWeightLimits', () => {
       maxRampWeight: 652,
       maxTakeoffWeight: 650,
       maxLandingWeight: 620,
+      stations: [],
     };
     expect(resolveWeightLimits(metric)).toEqual({
       maxRampWeight: 652,

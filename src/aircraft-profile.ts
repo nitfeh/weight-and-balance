@@ -1,4 +1,4 @@
-import type { AircraftProfile } from './schemas.js';
+import type { AircraftProfile } from './schemas/aircraft-profile.js';
 
 /** The four maximum weights, with every limit present. */
 export interface WeightLimits {

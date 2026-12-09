@@ -1,0 +1,46 @@
+import { z } from 'zod';
+import { weightSchema } from './weight.js';
+
+const stationFields = {
+  id: z.string().min(1),
+  arm: z.number(),
+  maxWeight: weightSchema.optional(),
+};
+
+/** A single seat. */
+export const seatStationSchema = z.strictObject({
+  type: z.literal('seat'),
+  ...stationFields,
+});
+export type SeatStation = z.infer<typeof seatStationSchema>;
+
+/** A row of seats at one arm. Its maximum weight is for the whole row. */
+export const seatRowStationSchema = z.strictObject({
+  type: z.literal('seatRow'),
+  ...stationFields,
+  seats: z.number().int().positive(),
+});
+export type SeatRowStation = z.infer<typeof seatRowStationSchema>;
+
+/** A cargo or baggage area. */
+export const cargoStationSchema = z.strictObject({
+  type: z.literal('cargo'),
+  ...stationFields,
+});
+export type CargoStation = z.infer<typeof cargoStationSchema>;
+
+/** An item carried on the aircraft, such as oil or a survival kit. */
+export const aircraftItemStationSchema = z.strictObject({
+  type: z.literal('aircraftItem'),
+  ...stationFields,
+});
+export type AircraftItemStation = z.infer<typeof aircraftItemStationSchema>;
+
+/** A place a load goes, at an arm from the datum, positive aft. */
+export const stationSchema = z.discriminatedUnion('type', [
+  seatStationSchema,
+  seatRowStationSchema,
+  cargoStationSchema,
+  aircraftItemStationSchema,
+]);
+export type Station = z.infer<typeof stationSchema>;

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   aircraftProfileSchema,
   type AircraftProfile,
-} from '../weight-and-balance.js';
+  type Station,
+} from '../../weight-and-balance.js';
 
 const c172s: AircraftProfile = {
   weightUnit: 'lb',
@@ -12,11 +13,20 @@ const c172s: AircraftProfile = {
   maxRampWeight: 2558,
   maxTakeoffWeight: 2550,
   maxLandingWeight: 2550,
+  stations: [],
 };
+
+const seat: Station = { type: 'seat', id: 'pilot', arm: 37, maxWeight: 300 };
+const cargo: Station = { type: 'cargo', id: 'baggage', arm: 95 };
 
 describe('aircraftProfileSchema', () => {
   it('accepts a complete profile', () => {
     expect(aircraftProfileSchema.parse(c172s)).toEqual(c172s);
+  });
+
+  it('accepts a profile with stations', () => {
+    const profile = { ...c172s, stations: [seat, cargo] };
+    expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
   });
 
   it('accepts a negative arm', () => {
@@ -31,6 +41,7 @@ describe('aircraftProfileSchema', () => {
     ['an infinite arm', { basicEmptyArm: Number.POSITIVE_INFINITY }],
     ['an unknown unit', { weightUnit: 'stone' }],
     ['a misspelled key', { maxZeroFuelWieght: 2400 }],
+    ['an invalid station', { stations: [{ ...seat, arm: Number.NaN }] }],
   ])('rejects %s', (_, change) => {
     const profile = { ...c172s, ...change };
     expect(aircraftProfileSchema.safeParse(profile).success).toBe(false);
@@ -39,6 +50,12 @@ describe('aircraftProfileSchema', () => {
   it('rejects a profile missing a required limit', () => {
     const profile: Partial<AircraftProfile> = { ...c172s };
     delete profile.maxLandingWeight;
+    expect(aircraftProfileSchema.safeParse(profile).success).toBe(false);
+  });
+
+  it('rejects a profile missing its stations', () => {
+    const profile: Partial<AircraftProfile> = { ...c172s };
+    delete profile.stations;
     expect(aircraftProfileSchema.safeParse(profile).success).toBe(false);
   });
 });
