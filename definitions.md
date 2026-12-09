@@ -54,6 +54,7 @@ In this package: basic empty weight plus every station's `fixedWeight`.
 **Basic operating index** (p. G‑2). "The moment of the airplane at its basic operating weight divided by the appropriate reduction factor."
 
 **Payload** (GAMA, p. G‑4). "The weight of occupants, cargo, and baggage."
+In this package, a `Load` is a person or an object at a station. `countPersons` counts the person loads, crew included.
 
 **Useful load** (GAMA, p. G‑5). "The difference between takeoff weight, or ramp weight if applicable, and basic empty weight."
 
