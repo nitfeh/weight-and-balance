@@ -1,4 +1,5 @@
 import { z } from 'zod';
+
 import { weightSchema } from './weight.js';
 
 const stationFields = {

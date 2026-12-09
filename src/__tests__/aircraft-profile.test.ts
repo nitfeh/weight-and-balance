@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
+
 import {
+  type AircraftProfile,
   findBasicOperatingWeight,
   findEmptyWeight,
   resolveWeightLimits,
-  type AircraftProfile,
 } from '../weight-and-balance.js';
 
 // The envelopes in this file are ours: a single limit point on each line

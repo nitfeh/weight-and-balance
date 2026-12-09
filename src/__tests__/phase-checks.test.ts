@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
+
 import {
-  checkLoadingPhases,
-  findLoadingPhases,
   type AircraftProfile,
   type Loading,
+  checkLoadingPhases,
+  findLoadingPhases,
 } from '../weight-and-balance.js';
 
 describe('checkLoadingPhases', () => {

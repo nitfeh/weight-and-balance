@@ -1,4 +1,5 @@
 import { z } from 'zod';
+
 import { weightSchema } from './weight.js';
 
 /** A fuel tank at a fixed arm. `capacity` is all the fuel it holds; `unusableFuel` is the part of it already in basic empty weight. */

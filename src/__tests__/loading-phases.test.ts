@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
+
 import {
-  findLoadingPhases,
   type AircraftProfile,
   type Loading,
+  findLoadingPhases,
 } from '../weight-and-balance.js';
 
 // FAA-H-8083-1B, Fig. 6-6 (p. 6-4). Arms come from the index tables: front

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
+
 import {
-  aircraftProfileSchema,
   type AircraftProfile,
   type Station,
+  aircraftProfileSchema,
 } from '../../weight-and-balance.js';
 
 // The envelope is ours: one limit point on each line only fills the profile.

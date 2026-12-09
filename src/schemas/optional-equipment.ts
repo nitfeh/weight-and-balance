@@ -1,4 +1,5 @@
 import { z } from 'zod';
+
 import { weightSchema } from './weight.js';
 
 /** An item that can be installed or removed. `inBasicEmptyWeight` says whether basic empty weight was found with it installed. */

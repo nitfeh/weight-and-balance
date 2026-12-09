@@ -1,10 +1,10 @@
 import { resolveWeightLimits } from './aircraft-profile.js';
 import {
+  type EnvelopeCheck,
   checkCgEnvelope,
   findCgMargins,
   findEnvelopeMaxWeight,
   findEnvelopeStatus,
-  type EnvelopeCheck,
 } from './cg-envelope.js';
 import type { LoadingPhase, LoadingPhases } from './loading-phases.js';
 import type { AircraftProfile } from './schemas/aircraft-profile.js';

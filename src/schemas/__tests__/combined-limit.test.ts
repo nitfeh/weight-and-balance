@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+
 import {
-  combinedLimitSchema,
   type CombinedLimit,
+  combinedLimitSchema,
 } from '../../weight-and-balance.js';
 
 // FAA-H-8083-1B, Fig. 5-1: maximum baggage 160 lb across areas A and B.

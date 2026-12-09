@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
+
 import {
-  checkStationWeights,
   type AircraftProfile,
   type Load,
+  checkStationWeights,
 } from '../weight-and-balance.js';
 
 describe('checkStationWeights', () => {

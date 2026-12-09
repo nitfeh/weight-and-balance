@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
+
 import {
+  type AircraftProfile,
+  type CgEnvelope,
   checkCgEnvelope,
   checkCgEnvelopes,
   findCgLimits,
   findCgMargins,
   findEnvelopeMaxWeight,
   findEnvelopeStatus,
-  type AircraftProfile,
-  type CgEnvelope,
 } from '../weight-and-balance.js';
 
 // FAA-H-8083-1B, Fig. 5-1 (p. 5-2): CG range (+40.9) to (+46.0) at 3,100 lb,

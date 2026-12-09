@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
+
 import {
-  countPersons,
-  findLoadProblems,
   type AircraftProfile,
   type Load,
+  countPersons,
+  findLoadProblems,
 } from '../weight-and-balance.js';
 
 // Baggage areas A (+97) and B (+116) are from FAA-H-8083-1B, Fig. 5-1. The

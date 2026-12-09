@@ -1,4 +1,5 @@
 import { z } from 'zod';
+
 import { weightSchema } from './weight.js';
 
 /** A point on a CG limit line: the limiting arm at a weight. */
