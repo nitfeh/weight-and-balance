@@ -77,7 +77,8 @@ describe('findLoadingPhases', () => {
 
     // The text gives the takeoff CG as 113.6 (p. 6-4).
     it('finds the CG arm in every phase', () => {
-      for (const phase of Object.values(phases)) {
+      const { zeroFuel, ramp, takeoff, landing } = phases;
+      for (const phase of [zeroFuel, ramp, takeoff, landing]) {
         expect(phase.arm).toBe(phase.moment / phase.weight);
       }
       expect(phases.takeoff.arm.toFixed(1)).toBe('113.6');
