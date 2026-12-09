@@ -14,6 +14,7 @@ const c172s: AircraftProfile = {
   maxTakeoffWeight: 2550,
   maxLandingWeight: 2550,
   stations: [],
+  fuelTanks: [],
 };
 
 describe('resolveWeightLimits', () => {
@@ -43,6 +44,7 @@ describe('resolveWeightLimits', () => {
       maxTakeoffWeight: 650,
       maxLandingWeight: 620,
       stations: [],
+      fuelTanks: [],
     };
     expect(resolveWeightLimits(metric)).toEqual({
       maxRampWeight: 652,
@@ -64,6 +66,7 @@ const c182: AircraftProfile = {
   maxTakeoffWeight: 2950,
   maxLandingWeight: 2950,
   stations: [],
+  fuelTanks: [],
   optionalEquipment: [
     { id: 'old-radio', weight: 12.2, arm: 15.8, inBasicEmptyWeight: true },
     { id: 'power-supply', weight: 9.2, arm: 95, inBasicEmptyWeight: true },
@@ -141,6 +144,7 @@ describe('findEmptyWeight', () => {
       maxTakeoffWeight: 650,
       maxLandingWeight: 620,
       stations: [],
+      fuelTanks: [],
       optionalEquipment: [
         { id: 'pedals', weight: 2, arm: -900, inBasicEmptyWeight: true },
         { id: 'pod', weight: 10, arm: 1200, inBasicEmptyWeight: false },

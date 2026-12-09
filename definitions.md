@@ -85,8 +85,10 @@ In this package: `maxZeroFuelWeight`. When a profile has none, this package uses
 ## Fuel and oil
 
 **Usable fuel** (GAMA, p. G‑5). "The fuel available for flight planning."
+In this package, each of the profile's `fuelTanks` has a `capacity` and an `unusableFuel`; its usable fuel is `capacity − unusableFuel`. A `FuelLoad` says whether its weight is usable fuel or total fuel. `resolveUsableFuel` returns the usable fuel of each load.
 
 **Unusable fuel** (GAMA, p. G‑5). "The fuel remaining after a test has been completed in accordance with governmental regulations."
+In this package: a tank's `unusableFuel`, the part of its capacity already in basic empty weight. It is subtracted from a fuel load given as total fuel, and `resolveUsableFuel` reports the amount taken off.
 
 **Residual fuel** (p. G‑4). "The fuel that remains trapped in the system after draining the fuel from the aircraft with the aircraft in level flight attitude. The weight of this residual fuel is counted as part of the empty weight of the aircraft."
 

@@ -24,6 +24,7 @@ const profile: AircraftProfile = {
     { type: 'aircraftItem', id: 'survival-kit', arm: 95 },
     { type: 'cargo', id: 'tool-box', arm: 120, fixedWeight: 25 },
   ],
+  fuelTanks: [],
 };
 
 const person = (stationId: string, weight = 170): Load => ({

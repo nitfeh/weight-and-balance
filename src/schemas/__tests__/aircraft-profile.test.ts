@@ -14,6 +14,7 @@ const c172s: AircraftProfile = {
   maxTakeoffWeight: 2550,
   maxLandingWeight: 2550,
   stations: [],
+  fuelTanks: [],
 };
 
 const seat: Station = { type: 'seat', id: 'pilot', arm: 37, maxWeight: 300 };
@@ -66,6 +67,18 @@ describe('aircraftProfileSchema', () => {
     expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
   });
 
+  it('accepts a profile with fuel tanks', () => {
+    // FAA-H-8083-1B, Fig. 6-1 (p. 6-2): two wing tanks at +61.0.
+    const profile: AircraftProfile = {
+      ...c172s,
+      fuelTanks: [
+        { id: 'left', arm: 61, capacity: 630, unusableFuel: 12 },
+        { id: 'right', arm: 61, capacity: 630, unusableFuel: 12 },
+      ],
+    };
+    expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+  });
+
   it('accepts a profile with no combined limits', () => {
     expect(aircraftProfileSchema.safeParse(c172s).success).toBe(true);
   });
@@ -91,6 +104,10 @@ describe('aircraftProfileSchema', () => {
       'invalid optional equipment',
       { optionalEquipment: [{ id: 'elt', weight: 0, arm: 135 }] },
     ],
+    [
+      'an invalid fuel tank',
+      { fuelTanks: [{ id: 'left', arm: 61, capacity: 12, unusableFuel: 12 }] },
+    ],
   ])('rejects %s', (_, change) => {
     const profile = { ...c172s, ...change };
     expect(aircraftProfileSchema.safeParse(profile).success).toBe(false);
@@ -105,6 +122,12 @@ describe('aircraftProfileSchema', () => {
   it('rejects a profile missing its stations', () => {
     const profile: Partial<AircraftProfile> = { ...c172s };
     delete profile.stations;
+    expect(aircraftProfileSchema.safeParse(profile).success).toBe(false);
+  });
+
+  it('rejects a profile missing its fuel tanks', () => {
+    const profile: Partial<AircraftProfile> = { ...c172s };
+    delete profile.fuelTanks;
     expect(aircraftProfileSchema.safeParse(profile).success).toBe(false);
   });
 });
