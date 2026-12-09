@@ -1,0 +1,95 @@
+# One workflow: a tag or release made with GITHUB_TOKEN doesn't trigger other workflows.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.bump.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Tag a raised version
+        id: bump
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          now=$(node -p "require('./package.json').version")
+          if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "No earlier main to compare with; nothing to release."
+            exit 0
+          fi
+          before=$(git show "$BEFORE:package.json" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).version")
+          highest=$(printf '%s\n%s\n' "$before" "$now" | sort -V | tail -n 1)
+          if [ "$now" = "$before" ] || [ "$highest" != "$now" ]; then
+            echo "Version $now is not above $before; nothing to release."
+            exit 0
+          fi
+          tag="v$now"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "$tag already exists; nothing to release."
+            exit 0
+          fi
+          git tag "$tag" "$GITHUB_SHA"
+          git push origin "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: tag
+    if: needs.tag.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Release the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "$TAG"
+
+  publish:
+    needs: [tag, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+          registry-url: 'https://registry.npmjs.org'
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Publish to npm
+        run: |
+          spec="$(node -p "require('./package.json').name")@$(node -p "require('./package.json').version")"
+          echo "Publishing $spec straight to npm, not staged."
+          npm publish --provenance --access public
+      - name: Check the version is live
+        run: |
+          spec="$(node -p "require('./package.json').name")@$(node -p "require('./package.json').version")"
+          for attempt in $(seq 1 40); do
+            if npm view "$spec" version --prefer-online >/dev/null 2>&1; then
+              echo "$spec is live on npm."
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "$spec is not live on npm after 10 minutes. Look for it under Staged Packages on npmjs.com."
+          exit 1
