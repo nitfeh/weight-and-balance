@@ -1,0 +1,138 @@
+# Definitions
+
+Weight and balance terms this package uses, quoted from the glossary of the [FAA Aircraft Weight and Balance Handbook, FAA-H-8083-1B](https://www.faa.gov/sites/faa.gov/files/2023-09/Weight_Balance_Handbook.pdf) (2016). Each entry gives the glossary page. GAMA marks a term from GAMA Specification No. 1, the standard format most aircraft certificated under 14 CFR part 23 use (p. G‑1).
+
+The FAA warns that empty-weight terms differ between manuals, partly because of the rule an aircraft was certificated under. Under the older CAR part 3, empty weight includes only undrainable oil; under 14 CFR part 23 it includes full oil (p. G‑1). Check which empty weight a profile's manual gives.
+
+This package says "weight" throughout. ICAO calls the same thing "mass".
+
+## Position and moment
+
+**Reference datum** (GAMA, p. G‑4). "An imaginary vertical plane from which all horizontal distances are measured for balance purposes."
+
+**Datum** (p. G‑2). "An imaginary vertical plane or line from which all measurements of arms are taken. The datum is established by the manufacturer. Once the datum has been selected, all moment arms and the location of CG range are measured from this point."
+
+**Arm** (GAMA, p. G‑1). "The horizontal distance from the reference datum to the CG of an item. The algebraic sign is plus (+) if measured aft of the datum or to the right side of the center line when considering a lateral calculation. The algebraic sign is minus (–) if measured forward of the datum or the left side of the center line when considering a lateral calculation."
+In this package: `arm`, `basicEmptyArm`.
+
+**Station** (GAMA, p. G‑5). "A location along the airplane fuselage usually given in terms of distance from the reference datum."
+In this package, a `Station` is a place a load goes: a seat, a row of seats, a cargo area or an aircraft item, each at an arm.
+
+**Structural station** (p. G‑5). "A location in the aircraft, such as a bulkhead, that is identified by a number designating its distance in inches or percent MAC from the datum. The datum is, therefore, identified as station zero. The stations and arms are identical. An item located at station +50 would have an arm of 50 inches."
+
+**Centroid** (p. G‑2). "The distance in inches aft of the datum of the center of a compartment or a fuel tank for weight and balance purposes."
+
+**Moment** (GAMA, p. G‑4). "The product of the weight of an item multiplied by its arm. (Moment divided by a constant is used to simplify balance calculations by reducing the number of digits; see reduction factor.)"
+
+**Reduction factor** (p. G‑4). "A number, usually 100 or 1,000, by which a moment is divided to produce a smaller number that is less likely to cause mathematical errors when computing the center of gravity."
+
+**Moment index** (p. G‑4). "The moment (weight times arm) divided by a reduction factor."
+
+**Center of gravity (CG)** (GAMA, p. G‑2). "The point at which an airplane would balance if suspended. Its distance from the reference datum is determined by dividing the total moment by the total weight of the airplane. It is the mass center of the aircraft, or the theoretical point at which the entire weight of the aircraft is assumed to be concentrated. It may be expressed in percent of MAC (mean aerodynamic cord [sic]) or in inches from the reference datum."
+
+**CG arm** (GAMA, p. G‑2). "The arm obtained by adding the airplane's individual moments and dividing the sum by the total weight."
+
+**Butt (or buttock) line zero** (p. G‑2). "A line through the symmetrical center of an aircraft from nose to tail. It serves as the datum for measuring the arms used to determine the lateral CG. Lateral moments that cause the aircraft to rotate clockwise are positive (+), and those that cause it to rotate counterclockwise are negative (–)."
+
+**Lateral offset moment** (p. G‑3). "The moment, in pound inches, of a force that tends to rotate a helicopter about its longitudinal axis. The lateral offset moment is the product of the weight of the object and its distance from butt line zero. Lateral offset moments that tend to rotate the aircraft clockwise are positive, and those that tend to rotate it counterclockwise are negative."
+
+## Weights
+
+**Empty weight** (p. G‑2). "The weight of the airframe, engines, all permanently installed equipment, and unusable fuel. Depending upon the part of the federal regulations under which the aircraft was certificated, either the undrainable oil or full reservoir of oil is included."
+
+**Standard empty weight** (GAMA, p. G‑4). "The weight of a standard airplane including unusable fuel, full operating fluids, and full oil."
+
+**Basic empty weight** (GAMA, p. G‑2). "Standard empty weight plus optional equipment."
+In this package: `basicEmptyWeight`.
+
+**Basic operating weight (BOW)** (p. G‑2). "The empty weight of the aircraft plus the weight of the required crew, their baggage, and other standard items, such as meals and potable water."
+
+**Basic operating index** (p. G‑2). "The moment of the airplane at its basic operating weight divided by the appropriate reduction factor."
+
+**Payload** (GAMA, p. G‑4). "The weight of occupants, cargo, and baggage."
+
+**Useful load** (GAMA, p. G‑5). "The difference between takeoff weight, or ramp weight if applicable, and basic empty weight."
+
+**Zero fuel weight** (p. G‑5). "The weight of an aircraft without fuel."
+
+**Ramp weight** (p. G‑4). "The zero fuel weight plus all of the usable fuel on board."
+
+**Takeoff weight** (p. G‑5). "The weight of an aircraft just before beginning the takeoff roll. It is the ramp weight minus the weight of the fuel burned during start and taxi."
+
+**Landing weight** (p. G‑3). "The takeoff weight of an aircraft minus the fuel burned and/or dumped en route."
+
+## Weight limits
+
+**Maximum ramp weight** (GAMA, p. G‑3). "The maximum weight approved for ground maneuver. It includes weight of start, taxi, and runup fuel."
+In this package: `maxRampWeight`.
+
+**Maximum taxi weight** (p. G‑4). "The maximum weight approved for ground maneuvers. This is the same as maximum ramp weight."
+
+**Maximum takeoff weight** (GAMA, p. G‑3). "The maximum weight approved for the start of the takeoff run."
+In this package: `maxTakeoffWeight`.
+
+**Maximum landing weight** (GAMA, p. G‑3). "The maximum weight approved for the landing touchdown."
+In this package: `maxLandingWeight`.
+
+**Maximum zero fuel weight** (p. G‑4). "The maximum authorized weight of an aircraft without fuel. This is the total weight for a particular flight minus the fuel. It includes the aircraft and everything that is carried on the flight except the weight of the fuel."
+In this package: `maxZeroFuelWeight`. When a profile has none, this package uses maximum takeoff weight.
+
+## Fuel and oil
+
+**Usable fuel** (GAMA, p. G‑5). "The fuel available for flight planning."
+
+**Unusable fuel** (GAMA, p. G‑5). "The fuel remaining after a test has been completed in accordance with governmental regulations."
+
+**Residual fuel** (p. G‑4). "The fuel that remains trapped in the system after draining the fuel from the aircraft with the aircraft in level flight attitude. The weight of this residual fuel is counted as part of the empty weight of the aircraft."
+
+**Undrainable oil** (p. G‑5). "The oil that does not drain from an engine lubricating system when the aircraft is in the normal ground attitude and the drain valve is left open. The weight of the undrainable oil is part of the empty weight of the aircraft."
+
+## CG limits and envelopes
+
+**CG limits** (GAMA, p. G‑2). "The extreme CG locations within which the aircraft must be operated at a given weight. These limits are indicated on pertinent FAA aircraft type certificate data sheets, specifications, or weight and balance records."
+
+**CG limits envelope** (p. G‑2). "An enclosed area on a graph of the airplane loaded weight and the CG location. If lines drawn from the weight and CG cross within this envelope, the airplane is properly loaded."
+
+**CG moment envelope** (p. G‑2). "An enclosed area on a graph of the airplane loaded weight and loaded moment. If lines drawn from the weight and loaded moment cross within this envelope, the airplane is properly loaded."
+
+**Empty weight center of gravity (EWCG)** (p. G‑3). "This is the center of gravity of the aircraft in the empty condition, containing only the items specified in the aircraft empty weight. This CG is an essential part of the weight and balance record of the aircraft."
+
+**Empty weight center of gravity range** (p. G‑3). "The distance between the allowable forward and aft empty-weight CG limits."
+
+**Adverse loaded CG check** (p. G‑1). "A weight and balance check to determine that no condition of legal loading of an aircraft can move the CG outside of its allowable limits."
+
+**Curtailment** (p. G‑2). "An operator created and FAA-approved operational loading envelope that is more restrictive than the manufacturer's CG envelope. It ensures that the aircraft will be operated within limits during all phases of flight. Curtailment typically accounts for, but is not limited to, in-flight movement of passengers and crew, service equipment, cargo variation, seating variation, etc."
+
+## Categories
+
+**Normal category** (p. G‑4). "A category of aircraft certificated under 14 CFR part 23 and CAR part 3 that allows the maximum weight and CG range while restricting the maneuvers that are permitted."
+
+**Utility category** (p. G‑5). "A category of aircraft certificated under 14 CFR part 23 and CAR part 3 that permits limited acrobatic maneuvers but restricts the weight and the CG range."
+
+**Load factor** (p. G‑3). "The ratio of the maximum load an aircraft can sustain to the total weight of the aircraft. Normal category aircraft must have a load factor of a least [sic] 3.8; utility category aircraft, 4.4; and acrobatic category aircraft, 6.0."
+
+## Mean aerodynamic chord
+
+**Chord** (p. G‑2). "A straight line distance across a wing from leading edge to trailing edge."
+
+**Mean aerodynamic chord (MAC)** (p. G‑4). "The average distance from the leading edge to the trailing edge of the wing."
+
+**LEMAC** (p. G‑3). "Leading edge of the mean aerodynamic chord. A reference point for measurements, and specified in inches from the datum to allow computations to relate percent MAC to the datum."
+
+**TEMAC** (p. G‑5). "Trailing edge of the mean aerodynamic chord."
+
+**Percent MAC** (p. G‑4). "The distance in inches of the CG from LEMAC divided by the MAC. It is a good standard for CG location in airplanes because it permits a standard weight and balance program for different types of airplanes."
+
+## Ballast
+
+**Ballast** (p. G‑1). "A weight installed or carried in an aircraft to move the center of gravity to a location within its allowable limits."
+
+**Permanent ballast (fixed ballast)** (p. G‑2). "A weight permanently installed in an aircraft to bring its CG into allowable limits. Permanent ballast is part of the aircraft empty weight."
+
+**Temporary ballast** (p. G‑2). "Weights that can be carried in a cargo compartment of an aircraft to move the location of CG for a specific flight condition. Temporary ballast must be removed when the aircraft is weighed."
+
+## Weighing
+
+**Tare weight** (p. G‑5). "The weight of any chocks or devices that are used to hold an aircraft on the scales when it is weighed. The tare weight must be subtracted from the scale reading to get the net weight of the aircraft."
+
+**Net weight** (p. G‑4). "The weight of the aircraft minus the weight of chocks or other devices used to hold the aircraft on the scales."
