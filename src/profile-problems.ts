@@ -1,4 +1,5 @@
-import { findEnvelopeMaxWeight } from './cg-envelope.js';
+import { findBasicOperatingWeight } from './aircraft-profile.js';
+import { findCgLimits, findEnvelopeMaxWeight } from './cg-envelope.js';
 import type { LoadingPhaseName } from './loading-phases.js';
 import type { AircraftProfile } from './schemas/aircraft-profile.js';
 import type { CgEnvelope, CgLimitPoint } from './schemas/cg-envelope.js';
@@ -54,19 +55,39 @@ export interface NoLimitPointAtEmptyWeightProblem {
   lowestWeight: number;
 }
 
+/** A number by which a moment is divided: 1 for a full moment, or 100 or 1,000. */
+export type ReductionFactor = 1 | 100 | 1000;
+
+/** An envelope that no loading can be within at `weight`, above basic operating weight. Always a warning. `forwardArm` and `aftArm` are the envelope's limits there; `foremostArm` and `aftmostArm` bound every CG a loading can reach there. `reductionFactor`, when present, is the first factor that brings the envelope within reach when every arm is read as a moment divided by it. */
+export interface EnvelopeOutOfReachProblem {
+  code: 'envelopeOutOfReach';
+  severity: ProfileProblemSeverity;
+  envelopeIndex: number;
+  category: string;
+  weight: number;
+  forwardArm: number;
+  aftArm: number;
+  foremostArm: number;
+  aftmostArm: number;
+  reductionFactor?: ReductionFactor;
+}
+
 /** A problem with a profile's data. */
 export type ProfileProblem =
   | TooFewLimitPointsProblem
   | NoLimitPointAtMaxWeightProblem
   | LimitPointAboveMaxWeightProblem
-  | NoLimitPointAtEmptyWeightProblem;
+  | NoLimitPointAtEmptyWeightProblem
+  | EnvelopeOutOfReachProblem;
 
 /** What kind of problem a profile has. */
 export type ProfileProblemCode = ProfileProblem['code'];
 
 const minLimitPoints = 2;
 
-/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight. Each check lists envelopes in profile order, the forward line before the aft line. An empty list means none was found. */
+const reductionFactors: readonly ReductionFactor[] = [1, 100, 1000];
+
+/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach. Each check lists envelopes in profile order, the forward line before the aft line. An empty list means none was found. */
 export function findProfileProblems(
   profile: AircraftProfile,
 ): ProfileProblem[] {
@@ -81,6 +102,7 @@ export function findProfileProblems(
     ...profile.cgEnvelopes.flatMap((envelope, envelopeIndex) =>
       findPointsAboveEmptyWeight(profile, envelope, envelopeIndex),
     ),
+    ...findEnvelopesOutOfReach(profile),
   ];
 }
 
@@ -218,4 +240,132 @@ function findPointsAboveEmptyWeight(
       },
     ];
   });
+}
+
+interface Reach {
+  baseWeight: number;
+  baseMoment: number;
+  foremostLoadArm: number;
+  aftmostLoadArm: number;
+}
+
+interface OutOfReach {
+  weight: number;
+  forwardArm: number;
+  aftArm: number;
+  foremostArm: number;
+  aftmostArm: number;
+}
+
+function findEnvelopesOutOfReach(
+  profile: AircraftProfile,
+): EnvelopeOutOfReachProblem[] {
+  const loadArms = [
+    ...profile.stations
+      .filter(
+        (station) =>
+          station.type === 'seatRow' || station.fixedWeight === undefined,
+      )
+      .map(({ arm }) => arm),
+    ...profile.fuelTanks.map(({ arm }) => arm),
+  ];
+
+  if (loadArms.length === 0) {
+    return [];
+  }
+
+  const equipmentInBasicEmptyWeight = (profile.optionalEquipment ?? [])
+    .filter(({ inBasicEmptyWeight }) => inBasicEmptyWeight)
+    .map(({ id }) => id);
+
+  const base = findBasicOperatingWeight(profile, equipmentInBasicEmptyWeight);
+  const reach: Reach = {
+    baseWeight: base.weight,
+    baseMoment: base.moment,
+    foremostLoadArm: Math.min(...loadArms),
+    aftmostLoadArm: Math.max(...loadArms),
+  };
+
+  return profile.cgEnvelopes.flatMap(
+    (envelope, envelopeIndex): EnvelopeOutOfReachProblem[] => {
+      const outOfReach = findFirstOutOfReach(envelope, reach);
+      if (outOfReach === undefined) {
+        return [];
+      }
+
+      const problem: EnvelopeOutOfReachProblem = {
+        code: 'envelopeOutOfReach',
+        severity: 'warning',
+        envelopeIndex,
+        category: envelope.category,
+        ...outOfReach,
+      };
+
+      const reductionFactor = reductionFactors.find(
+        (factor) =>
+          findFirstOutOfReach(readAsMoments(envelope, factor), reach) ===
+          undefined,
+      );
+
+      if (reductionFactor !== undefined) {
+        problem.reductionFactor = reductionFactor;
+      }
+
+      return [problem];
+    },
+  );
+}
+
+function findFirstOutOfReach(
+  envelope: CgEnvelope,
+  reach: Reach,
+): OutOfReach | undefined {
+  const maxWeight = findEnvelopeMaxWeight(envelope);
+  const weights = [
+    ...new Set(
+      [...envelope.forwardLimits, ...envelope.aftLimits]
+        .map(({ weight }) => weight)
+        .filter((weight) => weight > reach.baseWeight && weight <= maxWeight),
+    ),
+  ].sort((a, b) => a - b);
+
+  for (const weight of weights) {
+    const limits = findCgLimits(envelope, weight);
+    if (limits === undefined) {
+      continue;
+    }
+
+    const loadWeight = weight - reach.baseWeight;
+    const foremostArm =
+      (reach.baseMoment + loadWeight * reach.foremostLoadArm) / weight;
+    const aftmostArm =
+      (reach.baseMoment + loadWeight * reach.aftmostLoadArm) / weight;
+
+    if (
+      limits.forwardArm > limits.aftArm ||
+      limits.forwardArm > aftmostArm ||
+      limits.aftArm < foremostArm
+    ) {
+      return { weight, ...limits, foremostArm, aftmostArm };
+    }
+  }
+
+  return undefined;
+}
+
+function readAsMoments(
+  envelope: CgEnvelope,
+  reductionFactor: ReductionFactor,
+): CgEnvelope {
+  const readLine = (points: readonly CgLimitPoint[]): CgLimitPoint[] =>
+    points.map(({ weight, arm }) => ({
+      weight,
+      arm: (arm * reductionFactor) / weight,
+    }));
+
+  return {
+    ...envelope,
+    forwardLimits: readLine(envelope.forwardLimits),
+    aftLimits: readLine(envelope.aftLimits),
+  };
 }
