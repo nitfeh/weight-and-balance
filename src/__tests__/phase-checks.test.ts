@@ -73,10 +73,11 @@ describe('checkLoadingPhases', () => {
     });
 
     it('is within limits for takeoff', () => {
-      expect(checks.takeoff).toEqual({
+      expect(checks.takeoff).toMatchObject({
         maxWeight: 3100,
+        weightMargin: 73,
         isWithinMaxWeight: true,
-        envelopes: [{ category: 'normal', status: 'within' }],
+        envelopes: [{ category: 'normal', status: 'within', weightMargin: 73 }],
       });
     });
 
@@ -84,12 +85,21 @@ describe('checkLoadingPhases', () => {
       expect(checks.landing.isWithinMaxWeight).toBe(false);
       expect(checks.landing.maxWeight).toBe(2950);
       expect(phases.landing.weight - checks.landing.maxWeight).toBe(77);
+      expect(checks.landing.weightMargin).toBe(-77);
+    });
+
+    // Worked from the figure: the forward limit at 3,027 lb is
+    // 33.0 + 7.9 × 777 / 850 = +40.22, and the aft limit is +46.0.
+    it('gives the takeoff CG margins to each limit', () => {
+      const margins = checks.takeoff.envelopes[0]?.cgMargins;
+      expect(margins?.forward).toBeCloseTo(3.32, 2);
+      expect(margins?.aft).toBeCloseTo(2.46, 2);
     });
 
     it('checks zero fuel against maximum takeoff weight when there is no zero-fuel limit', () => {
       expect(checks.zeroFuel.maxWeight).toBe(3100);
       expect(checks.zeroFuel.isWithinMaxWeight).toBe(true);
-      expect(checks.zeroFuel.envelopes).toEqual([
+      expect(checks.zeroFuel.envelopes).toMatchObject([
         { category: 'normal', status: 'within' },
       ]);
     });
@@ -135,14 +145,22 @@ describe('checkLoadingPhases', () => {
     );
 
     it('finds the ramp CG forward of the limit', () => {
-      expect(checks.ramp.envelopes).toEqual([
+      expect(checks.ramp.envelopes).toMatchObject([
         { category: 'normal', status: 'forwardOfLimit' },
       ]);
+      expect(checks.ramp.envelopes[0]?.cgMargins?.forward).toBeCloseTo(
+        83000 / 2100 - 40,
+        10,
+      );
+      expect(checks.takeoff.envelopes[0]?.cgMargins?.forward).toBeCloseTo(
+        82400 / 2040 - 40,
+        10,
+      );
     });
 
     it('finds every other phase within', () => {
       for (const phase of [checks.zeroFuel, checks.takeoff, checks.landing]) {
-        expect(phase.envelopes).toEqual([
+        expect(phase.envelopes).toMatchObject([
           { category: 'normal', status: 'within' },
         ]);
       }
@@ -200,8 +218,9 @@ describe('checkLoadingPhases', () => {
 
     it('checks the ramp CG against the limits at the top weight', () => {
       const checks = check(108);
-      expect(checks.ramp).toEqual({
+      expect(checks.ramp).toMatchObject({
         maxWeight: 2558,
+        weightMargin: 0,
         isWithinMaxWeight: true,
         envelopes: [
           { category: 'normal', status: 'within' },
@@ -210,16 +229,31 @@ describe('checkLoadingPhases', () => {
       });
     });
 
+    it('gives the ramp CG margins at the top weight and no weight margin to an envelope', () => {
+      const [normal, utility] = check(108).ramp.envelopes;
+      expect(normal?.cgMargins?.forward).toBe(4);
+      expect(normal?.cgMargins?.aft).toBeCloseTo(2.3, 10);
+      expect(utility).toEqual({
+        category: 'utility',
+        status: 'within',
+        cgMargins: { forward: 7.5, aft: 1 },
+      });
+      expect(normal).not.toHaveProperty('weightMargin');
+    });
+
     it('finds a weight equal to each maximum within it', () => {
       const checks = check(108);
       expect(checks.zeroFuel.isWithinMaxWeight).toBe(true);
       expect(checks.ramp.isWithinMaxWeight).toBe(true);
       expect(checks.takeoff.isWithinMaxWeight).toBe(true);
       expect(checks.landing.isWithinMaxWeight).toBe(true);
-      expect(checks.takeoff.envelopes[0]).toEqual({
+      expect(checks.takeoff.envelopes[0]).toMatchObject({
         category: 'normal',
         status: 'within',
+        weightMargin: 0,
       });
+      expect(checks.zeroFuel.weightMargin).toBe(0);
+      expect(checks.takeoff.weightMargin).toBe(0);
     });
 
     it('leaves the weight above the top to the weight limits', () => {
@@ -227,15 +261,26 @@ describe('checkLoadingPhases', () => {
       expect(checks.ramp.isWithinMaxWeight).toBe(false);
       expect(checks.ramp.envelopes[0]?.status).toBe('within');
       expect(checks.takeoff.isWithinMaxWeight).toBe(false);
-      expect(checks.takeoff.envelopes[0]?.status).toBe('aboveEnvelope');
+      expect(checks.takeoff.weightMargin).toBe(-1);
+      expect(checks.takeoff.envelopes[0]).toEqual({
+        category: 'normal',
+        status: 'aboveEnvelope',
+        weightMargin: -1,
+      });
+      expect(checks.ramp.weightMargin).toBe(-1);
     });
 
     it('finds takeoff above a lower utility envelope', () => {
       const checks = check(108);
-      expect(checks.takeoff.envelopes).toEqual([
+      expect(checks.takeoff.envelopes).toMatchObject([
         { category: 'normal', status: 'within' },
         { category: 'utility', status: 'aboveEnvelope' },
       ]);
+      expect(checks.takeoff.envelopes[1]).toEqual({
+        category: 'utility',
+        status: 'aboveEnvelope',
+        weightMargin: -350,
+      });
     });
 
     it('still finds a ramp CG outside the limits at the top weight', () => {

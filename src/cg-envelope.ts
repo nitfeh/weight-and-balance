@@ -52,22 +52,65 @@ export function findEnvelopeStatus(
   return 'within';
 }
 
-/** An envelope's status for one weight and CG arm. */
+/** How far a CG arm is inside each CG limit: positive within, negative outside, zero on the limit. */
+export interface CgMargins {
+  forward: number;
+  aft: number;
+}
+
+/** Returns the CG arm minus the forward limit and the aft limit minus the CG arm, at a weight. Returns undefined above the envelope's maximum weight. */
+export function findCgMargins(
+  envelope: CgEnvelope,
+  weight: number,
+  arm: number,
+): CgMargins | undefined {
+  const limits = findCgLimits(envelope, weight);
+  if (limits === undefined) {
+    return undefined;
+  }
+  return {
+    forward: arm - limits.forwardArm,
+    aft: limits.aftArm - arm,
+  };
+}
+
+/** An envelope's status for one weight and CG arm, with its margins. `weightMargin` is the envelope's maximum weight minus the weight. `cgMargins` is absent above the envelope's maximum weight. */
 export interface EnvelopeCheck {
   category: string;
   status: EnvelopeStatus;
+  weightMargin?: number;
+  cgMargins?: CgMargins;
 }
 
-/** Returns the status of a weight and CG arm against each of the profile's envelopes, in profile order. */
+/** Returns the status of a weight and CG arm against an envelope, with the weight margin to its maximum weight and the CG margins. */
+export function checkCgEnvelope(
+  envelope: CgEnvelope,
+  weight: number,
+  arm: number,
+): EnvelopeCheck {
+  const check: EnvelopeCheck = {
+    category: envelope.category,
+    status: findEnvelopeStatus(envelope, weight, arm),
+    weightMargin: findEnvelopeMaxWeight(envelope) - weight,
+  };
+
+  const cgMargins = findCgMargins(envelope, weight, arm);
+  if (cgMargins !== undefined) {
+    check.cgMargins = cgMargins;
+  }
+
+  return check;
+}
+
+/** Returns the check of a weight and CG arm against each of the profile's envelopes, in profile order. */
 export function checkCgEnvelopes(
   profile: AircraftProfile,
   weight: number,
   arm: number,
 ): EnvelopeCheck[] {
-  return profile.cgEnvelopes.map((envelope) => ({
-    category: envelope.category,
-    status: findEnvelopeStatus(envelope, weight, arm),
-  }));
+  return profile.cgEnvelopes.map((envelope) =>
+    checkCgEnvelope(envelope, weight, arm),
+  );
 }
 
 function findHighestWeight(points: readonly CgLimitPoint[]): number {

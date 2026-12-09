@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  checkCgEnvelope,
   checkCgEnvelopes,
   findCgLimits,
+  findCgMargins,
   findEnvelopeMaxWeight,
   findEnvelopeStatus,
   type AircraftProfile,
@@ -168,6 +170,62 @@ describe('findEnvelopeStatus', () => {
   });
 });
 
+describe('findCgMargins', () => {
+  // FAA-H-8083-1B, p. 7-8: at 1,876 lb "the CG is at +32.2, a distance of 0.8
+  // inch out of limit" against a forward limit of +33. Fig. 5-1 holds +33.0
+  // below 2,250 lb.
+  it('finds FAA p. 7-8’s CG 0.8 in forward of the limit', () => {
+    const margins = findCgMargins(fig51, 1876, 32.2);
+    expect(margins?.forward).toBeCloseTo(-0.8, 10);
+    expect(margins?.aft).toBeCloseTo(13.8, 10);
+  });
+
+  // FAA-H-8083-1B, Fig. 5-3 (p. 5-3): 3,027 lb at +43.54, inside Fig. 5-1's
+  // envelope. The forward limit there is 33.0 + 7.9 × 777 / 850.
+  it('finds FAA Fig. 5-3’s margins inside Fig. 5-1’s envelope', () => {
+    const arm = 131806.2 / 3027;
+    const margins = findCgMargins(fig51, 3027, arm);
+    expect(margins?.forward).toBeCloseTo(arm - (33 + (7.9 * 777) / 850), 10);
+    expect(margins?.forward).toBeCloseTo(3.32, 2);
+    expect(margins?.aft).toBeCloseTo(46 - arm, 10);
+    expect(margins?.aft).toBeCloseTo(2.46, 2);
+  });
+
+  it('is positive inside, negative outside and zero on a limit', () => {
+    expect(findCgMargins(exact, 1950, 84.5)).toEqual({ forward: 0, aft: 8 });
+    expect(findCgMargins(exact, 1950, 84.25)).toEqual({
+      forward: -0.25,
+      aft: 8.25,
+    });
+    expect(findCgMargins(exact, 2400, 93)).toEqual({ forward: 4, aft: -0.5 });
+    expect(findEnvelopeStatus(exact, 1950, 84.5)).toBe('within');
+  });
+
+  it('has no margins above the envelope’s maximum weight', () => {
+    expect(findCgMargins(fig51, 3100.1, 43)).toBeUndefined();
+  });
+});
+
+describe('checkCgEnvelope', () => {
+  it('gives the status, the weight margin to the top and the CG margins', () => {
+    expect(checkCgEnvelope(exact, 1950, 84.25)).toEqual({
+      category: 'normal',
+      status: 'forwardOfLimit',
+      weightMargin: 450,
+      cgMargins: { forward: -0.25, aft: 8.25 },
+    });
+  });
+
+  it('gives a weight margin of zero at the top', () => {
+    expect(checkCgEnvelope(exact, 2400, 89)).toEqual({
+      category: 'normal',
+      status: 'within',
+      weightMargin: 0,
+      cgMargins: { forward: 0, aft: 3.5 },
+    });
+  });
+});
+
 describe('checkCgEnvelopes', () => {
   // Fig. 5-1's aircraft, with a utility envelope of our own.
   const profile: AircraftProfile = {
@@ -191,17 +249,41 @@ describe('checkCgEnvelopes', () => {
   };
 
   it('gives a status for each envelope, in profile order', () => {
-    expect(checkCgEnvelopes(profile, 3027, 131806.2 / 3027)).toEqual([
+    expect(checkCgEnvelopes(profile, 3027, 131806.2 / 3027)).toMatchObject([
       { category: 'normal', status: 'within' },
       { category: 'utility', status: 'aboveEnvelope' },
     ]);
-    expect(checkCgEnvelopes(profile, 2400, 43)).toEqual([
+    expect(checkCgEnvelopes(profile, 2400, 43)).toMatchObject([
       { category: 'normal', status: 'within' },
       { category: 'utility', status: 'aftOfLimit' },
     ]);
-    expect(checkCgEnvelopes(profile, 2400, 38)).toEqual([
+    expect(checkCgEnvelopes(profile, 2400, 38)).toMatchObject([
       { category: 'normal', status: 'within' },
       { category: 'utility', status: 'within' },
     ]);
+  });
+
+  it('gives each envelope’s margins', () => {
+    const [normal, utility] = checkCgEnvelopes(profile, 2400, 43);
+    expect(normal?.weightMargin).toBe(700);
+    expect(normal?.cgMargins?.forward).toBeCloseTo(
+      43 - (33 + (7.9 * 150) / 850),
+      10,
+    );
+    expect(normal?.cgMargins?.aft).toBe(3);
+    expect(utility).toEqual({
+      category: 'utility',
+      status: 'aftOfLimit',
+      weightMargin: 100,
+      cgMargins: { forward: 8, aft: -1 },
+    });
+  });
+
+  it('gives a weight margin and no CG margins above an envelope', () => {
+    expect(checkCgEnvelopes(profile, 3027, 43)[1]).toEqual({
+      category: 'utility',
+      status: 'aboveEnvelope',
+      weightMargin: -527,
+    });
   });
 });
