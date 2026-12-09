@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest';
+import {
+  aircraftProfileSchema,
+  type AircraftProfile,
+} from '../weight-and-balance.js';
+
+const c172s: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1663,
+  basicEmptyArm: 39.67,
+  maxRampWeight: 2558,
+  maxTakeoffWeight: 2550,
+  maxLandingWeight: 2550,
+};
+
+describe('aircraftProfileSchema', () => {
+  it('accepts a complete profile', () => {
+    expect(aircraftProfileSchema.parse(c172s)).toEqual(c172s);
+  });
+
+  it('accepts a negative arm', () => {
+    const profile = { ...c172s, basicEmptyArm: -14 };
+    expect(aircraftProfileSchema.safeParse(profile).success).toBe(true);
+  });
+
+  it.each([
+    ['a zero weight', { basicEmptyWeight: 0 }],
+    ['a negative weight', { maxTakeoffWeight: -2550 }],
+    ['a zero-fuel limit of NaN', { maxZeroFuelWeight: Number.NaN }],
+    ['an infinite arm', { basicEmptyArm: Number.POSITIVE_INFINITY }],
+    ['an unknown unit', { weightUnit: 'stone' }],
+    ['a misspelled key', { maxZeroFuelWieght: 2400 }],
+  ])('rejects %s', (_, change) => {
+    const profile = { ...c172s, ...change };
+    expect(aircraftProfileSchema.safeParse(profile).success).toBe(false);
+  });
+
+  it('rejects a profile missing a required limit', () => {
+    const profile: Partial<AircraftProfile> = { ...c172s };
+    delete profile.maxLandingWeight;
+    expect(aircraftProfileSchema.safeParse(profile).success).toBe(false);
+  });
+});

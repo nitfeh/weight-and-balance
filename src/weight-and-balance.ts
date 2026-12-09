@@ -1,4 +1,2 @@
-/** Answers 'pong'. */
-export function ping(): 'pong' {
-  return 'pong';
-}
+export * from './schemas.js';
+export * from './aircraft-profile.js';
