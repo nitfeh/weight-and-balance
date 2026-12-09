@@ -56,6 +56,16 @@ describe('aircraftProfileSchema', () => {
     expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
   });
 
+  it('accepts a profile with optional equipment', () => {
+    const profile: AircraftProfile = {
+      ...c172s,
+      optionalEquipment: [
+        { id: 'elt', weight: 3.2, arm: 135, inBasicEmptyWeight: true },
+      ],
+    };
+    expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+  });
+
   it('accepts a profile with no combined limits', () => {
     expect(aircraftProfileSchema.safeParse(c172s).success).toBe(true);
   });
@@ -76,6 +86,10 @@ describe('aircraftProfileSchema', () => {
     [
       'an invalid combined limit',
       { combinedLimits: [{ id: 'baggage', stationIds: [], maxWeight: 160 }] },
+    ],
+    [
+      'invalid optional equipment',
+      { optionalEquipment: [{ id: 'elt', weight: 0, arm: 135 }] },
     ],
   ])('rejects %s', (_, change) => {
     const profile = { ...c172s, ...change };

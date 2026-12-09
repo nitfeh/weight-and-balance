@@ -43,7 +43,10 @@ In this package, a `Station` is a place a load goes: a seat, a row of seats, a c
 **Standard empty weight** (GAMA, p. G‑4). "The weight of a standard airplane including unusable fuel, full operating fluids, and full oil."
 
 **Basic empty weight** (GAMA, p. G‑2). "Standard empty weight plus optional equipment."
-In this package: `basicEmptyWeight`.
+In this package: `basicEmptyWeight`. `findEmptyWeight` returns the empty weight with a chosen set of optional equipment installed.
+
+**Equipment list** (p. G‑3). "A list of items approved by the FAA for installation in a particular aircraft. The list includes the name, part number, weight, and arm of the component. Installation or removal of an item in the equipment list is considered to be a minor alteration."
+In this package: `optionalEquipment`, each item with a weight, an arm and whether basic empty weight includes it.
 
 **Basic operating weight (BOW)** (p. G‑2). "The empty weight of the aircraft plus the weight of the required crew, their baggage, and other standard items, such as meals and potable water."
 In this package: basic empty weight plus every station's `fixedWeight`.

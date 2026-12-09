@@ -17,3 +17,41 @@ export function resolveWeightLimits(profile: AircraftProfile): WeightLimits {
     maxZeroFuelWeight: profile.maxZeroFuelWeight ?? profile.maxTakeoffWeight,
   };
 }
+
+/** The aircraft's empty weight, moment and arm with a chosen set of optional equipment installed. */
+export interface EmptyWeight {
+  weight: number;
+  moment: number;
+  arm: number;
+}
+
+/** Returns the empty weight, moment and arm with the given optional equipment installed and the rest removed. Throws a RangeError for an id that names no item. */
+export function findEmptyWeight(
+  profile: AircraftProfile,
+  installedEquipmentIds: readonly string[],
+): EmptyWeight {
+  const equipment = profile.optionalEquipment ?? [];
+  const known = new Set(equipment.map(({ id }) => id));
+  const unknown = installedEquipmentIds.find((id) => !known.has(id));
+
+  if (unknown !== undefined) {
+    throw new RangeError(`No optional equipment with id "${unknown}"`);
+  }
+
+  const installed = new Set(installedEquipmentIds);
+  let weight = profile.basicEmptyWeight;
+  let moment = profile.basicEmptyWeight * profile.basicEmptyArm;
+
+  for (const item of equipment) {
+    const isInstalled = installed.has(item.id);
+    if (item.inBasicEmptyWeight && !isInstalled) {
+      weight -= item.weight;
+      moment -= item.weight * item.arm;
+    } else if (!item.inBasicEmptyWeight && isInstalled) {
+      weight += item.weight;
+      moment += item.weight * item.arm;
+    }
+  }
+
+  return { weight, moment, arm: moment / weight };
+}
