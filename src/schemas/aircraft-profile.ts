@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { combinedLimitSchema } from './combined-limit.js';
 import { stationSchema } from './station.js';
 import { lengthUnitSchema, weightUnitSchema } from './units.js';
 import { weightSchema } from './weight.js';
@@ -14,5 +15,6 @@ export const aircraftProfileSchema = z.strictObject({
   maxLandingWeight: weightSchema,
   maxZeroFuelWeight: weightSchema.optional(),
   stations: z.array(stationSchema),
+  combinedLimits: z.array(combinedLimitSchema).optional(),
 });
 export type AircraftProfile = z.infer<typeof aircraftProfileSchema>;

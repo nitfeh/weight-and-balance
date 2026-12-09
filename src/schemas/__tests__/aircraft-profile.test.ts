@@ -29,6 +29,29 @@ describe('aircraftProfileSchema', () => {
     expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
   });
 
+  it('accepts a profile with a combined limit', () => {
+    // FAA-H-8083-1B, Fig. 5-1: areas A and B share a 160 lb maximum.
+    const profile: AircraftProfile = {
+      ...c172s,
+      stations: [
+        { type: 'cargo', id: 'baggage-a', arm: 97, maxWeight: 100 },
+        { type: 'cargo', id: 'baggage-b', arm: 116, maxWeight: 60 },
+      ],
+      combinedLimits: [
+        {
+          id: 'baggage',
+          stationIds: ['baggage-a', 'baggage-b'],
+          maxWeight: 160,
+        },
+      ],
+    };
+    expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+  });
+
+  it('accepts a profile with no combined limits', () => {
+    expect(aircraftProfileSchema.safeParse(c172s).success).toBe(true);
+  });
+
   it('accepts a negative arm', () => {
     const profile = { ...c172s, basicEmptyArm: -14 };
     expect(aircraftProfileSchema.safeParse(profile).success).toBe(true);
@@ -42,6 +65,10 @@ describe('aircraftProfileSchema', () => {
     ['an unknown unit', { weightUnit: 'stone' }],
     ['a misspelled key', { maxZeroFuelWieght: 2400 }],
     ['an invalid station', { stations: [{ ...seat, arm: Number.NaN }] }],
+    [
+      'an invalid combined limit',
+      { combinedLimits: [{ id: 'baggage', stationIds: [], maxWeight: 160 }] },
+    ],
   ])('rejects %s', (_, change) => {
     const profile = { ...c172s, ...change };
     expect(aircraftProfileSchema.safeParse(profile).success).toBe(false);
