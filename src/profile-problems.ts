@@ -31,16 +31,30 @@ export interface NoLimitPointAtMaxWeightProblem {
   highestWeight: number;
 }
 
+/** A CG limit line whose highest weight is above maximum ramp weight or, failing that, maximum takeoff weight. Always a warning. `phase` names which maximum, and `maxWeight` is its value. */
+export interface LimitPointAboveMaxWeightProblem {
+  code: 'limitPointAboveMaxWeight';
+  severity: ProfileProblemSeverity;
+  envelopeIndex: number;
+  category: string;
+  line: CgLimitLine;
+  phase: Extract<LoadingPhaseName, 'takeoff' | 'ramp'>;
+  maxWeight: number;
+  highestWeight: number;
+}
+
 /** A problem with a profile's data. */
 export type ProfileProblem =
-  TooFewLimitPointsProblem | NoLimitPointAtMaxWeightProblem;
+  | TooFewLimitPointsProblem
+  | NoLimitPointAtMaxWeightProblem
+  | LimitPointAboveMaxWeightProblem;
 
 /** What kind of problem a profile has. */
 export type ProfileProblemCode = ProfileProblem['code'];
 
 const minLimitPoints = 2;
 
-/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight. Each check lists envelopes in profile order, the forward line before the aft line. An empty list means none was found. */
+/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it. Each check lists envelopes in profile order, the forward line before the aft line. An empty list means none was found. */
 export function findProfileProblems(
   profile: AircraftProfile,
 ): ProfileProblem[] {
@@ -49,6 +63,9 @@ export function findProfileProblems(
       findLimitPointProblems(envelope, envelopeIndex),
     ),
     ...findMaxWeightPointProblems(profile),
+    ...profile.cgEnvelopes.flatMap((envelope, envelopeIndex) =>
+      findPointsAboveMaxWeight(profile, envelope, envelopeIndex),
+    ),
   ];
 }
 
@@ -121,5 +138,40 @@ function findMaxWeightPointProblems(
 
       return [];
     });
+  });
+}
+
+function findPointsAboveMaxWeight(
+  profile: AircraftProfile,
+  envelope: CgEnvelope,
+  envelopeIndex: number,
+): LimitPointAboveMaxWeightProblem[] {
+  const lines: [CgLimitLine, readonly CgLimitPoint[]][] = [
+    ['forward', envelope.forwardLimits],
+    ['aft', envelope.aftLimits],
+  ];
+
+  return lines.flatMap(([line, points]): LimitPointAboveMaxWeightProblem[] => {
+    const highestWeight = Math.max(...points.map(({ weight }) => weight));
+    const base = {
+      code: 'limitPointAboveMaxWeight',
+      severity: 'warning',
+      envelopeIndex,
+      category: envelope.category,
+      line,
+      highestWeight,
+    } as const;
+
+    if (highestWeight > profile.maxRampWeight) {
+      return [{ ...base, phase: 'ramp', maxWeight: profile.maxRampWeight }];
+    }
+
+    if (highestWeight > profile.maxTakeoffWeight) {
+      return [
+        { ...base, phase: 'takeoff', maxWeight: profile.maxTakeoffWeight },
+      ];
+    }
+
+    return [];
   });
 }

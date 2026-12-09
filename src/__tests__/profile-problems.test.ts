@@ -382,3 +382,131 @@ describe('findProfileProblems: no limit point at maximum weight', () => {
     ).toEqual(['tooFewLimitPoints']);
   });
 });
+
+describe('findProfileProblems: limit point above maximum weight', () => {
+  const aboveMaxWeight = {
+    code: 'limitPointAboveMaxWeight',
+    severity: 'warning',
+    envelopeIndex: 0,
+    category: 'normal',
+  } as const;
+
+  it('warns when the SR20 envelope goes above maximum ramp weight', () => {
+    // Ours: 2,900 lb is the top of the envelope from before the bulletin; the
+    // handbook text prints no maximum weight.
+    const profile: AircraftProfile = {
+      ...withEnvelopes([sr20]),
+      maxRampWeight: 2900,
+      maxTakeoffWeight: 2900,
+    };
+    expect(findProfileProblems(profile)).toEqual([
+      {
+        ...aboveMaxWeight,
+        line: 'forward',
+        phase: 'ramp',
+        maxWeight: 2900,
+        highestWeight: 3000,
+      },
+      {
+        ...aboveMaxWeight,
+        line: 'aft',
+        phase: 'ramp',
+        maxWeight: 2900,
+        highestWeight: 3000,
+      },
+    ]);
+  });
+
+  it('warns when the lines end at maximum ramp weight but above maximum takeoff weight', () => {
+    // Ours: a 3,050 lb takeoff limit.
+    const profile: AircraftProfile = {
+      ...withEnvelopes([fig51Normal]),
+      maxTakeoffWeight: 3050,
+    };
+    expect(findProfileProblems(profile)).toEqual([
+      {
+        ...aboveMaxWeight,
+        line: 'forward',
+        phase: 'takeoff',
+        maxWeight: 3050,
+        highestWeight: 3100,
+      },
+      {
+        ...aboveMaxWeight,
+        line: 'aft',
+        phase: 'takeoff',
+        maxWeight: 3050,
+        highestWeight: 3100,
+      },
+    ]);
+  });
+
+  it('gives each line one problem, ramp before takeoff', () => {
+    // Ours: a 3,050 lb takeoff limit and a 3,080 lb ramp limit.
+    const profile: AircraftProfile = {
+      ...withEnvelopes([fig51Normal]),
+      maxRampWeight: 3080,
+      maxTakeoffWeight: 3050,
+    };
+    expect(findProfileProblems(profile)).toEqual([
+      {
+        ...aboveMaxWeight,
+        line: 'forward',
+        phase: 'ramp',
+        maxWeight: 3080,
+        highestWeight: 3100,
+      },
+      {
+        ...aboveMaxWeight,
+        line: 'aft',
+        phase: 'ramp',
+        maxWeight: 3080,
+        highestWeight: 3100,
+      },
+    ]);
+  });
+
+  it('finds only the line that goes above', () => {
+    // Ours: the Fig. 5-1 forward line extended to 3,200 lb.
+    const tallForward: CgEnvelope = {
+      ...fig51Normal,
+      forwardLimits: [
+        ...fig51Normal.forwardLimits,
+        { weight: 3200, arm: 41.8 },
+      ],
+    };
+    expect(findProfileProblems(withEnvelopes([tallForward]))).toEqual([
+      {
+        ...aboveMaxWeight,
+        line: 'forward',
+        phase: 'ramp',
+        maxWeight: 3100,
+        highestWeight: 3200,
+      },
+    ]);
+  });
+
+  it('lists lines short of ramp weight before lines above takeoff weight', () => {
+    // Ours: a 3,050 lb takeoff limit and a 3,110 lb ramp limit, with the
+    // Fig. 5-1 lines ending between them.
+    const profile: AircraftProfile = {
+      ...withEnvelopes([fig51Normal]),
+      maxRampWeight: 3110,
+      maxTakeoffWeight: 3050,
+    };
+    expect(
+      findProfileProblems(profile).map(({ code, line }) => [code, line]),
+    ).toEqual([
+      ['noLimitPointAtMaxWeight', 'forward'],
+      ['noLimitPointAtMaxWeight', 'aft'],
+      ['limitPointAboveMaxWeight', 'forward'],
+      ['limitPointAboveMaxWeight', 'aft'],
+    ]);
+    expect(findProfileProblems(profile)).toMatchObject([
+      { severity: 'warning', phase: 'ramp', maxWeight: 3110 },
+      { severity: 'warning', phase: 'ramp', maxWeight: 3110 },
+      { severity: 'warning', phase: 'takeoff', maxWeight: 3050 },
+      { severity: 'warning', phase: 'takeoff', maxWeight: 3050 },
+    ]);
+  });
+});
