@@ -1,6 +1,7 @@
 import type { AircraftProfile } from './schemas/aircraft-profile.js';
 import type { FuelLoad } from './schemas/fuel-load.js';
 import type { FuelTank } from './schemas/fuel-tank.js';
+import type { Loading } from './schemas/loading.js';
 
 /** Why a fuel load can't be in its tank. */
 export type FuelProblemCode =
@@ -90,4 +91,37 @@ export function resolveUsableFuel(
       basis === 'usable' ? 0 : (tanks.get(tankId)?.unusableFuel ?? 0);
     return { tankId, weight: weight - unusableSubtracted, unusableSubtracted };
   });
+}
+
+/** Why the fuel used can't come out of the fuel loaded: start and taxi fuel is more than the usable fuel, or fuel burned is more than what is left after start and taxi. */
+export type FuelUsedProblemCode =
+  'startAndTaxiFuelOverUsableFuel' | 'fuelBurnedOverRemainingFuel';
+
+/** Fuel used that can't come out of the fuel loaded. */
+export interface FuelUsedProblem {
+  code: FuelUsedProblemCode;
+}
+
+/** Returns the problem with the fuel used, if any. Only fuel loads findFuelProblems doesn't flag count as loaded. An empty list means the fuel used fits the usable fuel. */
+export function findFuelUsedProblems(
+  profile: AircraftProfile,
+  loading: Loading,
+): FuelUsedProblem[] {
+  const flagged = new Set(
+    findFuelProblems(profile, loading.fuelLoads).map(
+      ({ loadIndex }) => loadIndex,
+    ),
+  );
+  const usableFuel = resolveUsableFuel(
+    profile,
+    loading.fuelLoads.filter((_, loadIndex) => !flagged.has(loadIndex)),
+  ).reduce((sum, { weight }) => sum + weight, 0);
+
+  if (loading.startAndTaxiFuel > usableFuel) {
+    return [{ code: 'startAndTaxiFuelOverUsableFuel' }];
+  }
+  if (loading.fuelBurned > usableFuel - loading.startAndTaxiFuel) {
+    return [{ code: 'fuelBurnedOverRemainingFuel' }];
+  }
+  return [];
 }

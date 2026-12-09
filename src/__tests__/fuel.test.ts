@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   findFuelProblems,
+  findFuelUsedProblems,
   fuelLoadSchema,
   resolveUsableFuel,
   type AircraftProfile,
   type FuelLoad,
+  type Loading,
 } from '../weight-and-balance.js';
 
 // FAA-H-8083-1B, Fig. 6-1 (p. 6-2): two wing tanks of 105.0 gal, 103.0 gal
@@ -165,5 +167,63 @@ describe('resolveUsableFuel', () => {
     expect(() => resolveUsableFuel(twin, fuelLoads)).toThrow(
       'Fuel load 1 in tank "tip": unknownTank',
     );
+  });
+});
+
+describe('findFuelUsedProblems', () => {
+  const loading = (
+    fuelLoads: FuelLoad[],
+    startAndTaxiFuel: number,
+    fuelBurned: number,
+  ): Loading => ({
+    installedEquipmentIds: [],
+    loads: [],
+    fuelLoads,
+    startAndTaxiFuel,
+    fuelBurned,
+  });
+  const both = [usable('left', 420), total('right', 432)];
+
+  it('finds no problem when the fuel used is less than the usable fuel', () => {
+    expect(findFuelUsedProblems(twin, loading(both, 24, 600))).toEqual([]);
+  });
+
+  it('finds no problem when every bit of usable fuel is used', () => {
+    expect(findFuelUsedProblems(twin, loading(both, 40, 800))).toEqual([]);
+  });
+
+  it('finds no problem with no fuel and no fuel used', () => {
+    expect(findFuelUsedProblems(twin, loading([], 0, 0))).toEqual([]);
+  });
+
+  it('reports start and taxi fuel above the usable fuel', () => {
+    expect(findFuelUsedProblems(twin, loading(both, 840.5, 0))).toEqual([
+      { code: 'startAndTaxiFuelOverUsableFuel' },
+    ]);
+  });
+
+  it('reports fuel burned above what is left after start and taxi', () => {
+    expect(findFuelUsedProblems(twin, loading(both, 40, 800.5))).toEqual([
+      { code: 'fuelBurnedOverRemainingFuel' },
+    ]);
+  });
+
+  it('reports any fuel used when no fuel is loaded', () => {
+    expect(findFuelUsedProblems(twin, loading([], 0, 1))).toEqual([
+      { code: 'fuelBurnedOverRemainingFuel' },
+    ]);
+  });
+
+  it('counts only the fuel loads with no problem', () => {
+    const fuelLoads = [
+      usable('left', 420),
+      usable('left', 100),
+      usable('tip', 100),
+      total('right', 700),
+    ];
+    expect(findFuelUsedProblems(twin, loading(fuelLoads, 0, 420))).toEqual([]);
+    expect(findFuelUsedProblems(twin, loading(fuelLoads, 0, 421))).toEqual([
+      { code: 'fuelBurnedOverRemainingFuel' },
+    ]);
   });
 });

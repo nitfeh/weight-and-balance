@@ -49,7 +49,7 @@ In this package: `basicEmptyWeight`. `findEmptyWeight` returns the empty weight 
 In this package: `optionalEquipment`, each item with a weight, an arm and whether basic empty weight includes it.
 
 **Basic operating weight (BOW)** (p. G‑2). "The empty weight of the aircraft plus the weight of the required crew, their baggage, and other standard items, such as meals and potable water."
-In this package: basic empty weight plus every station's `fixedWeight`.
+In this package: basic empty weight plus every station's `fixedWeight`. `findBasicOperatingWeight` returns it with a chosen set of optional equipment installed.
 
 **Basic operating index** (p. G‑2). "The moment of the airplane at its basic operating weight divided by the appropriate reduction factor."
 
@@ -59,12 +59,16 @@ In this package, a `Load` is a person or an object at a station. `countPersons` 
 **Useful load** (GAMA, p. G‑5). "The difference between takeoff weight, or ramp weight if applicable, and basic empty weight."
 
 **Zero fuel weight** (p. G‑5). "The weight of an aircraft without fuel."
+In this package: `zeroFuel` from `findLoadingPhases`, basic operating weight plus every load. Unusable fuel is already in it, through empty weight.
 
 **Ramp weight** (p. G‑4). "The zero fuel weight plus all of the usable fuel on board."
+In this package: `ramp` from `findLoadingPhases`.
 
 **Takeoff weight** (p. G‑5). "The weight of an aircraft just before beginning the takeoff roll. It is the ramp weight minus the weight of the fuel burned during start and taxi."
+In this package: `takeoff` from `findLoadingPhases`, the ramp weight minus a loading's `startAndTaxiFuel`.
 
 **Landing weight** (p. G‑3). "The takeoff weight of an aircraft minus the fuel burned and/or dumped en route."
+In this package: `landing` from `findLoadingPhases`, the takeoff weight minus a loading's `fuelBurned`. Fuel used comes out of every tank in proportion to its usable fuel.
 
 ## Weight limits
 

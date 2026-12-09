@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  findBasicOperatingWeight,
   findEmptyWeight,
   resolveWeightLimits,
   type AircraftProfile,
@@ -155,5 +156,49 @@ describe('findEmptyWeight', () => {
       moment: -60000 + 1800 + 12000,
       arm: (-60000 + 1800 + 12000) / 408,
     });
+  });
+});
+
+describe('findBasicOperatingWeight', () => {
+  const withFixedWeights: AircraftProfile = {
+    ...c182,
+    stations: [
+      { type: 'seat', id: 'pilot', arm: 37, fixedWeight: 170 },
+      { type: 'seat', id: 'copilot', arm: 37 },
+      { type: 'seatRow', id: 'rear', arm: 74, seats: 2 },
+      {
+        type: 'cargo',
+        id: 'baggage',
+        arm: 97,
+        maxWeight: 120,
+        fixedWeight: 20,
+      },
+      { type: 'aircraftItem', id: 'oil', arm: -14, fixedWeight: 15 },
+    ],
+  };
+
+  it('adds every fixed weight and its moment to the empty weight', () => {
+    const installed = ['new-radio', 'new-elt', 'seat'];
+    const empty = findEmptyWeight(withFixedWeights, installed);
+    const bow = findBasicOperatingWeight(withFixedWeights, installed);
+    expect(bow.weight).toBeCloseTo(empty.weight + 170 + 20 + 15, 10);
+    expect(bow.moment).toBeCloseTo(
+      empty.moment + 170 * 37 + 20 * 97 + 15 * -14,
+      10,
+    );
+    expect(bow.arm).toBe(bow.moment / bow.weight);
+  });
+
+  it('equals the empty weight when no station has a fixed weight', () => {
+    const installed = ['old-radio', 'seat'];
+    expect(findBasicOperatingWeight(c182, installed)).toEqual(
+      findEmptyWeight(c182, installed),
+    );
+  });
+
+  it('throws for an id that names no item', () => {
+    expect(() => findBasicOperatingWeight(withFixedWeights, ['pod'])).toThrow(
+      RangeError,
+    );
   });
 });

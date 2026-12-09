@@ -55,3 +55,27 @@ export function findEmptyWeight(
 
   return { weight, moment, arm: moment / weight };
 }
+
+/** The aircraft's basic operating weight, moment and arm: the empty weight plus every station's fixed weight. */
+export interface BasicOperatingWeight {
+  weight: number;
+  moment: number;
+  arm: number;
+}
+
+/** Returns the basic operating weight, moment and arm with the given optional equipment installed. Throws a RangeError for an id that names no item. */
+export function findBasicOperatingWeight(
+  profile: AircraftProfile,
+  installedEquipmentIds: readonly string[],
+): BasicOperatingWeight {
+  let { weight, moment } = findEmptyWeight(profile, installedEquipmentIds);
+
+  for (const station of profile.stations) {
+    if (station.type !== 'seatRow' && station.fixedWeight !== undefined) {
+      weight += station.fixedWeight;
+      moment += station.fixedWeight * station.arm;
+    }
+  }
+
+  return { weight, moment, arm: moment / weight };
+}

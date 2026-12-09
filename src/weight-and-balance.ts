@@ -6,6 +6,8 @@ export * from './schemas/fuel-tank.js';
 export * from './schemas/aircraft-profile.js';
 export * from './schemas/load.js';
 export * from './schemas/fuel-load.js';
+export * from './schemas/loading.js';
 export * from './aircraft-profile.js';
 export * from './loads.js';
 export * from './fuel.js';
+export * from './loading-phases.js';
