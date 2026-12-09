@@ -105,6 +105,14 @@ In this package: `maxZeroFuelWeight`. When a profile has none, this package uses
 
 ## Categories
 
+The definitions below describe part 23 before Amendment 23-64 (81 FR 96689, December 30, 2016), which replaced its airworthiness standards. Current part 23, as published on eCFR on 7 December 2026, differs:
+
+- It sets standards for airplanes in the normal category only (14 CFR 23.2000(a)). It groups them by certification level, 1 to 4 by passenger seats, and by performance level, low or high speed (14 CFR 23.2005(a) to (c)).
+- An airplane can be certified for aerobatics within the normal category (14 CFR 23.2005(d) and (e)).
+- It no longer sets load factors of 3.8, 4.4 and 6.0. The applicant determines design maneuvering load factors from service history (14 CFR 23.2200(b)).
+
+14 CFR 1.1 still lists normal, utility and acrobatic among its examples of aircraft categories.
+
 **Normal category** (p. G‑4). "A category of aircraft certificated under 14 CFR part 23 and CAR part 3 that allows the maximum weight and CG range while restricting the maneuvers that are permitted."
 
 **Utility category** (p. G‑5). "A category of aircraft certificated under 14 CFR part 23 and CAR part 3 that permits limited acrobatic maneuvers but restricts the weight and the CG range."
