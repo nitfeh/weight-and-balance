@@ -65,11 +65,21 @@ describe('findProfileProblems', () => {
   });
 
   it('finds no problems with lines of three and four points', () => {
-    expect(findProfileProblems(withEnvelopes([sr20]))).toEqual([]);
+    // Ours: maximum weights at the envelope's 3,000 lb top.
+    const profile: AircraftProfile = {
+      ...withEnvelopes([sr20]),
+      maxRampWeight: 3000,
+      maxTakeoffWeight: 3000,
+    };
+    expect(findProfileProblems(profile)).toEqual([]);
   });
 
   it('finds a forward and an aft line with one point each', () => {
-    expect(findProfileProblems(withEnvelopes([singlePoint]))).toEqual([
+    expect(
+      findProfileProblems(withEnvelopes([singlePoint])).filter(
+        ({ code }) => code === 'tooFewLimitPoints',
+      ),
+    ).toEqual([
       {
         code: 'tooFewLimitPoints',
         severity: 'error',
@@ -132,20 +142,243 @@ describe('findProfileProblems', () => {
       ]),
     );
     expect(
-      problems.map(({ envelopeIndex, line }) => [envelopeIndex, line]),
+      problems.map(({ code, envelopeIndex, line }) => [
+        code,
+        envelopeIndex,
+        line,
+      ]),
     ).toEqual([
-      [0, 'forward'],
-      [0, 'aft'],
-      [2, 'forward'],
-      [2, 'aft'],
+      ['tooFewLimitPoints', 0, 'forward'],
+      ['tooFewLimitPoints', 0, 'aft'],
+      ['tooFewLimitPoints', 2, 'forward'],
+      ['tooFewLimitPoints', 2, 'aft'],
     ]);
   });
 
   it('leaves a one-point envelope computing', () => {
     const profile = withEnvelopes([singlePoint]);
-    expect(findProfileProblems(profile)).toHaveLength(2);
+    expect(findProfileProblems(profile)).toHaveLength(4);
     expect(checkCgEnvelopes(profile, 2400, 40)).toMatchObject([
       { status: 'within' },
     ]);
+  });
+});
+
+describe('findProfileProblems: no limit point at maximum weight', () => {
+  // FAA-H-8083-1B, p. 2-6: SR20 S/N 1005 through 1147, before SB 20-01-00.
+  const sr20BeforeBulletin: CgEnvelope = {
+    category: 'normal',
+    forwardLimits: [
+      { weight: 2110, arm: 138.7 },
+      { weight: 2694, arm: 141.0 },
+      { weight: 2900, arm: 143.0 },
+    ],
+    aftLimits: [
+      { weight: 2110, arm: 144.6 },
+      { weight: 2570, arm: 147.4 },
+      { weight: 2745, arm: 147.9 },
+      { weight: 2900, arm: 148.2 },
+    ],
+  };
+
+  it('finds both lines of the SR20 envelope from before the bulletin short of 3,000 lb', () => {
+    // Ours: 3,000 lb is the top of the envelope after the bulletin; the
+    // handbook text prints no maximum weight.
+    const profile: AircraftProfile = {
+      ...withEnvelopes([sr20BeforeBulletin]),
+      maxRampWeight: 3000,
+      maxTakeoffWeight: 3000,
+    };
+    expect(findProfileProblems(profile)).toEqual([
+      {
+        code: 'noLimitPointAtMaxWeight',
+        severity: 'error',
+        envelopeIndex: 0,
+        category: 'normal',
+        line: 'forward',
+        phase: 'takeoff',
+        maxWeight: 3000,
+        highestWeight: 2900,
+      },
+      {
+        code: 'noLimitPointAtMaxWeight',
+        severity: 'error',
+        envelopeIndex: 0,
+        category: 'normal',
+        line: 'aft',
+        phase: 'takeoff',
+        maxWeight: 3000,
+        highestWeight: 2900,
+      },
+    ]);
+  });
+
+  it('passes lines that end exactly at maximum takeoff and ramp weight', () => {
+    expect(findProfileProblems(withEnvelopes([fig51Normal]))).toEqual([]);
+  });
+
+  it('warns when the lines end at maximum takeoff weight but below maximum ramp weight', () => {
+    // Ours: a 3,110 lb ramp limit.
+    const profile: AircraftProfile = {
+      ...withEnvelopes([fig51Normal]),
+      maxRampWeight: 3110,
+    };
+    expect(findProfileProblems(profile)).toEqual([
+      {
+        code: 'noLimitPointAtMaxWeight',
+        severity: 'warning',
+        envelopeIndex: 0,
+        category: 'normal',
+        line: 'forward',
+        phase: 'ramp',
+        maxWeight: 3110,
+        highestWeight: 3100,
+      },
+      {
+        code: 'noLimitPointAtMaxWeight',
+        severity: 'warning',
+        envelopeIndex: 0,
+        category: 'normal',
+        line: 'aft',
+        phase: 'ramp',
+        maxWeight: 3110,
+        highestWeight: 3100,
+      },
+    ]);
+  });
+
+  it('finds only the line that stops short', () => {
+    // Ours: the Fig. 5-1 aft line ending at 3,000 lb.
+    const shortAft: CgEnvelope = {
+      ...fig51Normal,
+      aftLimits: [
+        { weight: 2250, arm: 46.0 },
+        { weight: 3000, arm: 46.0 },
+      ],
+    };
+    expect(findProfileProblems(withEnvelopes([shortAft]))).toEqual([
+      {
+        code: 'noLimitPointAtMaxWeight',
+        severity: 'error',
+        envelopeIndex: 0,
+        category: 'normal',
+        line: 'aft',
+        phase: 'takeoff',
+        maxWeight: 3100,
+        highestWeight: 3000,
+      },
+    ]);
+  });
+
+  it('gives each line one problem, the takeoff error before the ramp warning', () => {
+    // Ours: the aft line ends at 3,000 lb and the ramp limit is 3,110 lb.
+    const profile: AircraftProfile = {
+      ...withEnvelopes([
+        {
+          ...fig51Normal,
+          aftLimits: [
+            { weight: 2250, arm: 46.0 },
+            { weight: 3000, arm: 46.0 },
+          ],
+        },
+      ]),
+      maxRampWeight: 3110,
+    };
+    expect(findProfileProblems(profile)).toMatchObject([
+      { line: 'forward', severity: 'warning', phase: 'ramp' },
+      { line: 'aft', severity: 'error', phase: 'takeoff' },
+    ]);
+  });
+
+  it('leaves a lower utility envelope alone', () => {
+    // Ours: a utility envelope that ends at 2,700 lb.
+    const utility: CgEnvelope = {
+      category: 'utility',
+      forwardLimits: [
+        { weight: 2250, arm: 33.0 },
+        { weight: 2700, arm: 37.2 },
+      ],
+      aftLimits: [
+        { weight: 2250, arm: 42.0 },
+        { weight: 2700, arm: 42.0 },
+      ],
+    };
+    expect(findProfileProblems(withEnvelopes([fig51Normal, utility]))).toEqual(
+      [],
+    );
+  });
+
+  it('checks only the highest envelope when none reaches maximum weight', () => {
+    // Ours: a utility envelope that ends at 2,700 lb, below the SR20's 2,900.
+    const utility: CgEnvelope = {
+      category: 'utility',
+      forwardLimits: [
+        { weight: 2110, arm: 138.7 },
+        { weight: 2700, arm: 141.0 },
+      ],
+      aftLimits: [
+        { weight: 2110, arm: 144.6 },
+        { weight: 2700, arm: 147.0 },
+      ],
+    };
+    const profile: AircraftProfile = {
+      ...withEnvelopes([utility, sr20BeforeBulletin]),
+      maxRampWeight: 3000,
+      maxTakeoffWeight: 3000,
+    };
+    expect(
+      findProfileProblems(profile).map(({ envelopeIndex, line }) => [
+        envelopeIndex,
+        line,
+      ]),
+    ).toEqual([
+      [1, 'forward'],
+      [1, 'aft'],
+    ]);
+  });
+
+  it('names every envelope tied for highest', () => {
+    const profile: AircraftProfile = {
+      ...withEnvelopes([
+        sr20BeforeBulletin,
+        { ...sr20BeforeBulletin, category: 'acrobatic' },
+      ]),
+      maxRampWeight: 3000,
+      maxTakeoffWeight: 3000,
+    };
+    expect(
+      findProfileProblems(profile).map(({ envelopeIndex, line }) => [
+        envelopeIndex,
+        line,
+      ]),
+    ).toEqual([
+      [0, 'forward'],
+      [0, 'aft'],
+      [1, 'forward'],
+      [1, 'aft'],
+    ]);
+  });
+
+  it('lists lines with too few points before lines short of maximum weight', () => {
+    expect(
+      findProfileProblems(withEnvelopes([singlePoint])).map(
+        ({ code, line }) => [code, line],
+      ),
+    ).toEqual([
+      ['tooFewLimitPoints', 'forward'],
+      ['tooFewLimitPoints', 'aft'],
+      ['noLimitPointAtMaxWeight', 'forward'],
+      ['noLimitPointAtMaxWeight', 'aft'],
+    ]);
+  });
+
+  it('finds no short line when a one-point line sits at maximum weight', () => {
+    const short: CgEnvelope = {
+      ...fig51Normal,
+      forwardLimits: [{ weight: 3100, arm: 40.9 }],
+    };
+    expect(
+      findProfileProblems(withEnvelopes([short])).map(({ code }) => code),
+    ).toEqual(['tooFewLimitPoints']);
   });
 });
