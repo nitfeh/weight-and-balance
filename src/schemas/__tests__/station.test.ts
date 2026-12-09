@@ -37,6 +37,24 @@ describe('stationSchema', () => {
   });
 
   it.each([
+    ['a single seat', { ...seat, fixedWeight: 170 }],
+    ['a cargo area', { ...cargo, fixedWeight: 25 }],
+    ['an aircraft item', { ...aircraftItem, fixedWeight: 15 }],
+  ])('accepts a fixed weight on %s', (_, station) => {
+    expect(stationSchema.parse(station)).toEqual(station);
+  });
+
+  it('accepts a fixed weight on a station with no maximum weight', () => {
+    const station = {
+      type: 'cargo',
+      id: 'survival-kit',
+      arm: 95,
+      fixedWeight: 12,
+    };
+    expect(stationSchema.safeParse(station).success).toBe(true);
+  });
+
+  it.each([
     ['an unknown type', { ...seat, type: 'bunk' }],
     [
       'a misspelled key',
@@ -53,6 +71,14 @@ describe('stationSchema', () => {
       { type: 'seatRow', id: 'rear-seats', arm: 73 },
     ],
     ['a seat count on a single seat', { ...seat, seats: 1 }],
+    ['a fixed weight on a row of seats', { ...seatRow, fixedWeight: 340 }],
+    ['a zero fixed weight', { ...cargo, fixedWeight: 0 }],
+    ['a negative fixed weight', { ...cargo, fixedWeight: -25 }],
+    ['a fixed weight of NaN', { ...cargo, fixedWeight: Number.NaN }],
+    [
+      'an infinite fixed weight',
+      { ...cargo, fixedWeight: Number.POSITIVE_INFINITY },
+    ],
   ])('rejects %s', (_, station) => {
     expect(stationSchema.safeParse(station).success).toBe(false);
   });

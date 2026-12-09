@@ -16,7 +16,7 @@ This package says "weight" throughout. ICAO calls the same thing "mass".
 In this package: `arm`, `basicEmptyArm`.
 
 **Station** (GAMA, p. G‑5). "A location along the airplane fuselage usually given in terms of distance from the reference datum."
-In this package, a `Station` is a place a load goes: a seat, a row of seats, a cargo area or an aircraft item, each at an arm.
+In this package, a `Station` is a place a load goes: a seat, a row of seats, a cargo area or an aircraft item, each at an arm. A seat, cargo area or aircraft item with a `fixedWeight` has that weight on board on every flight and takes no load.
 
 **Structural station** (p. G‑5). "A location in the aircraft, such as a bulkhead, that is identified by a number designating its distance in inches or percent MAC from the datum. The datum is, therefore, identified as station zero. The stations and arms are identical. An item located at station +50 would have an arm of 50 inches."
 
@@ -46,6 +46,7 @@ In this package, a `Station` is a place a load goes: a seat, a row of seats, a c
 In this package: `basicEmptyWeight`.
 
 **Basic operating weight (BOW)** (p. G‑2). "The empty weight of the aircraft plus the weight of the required crew, their baggage, and other standard items, such as meals and potable water."
+In this package: basic empty weight plus every station's `fixedWeight`.
 
 **Basic operating index** (p. G‑2). "The moment of the airplane at its basic operating weight divided by the appropriate reduction factor."
 

@@ -48,6 +48,14 @@ describe('aircraftProfileSchema', () => {
     expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
   });
 
+  it('accepts a profile with a fixed weight on a station', () => {
+    const profile: AircraftProfile = {
+      ...c172s,
+      stations: [seat, { ...cargo, fixedWeight: 25 }],
+    };
+    expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+  });
+
   it('accepts a profile with no combined limits', () => {
     expect(aircraftProfileSchema.safeParse(c172s).success).toBe(true);
   });

@@ -7,10 +7,16 @@ const stationFields = {
   maxWeight: weightSchema.optional(),
 };
 
+/** A weight always on board at the station, added to basic operating weight. A station with one takes no load. */
+const fixedWeightField = {
+  fixedWeight: weightSchema.optional(),
+};
+
 /** A single seat. */
 export const seatStationSchema = z.strictObject({
   type: z.literal('seat'),
   ...stationFields,
+  ...fixedWeightField,
 });
 export type SeatStation = z.infer<typeof seatStationSchema>;
 
@@ -26,6 +32,7 @@ export type SeatRowStation = z.infer<typeof seatRowStationSchema>;
 export const cargoStationSchema = z.strictObject({
   type: z.literal('cargo'),
   ...stationFields,
+  ...fixedWeightField,
 });
 export type CargoStation = z.infer<typeof cargoStationSchema>;
 
@@ -33,6 +40,7 @@ export type CargoStation = z.infer<typeof cargoStationSchema>;
 export const aircraftItemStationSchema = z.strictObject({
   type: z.literal('aircraftItem'),
   ...stationFields,
+  ...fixedWeightField,
 });
 export type AircraftItemStation = z.infer<typeof aircraftItemStationSchema>;
 
