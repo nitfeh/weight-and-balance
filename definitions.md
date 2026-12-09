@@ -99,6 +99,11 @@ In this package: a tank's `unusableFuel`, the part of its capacity already in ba
 
 **Residual fuel** (p. G‑4). "The fuel that remains trapped in the system after draining the fuel from the aircraft with the aircraft in level flight attitude. The weight of this residual fuel is counted as part of the empty weight of the aircraft."
 
+**Minimum fuel** (p. G‑4). "The amount of fuel necessary for one-half hour of operation at the rated maximum-continuous power setting of the engine, which, for weight and balance purposes, is 1⁄12 gallon per maximum-except-takeoff (METO) horsepower. It is the maximum amount of fuel that could be used in weight and balance computations when low fuel might adversely affect the most critical balance conditions. To determine the weight of the minimum fuel in pounds, divide the METO horsepower by two."
+In this package: an adverse loading's `minimumFuel`, given directly or as `metoHorsepower` on a profile in pounds. It is split across the tanks in proportion to their usable fuel.
+
+**METO horsepower (maximum except takeoff HP)** (p. G‑4). "The maximum power allowed to be produced continuously by an engine. Takeoff power is usually limited to a given amount of time, such as 1 minute or 5 minutes."
+
 **Undrainable oil** (p. G‑5). "The oil that does not drain from an engine lubricating system when the aircraft is in the normal ground attitude and the drain valve is left open. The weight of the undrainable oil is part of the empty weight of the aircraft."
 In this package, an aircraft item with `contents: 'oil'` on a profile whose `oilInEmptyWeight` is `full` is a `countedTwice` problem.
 
@@ -117,6 +122,7 @@ In this package: each of the profile's `cgEnvelopes`. A point on a limit is with
 **Empty weight center of gravity range** (p. G‑3). "The distance between the allowable forward and aft empty-weight CG limits."
 
 **Adverse loaded CG check** (p. G‑1). "A weight and balance check to determine that no condition of legal loading of an aircraft can move the CG outside of its allowable limits."
+In this package, `findAdverseLoadings` returns the most forward and most aft loading for each envelope, with the pilot and passengers at an occupant weight and the minimum fuel. `faaAdverseLoadingDefaults` holds the FAA's assumptions (p. 7‑7).
 
 **Curtailment** (p. G‑2). "An operator created and FAA-approved operational loading envelope that is more restrictive than the manufacturer's CG envelope. It ensures that the aircraft will be operated within limits during all phases of flight. Curtailment typically accounts for, but is not limited to, in-flight movement of passengers and crew, service equipment, cargo variation, seating variation, etc."
 

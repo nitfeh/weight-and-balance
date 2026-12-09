@@ -1,0 +1,479 @@
+import { findBasicOperatingWeight } from './aircraft-profile.js';
+import {
+  type EnvelopeCheck,
+  checkCgEnvelope,
+  findCgLimits,
+  findEnvelopeMaxWeight,
+} from './cg-envelope.js';
+import { findLoadingPhases } from './loading-phases.js';
+import type { CgLimitLine } from './profile-problems.js';
+import type {
+  AdverseLoadingOptions,
+  AdverseLoadingRule,
+} from './schemas/adverse-loading.js';
+import type { AircraftProfile } from './schemas/aircraft-profile.js';
+import type { CgEnvelope } from './schemas/cg-envelope.js';
+import type { Load } from './schemas/load.js';
+import type { Loading } from './schemas/loading.js';
+import type { SeatRowStation, SeatStation } from './schemas/station.js';
+
+/** The FAA's assumptions for an adverse-loading check (FAA p. 7-7). The weights are in pounds and apply only to a profile in pounds: a pilot and each passenger at a nominal 170 lb, and a minimum fuel of METO horsepower ÷ 2 (1/12 gal per horsepower at 6 lb/gal). */
+export const faaAdverseLoadingDefaults = {
+  weightUnit: 'lb',
+  occupantWeight: 170,
+  minimumFuelPerMetoHorsepower: 0.5,
+  rule: 'limitAtEssentialWeight',
+} as const satisfies {
+  weightUnit: AircraftProfile['weightUnit'];
+  occupantWeight: number;
+  minimumFuelPerMetoHorsepower: number;
+  rule: AdverseLoadingRule;
+};
+
+/** The most forward or most aft loading for one envelope, with its weight, moment and CG arm and its check against that envelope. `unboundedStationIds` are cargo areas and aircraft items the check would load but which have no maximum weight; they are left empty. */
+export interface AdverseLoading {
+  loading: Loading;
+  weight: number;
+  moment: number;
+  arm: number;
+  check: EnvelopeCheck;
+  unboundedStationIds: string[];
+}
+
+/** The most forward and most aft loadings for one envelope, identified by its index in the profile. */
+export interface EnvelopeAdverseLoadings {
+  envelopeIndex: number;
+  category: string;
+  forward: AdverseLoading;
+  aft: AdverseLoading;
+}
+
+/** The adverse loadings for every envelope, in profile order, with the occupant weight, minimum fuel and rule they assume. */
+export interface AdverseLoadings {
+  occupantWeight: number;
+  minimumFuel: number;
+  rule: AdverseLoadingRule;
+  envelopes: EnvelopeAdverseLoadings[];
+}
+
+/** The most items `everyCombination` tries every set of. */
+const maxCombinationItems = 20;
+
+interface Item {
+  stationId?: string;
+  tankId?: string;
+  isSeat: boolean;
+  arm: number;
+  capacity: number;
+}
+
+interface Essentials {
+  weight: number;
+  moment: number;
+  pilotStation: SeatStation | SeatRowStation;
+  occupantWeight: number;
+  minimumFuelShares: Map<string, number>;
+  combinedRemaining: Map<string, number>;
+}
+
+interface Fill {
+  weight: number;
+  moment: number;
+  amounts: Map<Item, number>;
+}
+
+/**
+ * Returns the most forward and most aft legal loading for each envelope (FAA p. 7-7). Each holds the basic operating weight, the pilot and the minimum fuel, and fills the items its rule picks, most adverse first, up to the lower of maximum takeoff weight and the envelope's highest weight.
+ * Throws a RangeError when the pilot station is unknown, isn't a seat or seat row or has a fixed weight; when a default weight is needed on a profile not in pounds; when neither minimum fuel nor METO horsepower is given; when the minimum fuel is more than the usable fuel; or when `everyCombination` has more than 20 items to try.
+ */
+export function findAdverseLoadings(
+  profile: AircraftProfile,
+  options: AdverseLoadingOptions,
+): AdverseLoadings {
+  const pilotStation = findPilotStation(profile, options.pilotStationId);
+  const occupantWeight = resolveOccupantWeight(profile, options);
+  const minimumFuel = resolveMinimumFuel(profile, options);
+  const rule = options.rule ?? faaAdverseLoadingDefaults.rule;
+
+  const essentials = findEssentials(
+    profile,
+    pilotStation,
+    occupantWeight,
+    minimumFuel,
+  );
+  const { items, unboundedStations } = findItems(profile, essentials);
+
+  if (rule === 'everyCombination' && items.length > maxCombinationItems) {
+    throw new RangeError(
+      `everyCombination tries at most ${maxCombinationItems} items; this profile has ${items.length}`,
+    );
+  }
+
+  const findOne = (envelope: CgEnvelope, line: CgLimitLine): AdverseLoading => {
+    const cap = Math.min(
+      profile.maxTakeoffWeight,
+      findEnvelopeMaxWeight(envelope),
+    );
+    const sorted = [...items].sort((a, b) =>
+      line === 'forward' ? a.arm - b.arm : b.arm - a.arm,
+    );
+
+    let fill: Fill;
+    let unboundedStationIds: string[];
+    if (rule === 'limitAtEssentialWeight') {
+      const limits = findCgLimits(envelope, essentials.weight);
+      const isAdverse = (arm: number): boolean =>
+        limits !== undefined &&
+        (line === 'forward' ? arm < limits.forwardArm : arm > limits.aftArm);
+      fill = fillItems(
+        sorted.filter(({ arm }) => isAdverse(arm)),
+        essentials,
+        profile,
+        cap,
+      );
+      unboundedStationIds = unboundedStations
+        .filter(({ arm }) => isAdverse(arm))
+        .map(({ id }) => id);
+    } else {
+      fill = findMostAdverseFill(
+        sorted,
+        essentials,
+        profile,
+        cap,
+        envelope,
+        line,
+      );
+      unboundedStationIds = unboundedStations.map(({ id }) => id);
+    }
+
+    const loading = buildLoading(profile, essentials, fill);
+    const { weight, moment, arm } = findLoadingPhases(profile, loading).takeoff;
+    return {
+      loading,
+      weight,
+      moment,
+      arm,
+      check: checkCgEnvelope(envelope, weight, arm),
+      unboundedStationIds,
+    };
+  };
+
+  return {
+    occupantWeight,
+    minimumFuel,
+    rule,
+    envelopes: profile.cgEnvelopes.map((envelope, envelopeIndex) => ({
+      envelopeIndex,
+      category: envelope.category,
+      forward: findOne(envelope, 'forward'),
+      aft: findOne(envelope, 'aft'),
+    })),
+  };
+}
+
+function findPilotStation(
+  profile: AircraftProfile,
+  pilotStationId: string,
+): SeatStation | SeatRowStation {
+  const station = profile.stations.find(({ id }) => id === pilotStationId);
+  if (station === undefined) {
+    throw new RangeError(`No station with id "${pilotStationId}"`);
+  }
+  if (station.type !== 'seat' && station.type !== 'seatRow') {
+    throw new RangeError(`Pilot station "${pilotStationId}" is not a seat`);
+  }
+  if (station.type === 'seat' && station.fixedWeight !== undefined) {
+    throw new RangeError(
+      `Pilot station "${pilotStationId}" has a fixed weight`,
+    );
+  }
+  return station;
+}
+
+function resolveOccupantWeight(
+  profile: AircraftProfile,
+  options: AdverseLoadingOptions,
+): number {
+  if (options.occupantWeight !== undefined) {
+    return options.occupantWeight;
+  }
+  if (profile.weightUnit !== faaAdverseLoadingDefaults.weightUnit) {
+    throw new RangeError(
+      `The default occupant weight is in lb; give one in ${profile.weightUnit}`,
+    );
+  }
+  return faaAdverseLoadingDefaults.occupantWeight;
+}
+
+function resolveMinimumFuel(
+  profile: AircraftProfile,
+  options: AdverseLoadingOptions,
+): number {
+  let minimumFuel: number;
+  if (options.minimumFuel !== undefined) {
+    minimumFuel = options.minimumFuel;
+  } else if (options.metoHorsepower !== undefined) {
+    if (profile.weightUnit !== faaAdverseLoadingDefaults.weightUnit) {
+      throw new RangeError(
+        `Minimum fuel from METO horsepower is in lb; give it in ${profile.weightUnit}`,
+      );
+    }
+    minimumFuel =
+      options.metoHorsepower *
+      faaAdverseLoadingDefaults.minimumFuelPerMetoHorsepower;
+  } else {
+    throw new RangeError('Give a minimum fuel or METO horsepower');
+  }
+
+  const usableFuel = profile.fuelTanks.reduce(
+    (sum, { capacity, unusableFuel }) => sum + capacity - unusableFuel,
+    0,
+  );
+  if (minimumFuel > usableFuel) {
+    throw new RangeError(
+      `Minimum fuel ${minimumFuel} is more than the usable fuel ${usableFuel}`,
+    );
+  }
+  return minimumFuel;
+}
+
+function findEssentials(
+  profile: AircraftProfile,
+  pilotStation: SeatStation | SeatRowStation,
+  occupantWeight: number,
+  minimumFuel: number,
+): Essentials {
+  const base = findBasicOperatingWeight(
+    profile,
+    findEquipmentInBasicEmptyWeight(profile),
+  );
+  let weight = base.weight + occupantWeight;
+  let moment = base.moment + occupantWeight * pilotStation.arm;
+
+  const usableFuel = profile.fuelTanks.reduce(
+    (sum, { capacity, unusableFuel }) => sum + capacity - unusableFuel,
+    0,
+  );
+  const minimumFuelShares = new Map<string, number>();
+  for (const { id, arm, capacity, unusableFuel } of profile.fuelTanks) {
+    const share =
+      minimumFuel === 0
+        ? 0
+        : (minimumFuel * (capacity - unusableFuel)) / usableFuel;
+    minimumFuelShares.set(id, share);
+    weight += share;
+    moment += share * arm;
+  }
+
+  const combinedRemaining = new Map<string, number>(
+    (profile.combinedLimits ?? []).map(({ id, stationIds, maxWeight }) => [
+      id,
+      stationIds.includes(pilotStation.id)
+        ? maxWeight - occupantWeight
+        : maxWeight,
+    ]),
+  );
+
+  return {
+    weight,
+    moment,
+    pilotStation,
+    occupantWeight,
+    minimumFuelShares,
+    combinedRemaining,
+  };
+}
+
+function findEquipmentInBasicEmptyWeight(profile: AircraftProfile): string[] {
+  return (profile.optionalEquipment ?? [])
+    .filter(({ inBasicEmptyWeight }) => inBasicEmptyWeight)
+    .map(({ id }) => id);
+}
+
+function findItems(
+  profile: AircraftProfile,
+  essentials: Essentials,
+): { items: Item[]; unboundedStations: { id: string; arm: number }[] } {
+  const items: Item[] = [];
+  const unboundedStations: { id: string; arm: number }[] = [];
+
+  for (const station of profile.stations) {
+    if (station.type !== 'seatRow' && station.fixedWeight !== undefined) {
+      continue;
+    }
+
+    if (station.type === 'seat' || station.type === 'seatRow') {
+      const isPilotStation = station.id === essentials.pilotStation.id;
+      const seats = station.type === 'seat' ? 1 : station.seats;
+      const occupants = isPilotStation ? seats - 1 : seats;
+      const pilotWeight = isPilotStation ? essentials.occupantWeight : 0;
+      const capacity = Math.min(
+        occupants * essentials.occupantWeight,
+        (station.maxWeight ?? Infinity) - pilotWeight,
+      );
+      if (capacity > 0) {
+        items.push({
+          stationId: station.id,
+          isSeat: true,
+          arm: station.arm,
+          capacity,
+        });
+      }
+    } else if (station.maxWeight === undefined) {
+      unboundedStations.push({ id: station.id, arm: station.arm });
+    } else {
+      items.push({
+        stationId: station.id,
+        isSeat: false,
+        arm: station.arm,
+        capacity: station.maxWeight,
+      });
+    }
+  }
+
+  for (const { id, arm, capacity, unusableFuel } of profile.fuelTanks) {
+    const room =
+      capacity - unusableFuel - (essentials.minimumFuelShares.get(id) ?? 0);
+    if (room > 0) {
+      items.push({ tankId: id, isSeat: false, arm, capacity: room });
+    }
+  }
+
+  return { items, unboundedStations };
+}
+
+/** Fills items in the order given, each up to its capacity, its combined limits and the cap. */
+function fillItems(
+  items: readonly Item[],
+  essentials: Essentials,
+  profile: AircraftProfile,
+  cap: number,
+): Fill {
+  const combinedRemaining = new Map(essentials.combinedRemaining);
+  const amounts = new Map<Item, number>();
+  let { weight, moment } = essentials;
+
+  for (const item of items) {
+    const limits = (profile.combinedLimits ?? []).filter(
+      ({ stationIds }) =>
+        item.stationId !== undefined && stationIds.includes(item.stationId),
+    );
+    const amount = Math.min(
+      item.capacity,
+      cap - weight,
+      ...limits.map(({ id }) => combinedRemaining.get(id) ?? 0),
+    );
+    if (amount <= 0) {
+      continue;
+    }
+
+    amounts.set(item, amount);
+    weight += amount;
+    moment += amount * item.arm;
+    for (const { id } of limits) {
+      combinedRemaining.set(id, (combinedRemaining.get(id) ?? 0) - amount);
+    }
+  }
+
+  return { weight, moment, amounts };
+}
+
+/** Tries every set of items, each filled most adverse first, and returns the fill with the smallest margin to the line. On a tie, the first set found is kept. */
+function findMostAdverseFill(
+  sorted: readonly Item[],
+  essentials: Essentials,
+  profile: AircraftProfile,
+  cap: number,
+  envelope: CgEnvelope,
+  line: CgLimitLine,
+): Fill {
+  let best: Fill | undefined;
+  let bestMargin = Infinity;
+
+  for (let mask = 0; mask < 2 ** sorted.length; mask++) {
+    const fill = fillItems(
+      sorted.filter((_, index) => Math.floor(mask / 2 ** index) % 2 === 1),
+      essentials,
+      profile,
+      cap,
+    );
+    const limits = findCgLimits(envelope, fill.weight);
+    if (limits === undefined) {
+      best ??= fill;
+      continue;
+    }
+
+    const arm = fill.moment / fill.weight;
+    const margin =
+      line === 'forward' ? arm - limits.forwardArm : limits.aftArm - arm;
+    if (margin < bestMargin) {
+      best = fill;
+      bestMargin = margin;
+    }
+  }
+
+  return best ?? fillItems([], essentials, profile, cap);
+}
+
+function buildLoading(
+  profile: AircraftProfile,
+  essentials: Essentials,
+  fill: Fill,
+): Loading {
+  const filledStations = new Map<string, Item>();
+  const filledTanks = new Map<string, number>();
+  for (const [item, amount] of fill.amounts) {
+    if (item.stationId !== undefined) {
+      filledStations.set(item.stationId, item);
+    }
+    if (item.tankId !== undefined) {
+      filledTanks.set(item.tankId, amount);
+    }
+  }
+
+  const loads: Load[] = [];
+  for (const station of profile.stations) {
+    if (station.id === essentials.pilotStation.id) {
+      loads.push({
+        stationId: station.id,
+        kind: 'person',
+        weight: essentials.occupantWeight,
+      });
+    }
+
+    const item = filledStations.get(station.id);
+    const amount = item === undefined ? undefined : fill.amounts.get(item);
+    if (item === undefined || amount === undefined) {
+      continue;
+    }
+    if (!item.isSeat) {
+      loads.push({ stationId: station.id, kind: 'object', weight: amount });
+      continue;
+    }
+
+    let remaining = amount;
+    while (remaining > 0) {
+      const weight = Math.min(remaining, essentials.occupantWeight);
+      loads.push({ stationId: station.id, kind: 'person', weight });
+      remaining -= weight;
+    }
+  }
+
+  const fuelLoads = profile.fuelTanks
+    .map(({ id }) => ({
+      tankId: id,
+      weight:
+        (essentials.minimumFuelShares.get(id) ?? 0) +
+        (filledTanks.get(id) ?? 0),
+      basis: 'usable' as const,
+    }))
+    .filter(({ weight }) => weight > 0);
+
+  return {
+    installedEquipmentIds: findEquipmentInBasicEmptyWeight(profile),
+    loads,
+    fuelLoads,
+    startAndTaxiFuel: 0,
+    fuelBurned: 0,
+  };
+}
