@@ -3,6 +3,7 @@ import { findCgLimits, findEnvelopeMaxWeight } from './cg-envelope.js';
 import type { LoadingPhaseName } from './loading-phases.js';
 import type { AircraftProfile } from './schemas/aircraft-profile.js';
 import type { CgEnvelope, CgLimitPoint } from './schemas/cg-envelope.js';
+import type { StationContents } from './schemas/station.js';
 
 /** How serious a profile problem is. */
 export type ProfileProblemSeverity = 'error' | 'warning';
@@ -72,13 +73,22 @@ export interface EnvelopeOutOfReachProblem {
   reductionFactor?: ReductionFactor;
 }
 
+/** An aircraft item holding oil or unusable fuel that basic empty weight already includes: unusable fuel when any tank has some, oil when `oilInEmptyWeight` is `full`. Always an error. */
+export interface CountedTwiceProblem {
+  code: 'countedTwice';
+  severity: ProfileProblemSeverity;
+  stationId: string;
+  contents: StationContents;
+}
+
 /** A problem with a profile's data. */
 export type ProfileProblem =
   | TooFewLimitPointsProblem
   | NoLimitPointAtMaxWeightProblem
   | LimitPointAboveMaxWeightProblem
   | NoLimitPointAtEmptyWeightProblem
-  | EnvelopeOutOfReachProblem;
+  | EnvelopeOutOfReachProblem
+  | CountedTwiceProblem;
 
 /** What kind of problem a profile has. */
 export type ProfileProblemCode = ProfileProblem['code'];
@@ -87,7 +97,7 @@ const minLimitPoints = 2;
 
 const reductionFactors: readonly ReductionFactor[] = [1, 100, 1000];
 
-/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach. Each check lists envelopes in profile order, the forward line before the aft line. An empty list means none was found. */
+/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice. Each check lists envelopes in profile order, the forward line before the aft line, and stations in profile order. An empty list means none was found. */
 export function findProfileProblems(
   profile: AircraftProfile,
 ): ProfileProblem[] {
@@ -103,6 +113,7 @@ export function findProfileProblems(
       findPointsAboveEmptyWeight(profile, envelope, envelopeIndex),
     ),
     ...findEnvelopesOutOfReach(profile),
+    ...findCountedTwiceProblems(profile),
   ];
 }
 
@@ -368,4 +379,33 @@ function readAsMoments(
     forwardLimits: readLine(envelope.forwardLimits),
     aftLimits: readLine(envelope.aftLimits),
   };
+}
+
+function findCountedTwiceProblems(
+  profile: AircraftProfile,
+): CountedTwiceProblem[] {
+  const isInEmptyWeight: Record<StationContents, boolean> = {
+    oil: profile.oilInEmptyWeight === 'full',
+    unusableFuel: profile.fuelTanks.some(
+      ({ unusableFuel }) => unusableFuel > 0,
+    ),
+  };
+
+  return profile.stations.flatMap((station): CountedTwiceProblem[] => {
+    if (
+      station.type !== 'aircraftItem' ||
+      station.contents === undefined ||
+      !isInEmptyWeight[station.contents]
+    ) {
+      return [];
+    }
+    return [
+      {
+        code: 'countedTwice',
+        severity: 'error',
+        stationId: station.id,
+        contents: station.contents,
+      },
+    ];
+  });
 }

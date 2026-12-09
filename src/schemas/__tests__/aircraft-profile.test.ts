@@ -103,6 +103,14 @@ describe('aircraftProfileSchema', () => {
     expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
   });
 
+  it.each([['full'], ['undrainable']])(
+    'accepts %s oil in empty weight',
+    (oilInEmptyWeight) => {
+      const profile = { ...c172s, oilInEmptyWeight };
+      expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+    },
+  );
+
   it('accepts a profile with no combined limits', () => {
     expect(aircraftProfileSchema.safeParse(c172s).success).toBe(true);
   });
@@ -118,6 +126,7 @@ describe('aircraftProfileSchema', () => {
     ['a zero-fuel limit of NaN', { maxZeroFuelWeight: Number.NaN }],
     ['an infinite arm', { basicEmptyArm: Number.POSITIVE_INFINITY }],
     ['an unknown unit', { weightUnit: 'stone' }],
+    ['unknown oil in empty weight', { oilInEmptyWeight: 'drained' }],
     ['a misspelled key', { maxZeroFuelWieght: 2400 }],
     ['an invalid station', { stations: [{ ...seat, arm: Number.NaN }] }],
     [

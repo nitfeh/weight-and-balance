@@ -37,11 +37,16 @@ export const cargoStationSchema = z.strictObject({
 });
 export type CargoStation = z.infer<typeof cargoStationSchema>;
 
+/** What an aircraft item holds, when it holds oil or unusable fuel. */
+export const stationContentsSchema = z.enum(['oil', 'unusableFuel']);
+export type StationContents = z.infer<typeof stationContentsSchema>;
+
 /** An item carried on the aircraft, such as oil or a survival kit. */
 export const aircraftItemStationSchema = z.strictObject({
   type: z.literal('aircraftItem'),
   ...stationFields,
   ...fixedWeightField,
+  contents: stationContentsSchema.optional(),
 });
 export type AircraftItemStation = z.infer<typeof aircraftItemStationSchema>;
 

@@ -45,6 +45,14 @@ describe('stationSchema', () => {
     expect(stationSchema.parse(station)).toEqual(station);
   });
 
+  it.each([['oil'], ['unusableFuel']])(
+    'accepts an aircraft item holding %s',
+    (contents) => {
+      const station = { ...aircraftItem, contents };
+      expect(stationSchema.parse(station)).toEqual(station);
+    },
+  );
+
   it('accepts a fixed weight on a station with no maximum weight', () => {
     const station = {
       type: 'cargo',
@@ -76,6 +84,9 @@ describe('stationSchema', () => {
     ['a zero fixed weight', { ...cargo, fixedWeight: 0 }],
     ['a negative fixed weight', { ...cargo, fixedWeight: -25 }],
     ['a fixed weight of NaN', { ...cargo, fixedWeight: Number.NaN }],
+    ['unknown contents', { ...aircraftItem, contents: 'water' }],
+    ['contents on a single seat', { ...seat, contents: 'oil' }],
+    ['contents on a cargo area', { ...cargo, contents: 'unusableFuel' }],
     [
       'an infinite fixed weight',
       { ...cargo, fixedWeight: Number.POSITIVE_INFINITY },

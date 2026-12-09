@@ -4,12 +4,15 @@ import {
   type AircraftProfile,
   type CgEnvelope,
   type ProfileProblem,
+  type Station,
   checkCgEnvelopes,
   findProfileProblems,
 } from '../weight-and-balance.js';
 
 const lineOf = (problem: ProfileProblem) =>
   'line' in problem ? problem.line : undefined;
+const envelopeOf = (problem: ProfileProblem) =>
+  'envelopeIndex' in problem ? problem.envelopeIndex : undefined;
 
 // FAA-H-8083-1B, Fig. 5-1 (p. 5-2): CG range (+40.9) to (+46.0) at 3,100 lb,
 // (+33.0) to (+46.0) at 2,250 lb or less, straight line variation between.
@@ -186,7 +189,7 @@ describe('findProfileProblems', () => {
     expect(
       problems.map((problem) => [
         problem.code,
-        problem.envelopeIndex,
+        envelopeOf(problem),
         lineOf(problem),
       ]),
     ).toEqual([
@@ -376,7 +379,7 @@ describe('findProfileProblems: no limit point at maximum weight', () => {
     };
     expect(
       findProfileProblems(profile).map((problem) => [
-        problem.envelopeIndex,
+        envelopeOf(problem),
         lineOf(problem),
       ]),
     ).toEqual([
@@ -397,7 +400,7 @@ describe('findProfileProblems: no limit point at maximum weight', () => {
     };
     expect(
       findProfileProblems(profile).map((problem) => [
-        problem.envelopeIndex,
+        envelopeOf(problem),
         lineOf(problem),
       ]),
     ).toEqual([
@@ -794,11 +797,7 @@ describe('findProfileProblems: envelope out of reach', () => {
     expect(
       findProfileProblems(
         withStations([fig51Normal, printedTypedAsMoments]),
-      ).map((problem) => [
-        problem.code,
-        problem.envelopeIndex,
-        lineOf(problem),
-      ]),
+      ).map((problem) => [problem.code, envelopeOf(problem), lineOf(problem)]),
     ).toEqual([
       ['noLimitPointAtEmptyWeight', 1, 'forward'],
       ['noLimitPointAtEmptyWeight', 1, 'aft'],
@@ -888,5 +887,207 @@ describe('findProfileProblems: envelope out of reach', () => {
       ],
     };
     expect(findProfileProblems(profile)).toEqual([]);
+  });
+});
+
+describe('findProfileProblems: oil or unusable fuel counted twice', () => {
+  // FAA-H-8083-1B, Fig. 7-6 (p. 7-6): empty weight 1,876.0 lb at +36.14,
+  // Fig. 5-1's CG range, seats at +34 and +74, baggage at +97 and +116, two
+  // 46 gal tanks at +48.2 and oil 12 qt at (-15). Note 1: empty weight
+  // includes unusable fuel of 30 lb (+46) and undrainable oil of 0 lb. The
+  // 276 lb tanks at 6 lb/gal, with the 30 lb split 15 and 15, and the ramp
+  // limit are ours.
+  const fig76: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1876,
+    basicEmptyArm: 36.14,
+    oilInEmptyWeight: 'undrainable',
+    maxRampWeight: 3100,
+    maxTakeoffWeight: 3100,
+    maxLandingWeight: 2950,
+    stations: [
+      { type: 'seatRow', id: 'front', arm: 34, seats: 2 },
+      { type: 'seatRow', id: 'rear', arm: 74, seats: 2 },
+      { type: 'cargo', id: 'baggage-a', arm: 97, maxWeight: 100 },
+      { type: 'cargo', id: 'baggage-b', arm: 116, maxWeight: 60 },
+      { type: 'aircraftItem', id: 'oil', arm: -15, contents: 'oil' },
+    ],
+    fuelTanks: [
+      { id: 'left', arm: 48.2, capacity: 276, unusableFuel: 15 },
+      { id: 'right', arm: 48.2, capacity: 276, unusableFuel: 15 },
+    ],
+    cgEnvelopes: [fig51Normal],
+  };
+
+  // Note 1's unusable fuel, added again as a station.
+  const unusableFuel: Station = {
+    type: 'aircraftItem',
+    id: 'unusable-fuel',
+    arm: 46,
+    fixedWeight: 30,
+    contents: 'unusableFuel',
+  };
+
+  // FAA-H-8083-1B, Fig. 6-1 (p. 6-2): weighed "with fuel drained and oil
+  // full", empty weight 3,404 lb at +35.28 (Fig. 6-3), seats at +37 and +75,
+  // baggage at -15 and +113, two tanks of 105.0 gal (103.0 usable) at +61.0,
+  // oil 24 quarts at -3.3. CG range (+38) to (+43.1) at 5,200 lb, (+43.6) at
+  // 4,800 lb, (+32) to (+43.6) at 4,300 lb or less. The 5,200 lb maximum is
+  // Fig. 6-3's; using it for ramp and landing is ours.
+  const fig61: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 3404,
+    basicEmptyArm: 35.28,
+    oilInEmptyWeight: 'full',
+    maxRampWeight: 5200,
+    maxTakeoffWeight: 5200,
+    maxLandingWeight: 5200,
+    stations: [
+      { type: 'seatRow', id: 'front', arm: 37, seats: 2 },
+      { type: 'seatRow', id: 'row-2', arm: 75, seats: 2 },
+      { type: 'cargo', id: 'forward-baggage', arm: -15, maxWeight: 100 },
+      { type: 'cargo', id: 'aft-baggage', arm: 113, maxWeight: 200 },
+    ],
+    fuelTanks: [
+      { id: 'left', arm: 61, capacity: 630, unusableFuel: 12 },
+      { id: 'right', arm: 61, capacity: 630, unusableFuel: 12 },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 3404, arm: 32 },
+          { weight: 4300, arm: 32 },
+          { weight: 5200, arm: 38 },
+        ],
+        aftLimits: [
+          { weight: 3404, arm: 43.6 },
+          { weight: 4800, arm: 43.6 },
+          { weight: 5200, arm: 43.1 },
+        ],
+      },
+    ],
+  };
+
+  // Fig. 6-1's 24 quarts at 7.5 lb/gal (FAA p. 3-4): 45 lb.
+  const oil: Station = {
+    type: 'aircraftItem',
+    id: 'oil',
+    arm: -3.3,
+    fixedWeight: 45,
+    contents: 'oil',
+  };
+
+  const withStations = (
+    profile: AircraftProfile,
+    ...stations: Station[]
+  ): AircraftProfile => ({
+    ...profile,
+    stations: [...profile.stations, ...stations],
+  });
+
+  it('passes an oil station when empty weight has only undrainable oil', () => {
+    expect(findProfileProblems(fig76)).toEqual([]);
+  });
+
+  it('finds unusable fuel that empty weight already includes', () => {
+    expect(findProfileProblems(withStations(fig76, unusableFuel))).toEqual([
+      {
+        code: 'countedTwice',
+        severity: 'error',
+        stationId: 'unusable-fuel',
+        contents: 'unusableFuel',
+      },
+    ]);
+  });
+
+  it('passes Fig. 6-1 with no oil station', () => {
+    expect(findProfileProblems(fig61)).toEqual([]);
+  });
+
+  it('finds oil when empty weight has full oil', () => {
+    expect(findProfileProblems(withStations(fig61, oil))).toEqual([
+      {
+        code: 'countedTwice',
+        severity: 'error',
+        stationId: 'oil',
+        contents: 'oil',
+      },
+    ]);
+  });
+
+  it('finds an oil station that takes a load', () => {
+    const loadable: Station = {
+      type: 'aircraftItem',
+      id: 'oil',
+      arm: -3.3,
+      contents: 'oil',
+    };
+    expect(findProfileProblems(withStations(fig61, loadable))).toMatchObject([
+      { code: 'countedTwice', stationId: 'oil' },
+    ]);
+  });
+
+  it('passes oil when the profile does not say what empty weight holds', () => {
+    const { oilInEmptyWeight: _, ...profile } = fig61;
+    expect(findProfileProblems(withStations(profile, oil))).toEqual([]);
+  });
+
+  it('passes unusable fuel when no tank has any in empty weight', () => {
+    // A licensed empty weight that leaves unusable fuel out.
+    const profile: AircraftProfile = {
+      ...withStations(fig76, unusableFuel),
+      fuelTanks: fig76.fuelTanks.map((tank) => ({ ...tank, unusableFuel: 0 })),
+    };
+    expect(findProfileProblems(profile)).toEqual([]);
+  });
+
+  it('passes unusable fuel on a profile with no tanks', () => {
+    const profile: AircraftProfile = {
+      ...withStations(fig76, unusableFuel),
+      fuelTanks: [],
+    };
+    expect(findProfileProblems(profile)).toEqual([]);
+  });
+
+  it('passes an aircraft item that says nothing of its contents', () => {
+    const item: Station = {
+      type: 'aircraftItem',
+      id: 'oil',
+      arm: -3.3,
+      fixedWeight: 45,
+    };
+    expect(findProfileProblems(withStations(fig61, item))).toEqual([]);
+  });
+
+  it('lists envelopes out of reach before stations counted twice', () => {
+    const profile: AircraftProfile = {
+      ...withStations(fig61, unusableFuel, oil),
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 3404, arm: 70 },
+            { weight: 5200, arm: 70 },
+          ],
+          aftLimits: [
+            { weight: 3404, arm: 80 },
+            { weight: 5200, arm: 80 },
+          ],
+        },
+      ],
+    };
+    expect(
+      findProfileProblems(profile).map((problem) => [
+        problem.code,
+        'stationId' in problem ? problem.stationId : undefined,
+      ]),
+    ).toEqual([
+      ['envelopeOutOfReach', undefined],
+      ['countedTwice', 'unusable-fuel'],
+      ['countedTwice', 'oil'],
+    ]);
   });
 });

@@ -41,6 +41,7 @@ In this package, `ReductionFactor` is 1, 100 or 1,000, where 1 is a full moment.
 ## Weights
 
 **Empty weight** (p. G‑2). "The weight of the airframe, engines, all permanently installed equipment, and unusable fuel. Depending upon the part of the federal regulations under which the aircraft was certificated, either the undrainable oil or full reservoir of oil is included."
+In this package, a profile's `oilInEmptyWeight` says which: `full` or `undrainable`. Left out, the engine doesn't assume either.
 
 **Standard empty weight** (GAMA, p. G‑4). "The weight of a standard airplane including unusable fuel, full operating fluids, and full oil."
 
@@ -94,11 +95,12 @@ In this package: `maxZeroFuelWeight`. When a profile has none, this package uses
 In this package, each of the profile's `fuelTanks` has a `capacity` and an `unusableFuel`; its usable fuel is `capacity − unusableFuel`. A `FuelLoad` says whether its weight is usable fuel or total fuel. `resolveUsableFuel` returns the usable fuel of each load.
 
 **Unusable fuel** (GAMA, p. G‑5). "The fuel remaining after a test has been completed in accordance with governmental regulations."
-In this package: a tank's `unusableFuel`, the part of its capacity already in basic empty weight. It is subtracted from a fuel load given as total fuel, and `resolveUsableFuel` reports the amount taken off.
+In this package: a tank's `unusableFuel`, the part of its capacity already in basic empty weight. It is subtracted from a fuel load given as total fuel, and `resolveUsableFuel` reports the amount taken off. An aircraft item with `contents: 'unusableFuel'` on a profile whose tanks have unusable fuel is a `countedTwice` problem.
 
 **Residual fuel** (p. G‑4). "The fuel that remains trapped in the system after draining the fuel from the aircraft with the aircraft in level flight attitude. The weight of this residual fuel is counted as part of the empty weight of the aircraft."
 
 **Undrainable oil** (p. G‑5). "The oil that does not drain from an engine lubricating system when the aircraft is in the normal ground attitude and the drain valve is left open. The weight of the undrainable oil is part of the empty weight of the aircraft."
+In this package, an aircraft item with `contents: 'oil'` on a profile whose `oilInEmptyWeight` is `full` is a `countedTwice` problem.
 
 ## CG limits and envelopes
 
