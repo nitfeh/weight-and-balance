@@ -43,18 +43,30 @@ export interface LimitPointAboveMaxWeightProblem {
   highestWeight: number;
 }
 
+/** A CG limit line whose lowest weight is above basic empty weight. Always a warning. Below the lowest point the line's arm holds. */
+export interface NoLimitPointAtEmptyWeightProblem {
+  code: 'noLimitPointAtEmptyWeight';
+  severity: ProfileProblemSeverity;
+  envelopeIndex: number;
+  category: string;
+  line: CgLimitLine;
+  basicEmptyWeight: number;
+  lowestWeight: number;
+}
+
 /** A problem with a profile's data. */
 export type ProfileProblem =
   | TooFewLimitPointsProblem
   | NoLimitPointAtMaxWeightProblem
-  | LimitPointAboveMaxWeightProblem;
+  | LimitPointAboveMaxWeightProblem
+  | NoLimitPointAtEmptyWeightProblem;
 
 /** What kind of problem a profile has. */
 export type ProfileProblemCode = ProfileProblem['code'];
 
 const minLimitPoints = 2;
 
-/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it. Each check lists envelopes in profile order, the forward line before the aft line. An empty list means none was found. */
+/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight. Each check lists envelopes in profile order, the forward line before the aft line. An empty list means none was found. */
 export function findProfileProblems(
   profile: AircraftProfile,
 ): ProfileProblem[] {
@@ -65,6 +77,9 @@ export function findProfileProblems(
     ...findMaxWeightPointProblems(profile),
     ...profile.cgEnvelopes.flatMap((envelope, envelopeIndex) =>
       findPointsAboveMaxWeight(profile, envelope, envelopeIndex),
+    ),
+    ...profile.cgEnvelopes.flatMap((envelope, envelopeIndex) =>
+      findPointsAboveEmptyWeight(profile, envelope, envelopeIndex),
     ),
   ];
 }
@@ -173,5 +188,34 @@ function findPointsAboveMaxWeight(
     }
 
     return [];
+  });
+}
+
+function findPointsAboveEmptyWeight(
+  profile: AircraftProfile,
+  envelope: CgEnvelope,
+  envelopeIndex: number,
+): NoLimitPointAtEmptyWeightProblem[] {
+  const lines: [CgLimitLine, readonly CgLimitPoint[]][] = [
+    ['forward', envelope.forwardLimits],
+    ['aft', envelope.aftLimits],
+  ];
+
+  return lines.flatMap(([line, points]): NoLimitPointAtEmptyWeightProblem[] => {
+    const lowestWeight = Math.min(...points.map(({ weight }) => weight));
+    if (lowestWeight <= profile.basicEmptyWeight) {
+      return [];
+    }
+    return [
+      {
+        code: 'noLimitPointAtEmptyWeight',
+        severity: 'warning',
+        envelopeIndex,
+        category: envelope.category,
+        line,
+        basicEmptyWeight: profile.basicEmptyWeight,
+        lowestWeight,
+      },
+    ];
   });
 }
