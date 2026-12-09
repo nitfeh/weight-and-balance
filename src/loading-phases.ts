@@ -19,6 +19,9 @@ export interface LoadingPhases {
   landing: LoadingPhase;
 }
 
+/** The name of a loading phase: `zeroFuel`, `ramp`, `takeoff` or `landing`. */
+export type LoadingPhaseName = keyof LoadingPhases;
+
 /** Returns the weight, moment and CG arm at zero fuel, ramp, takeoff and landing. Fuel used comes out of every tank in proportion to its usable fuel. Throws a RangeError for the first problem with the loads, the fuel loads, the installed equipment or the fuel used. */
 export function findLoadingPhases(
   profile: AircraftProfile,
