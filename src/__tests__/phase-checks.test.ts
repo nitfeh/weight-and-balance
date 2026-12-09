@@ -1,0 +1,260 @@
+import { describe, expect, it } from 'vitest';
+import {
+  checkLoadingPhases,
+  findLoadingPhases,
+  type AircraftProfile,
+  type Loading,
+} from '../weight-and-balance.js';
+
+describe('checkLoadingPhases', () => {
+  // FAA-H-8083-1B, Fig. 5-1 (p. 5-2): two 46 gal tanks at +46.6 with 88 gal
+  // usable, so 276 lb each with 12 lb unusable at 6 lb/gal. Maximum weight is
+  // 3,100 lb for takeoff and 2,950 lb for landing; the ramp limit is ours.
+  const fig51: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1874,
+    basicEmptyArm: 36.1,
+    maxRampWeight: 3100,
+    maxTakeoffWeight: 3100,
+    maxLandingWeight: 2950,
+    stations: [
+      { type: 'seatRow', id: 'front', arm: 37, seats: 2 },
+      { type: 'seatRow', id: 'rear', arm: 74, seats: 2 },
+      { type: 'cargo', id: 'baggage-a', arm: 97, maxWeight: 100 },
+      { type: 'cargo', id: 'baggage-b', arm: 116, maxWeight: 60 },
+    ],
+    fuelTanks: [
+      { id: 'left', arm: 46.6, capacity: 276, unusableFuel: 12 },
+      { id: 'right', arm: 46.6, capacity: 276, unusableFuel: 12 },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 2250, arm: 33.0 },
+          { weight: 3100, arm: 40.9 },
+        ],
+        aftLimits: [
+          { weight: 2250, arm: 46.0 },
+          { weight: 3100, arm: 46.0 },
+        ],
+      },
+    ],
+  };
+
+  // FAA-H-8083-1B, Fig. 5-3 (p. 5-3). The text finds it "properly loaded for
+  // takeoff, but 77 pounds overweight for landing" (p. 5-2), so no fuel is
+  // used here.
+  const fig53: Loading = {
+    installedEquipmentIds: [],
+    loads: [
+      { stationId: 'front', kind: 'person', weight: 120 },
+      { stationId: 'front', kind: 'person', weight: 180 },
+      { stationId: 'rear', kind: 'person', weight: 175 },
+      { stationId: 'baggage-a', kind: 'object', weight: 100 },
+      { stationId: 'baggage-b', kind: 'object', weight: 50 },
+    ],
+    fuelLoads: [
+      { tankId: 'left', weight: 264, basis: 'usable' },
+      { tankId: 'right', weight: 264, basis: 'usable' },
+    ],
+    startAndTaxiFuel: 0,
+    fuelBurned: 0,
+  };
+
+  describe('FAA Fig. 5-3', () => {
+    const phases = findLoadingPhases(fig51, fig53);
+    const checks = checkLoadingPhases(fig51, phases);
+
+    it('finds the loading of the figure', () => {
+      expect(phases.takeoff.weight).toBe(3027);
+      expect(phases.takeoff.moment).toBeCloseTo(131806.2, 8);
+    });
+
+    it('is within limits for takeoff', () => {
+      expect(checks.takeoff).toEqual({
+        maxWeight: 3100,
+        isWithinMaxWeight: true,
+        envelopes: [{ category: 'normal', status: 'within' }],
+      });
+    });
+
+    it('is 77 lb over the maximum landing weight', () => {
+      expect(checks.landing.isWithinMaxWeight).toBe(false);
+      expect(checks.landing.maxWeight).toBe(2950);
+      expect(phases.landing.weight - checks.landing.maxWeight).toBe(77);
+    });
+
+    it('checks zero fuel against maximum takeoff weight when there is no zero-fuel limit', () => {
+      expect(checks.zeroFuel.maxWeight).toBe(3100);
+      expect(checks.zeroFuel.isWithinMaxWeight).toBe(true);
+      expect(checks.zeroFuel.envelopes).toEqual([
+        { category: 'normal', status: 'within' },
+      ]);
+    });
+  });
+
+  // Hand-worked: 2,000 lb at +41, with 100 lb of fuel in a tank at +10. The
+  // ramp CG is 83,000 / 2,100 = +39.52, forward of the +40 limit. Start and
+  // taxi takes 60 lb, so takeoff is 82,400 / 2,040 = +40.39.
+  describe('ramp CG out of limits while takeoff CG is within', () => {
+    const noseTank: AircraftProfile = {
+      weightUnit: 'lb',
+      lengthUnit: 'in',
+      basicEmptyWeight: 2000,
+      basicEmptyArm: 41,
+      maxRampWeight: 2500,
+      maxTakeoffWeight: 2500,
+      maxLandingWeight: 2500,
+      stations: [],
+      fuelTanks: [{ id: 'nose', arm: 10, capacity: 100, unusableFuel: 0 }],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 1500, arm: 40 },
+            { weight: 2500, arm: 40 },
+          ],
+          aftLimits: [
+            { weight: 1500, arm: 46 },
+            { weight: 2500, arm: 46 },
+          ],
+        },
+      ],
+    };
+    const checks = checkLoadingPhases(
+      noseTank,
+      findLoadingPhases(noseTank, {
+        installedEquipmentIds: [],
+        loads: [],
+        fuelLoads: [{ tankId: 'nose', weight: 100, basis: 'usable' }],
+        startAndTaxiFuel: 60,
+        fuelBurned: 40,
+      }),
+    );
+
+    it('finds the ramp CG forward of the limit', () => {
+      expect(checks.ramp.envelopes).toEqual([
+        { category: 'normal', status: 'forwardOfLimit' },
+      ]);
+    });
+
+    it('finds every other phase within', () => {
+      for (const phase of [checks.zeroFuel, checks.takeoff, checks.landing]) {
+        expect(phase.envelopes).toEqual([
+          { category: 'normal', status: 'within' },
+        ]);
+      }
+    });
+  });
+
+  // Hand-worked: everything at +45, an envelope topping out at 2,550 lb, a
+  // 2,558 lb ramp limit, and a utility envelope topping out at 2,200 lb.
+  describe('ramp above the envelope', () => {
+    const profile: AircraftProfile = {
+      weightUnit: 'lb',
+      lengthUnit: 'in',
+      basicEmptyWeight: 2450,
+      basicEmptyArm: 45,
+      maxRampWeight: 2558,
+      maxTakeoffWeight: 2550,
+      maxLandingWeight: 2550,
+      maxZeroFuelWeight: 2450,
+      stations: [],
+      fuelTanks: [{ id: 'main', arm: 45, capacity: 200, unusableFuel: 0 }],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 1950, arm: 35 },
+            { weight: 2550, arm: 41 },
+          ],
+          aftLimits: [
+            { weight: 1950, arm: 47.3 },
+            { weight: 2550, arm: 47.3 },
+          ],
+        },
+        {
+          category: 'utility',
+          forwardLimits: [
+            { weight: 1950, arm: 35 },
+            { weight: 2200, arm: 37.5 },
+          ],
+          aftLimits: [
+            { weight: 1950, arm: 46 },
+            { weight: 2200, arm: 46 },
+          ],
+        },
+      ],
+    };
+    const loading = (fuel: number): Loading => ({
+      installedEquipmentIds: [],
+      loads: [],
+      fuelLoads: [{ tankId: 'main', weight: fuel, basis: 'usable' }],
+      startAndTaxiFuel: 8,
+      fuelBurned: 50,
+    });
+    const check = (fuel: number) =>
+      checkLoadingPhases(profile, findLoadingPhases(profile, loading(fuel)));
+
+    it('checks the ramp CG against the limits at the top weight', () => {
+      const checks = check(108);
+      expect(checks.ramp).toEqual({
+        maxWeight: 2558,
+        isWithinMaxWeight: true,
+        envelopes: [
+          { category: 'normal', status: 'within' },
+          { category: 'utility', status: 'within' },
+        ],
+      });
+    });
+
+    it('finds a weight equal to each maximum within it', () => {
+      const checks = check(108);
+      expect(checks.zeroFuel.isWithinMaxWeight).toBe(true);
+      expect(checks.ramp.isWithinMaxWeight).toBe(true);
+      expect(checks.takeoff.isWithinMaxWeight).toBe(true);
+      expect(checks.landing.isWithinMaxWeight).toBe(true);
+      expect(checks.takeoff.envelopes[0]).toEqual({
+        category: 'normal',
+        status: 'within',
+      });
+    });
+
+    it('leaves the weight above the top to the weight limits', () => {
+      const checks = check(109);
+      expect(checks.ramp.isWithinMaxWeight).toBe(false);
+      expect(checks.ramp.envelopes[0]?.status).toBe('within');
+      expect(checks.takeoff.isWithinMaxWeight).toBe(false);
+      expect(checks.takeoff.envelopes[0]?.status).toBe('aboveEnvelope');
+    });
+
+    it('finds takeoff above a lower utility envelope', () => {
+      const checks = check(108);
+      expect(checks.takeoff.envelopes).toEqual([
+        { category: 'normal', status: 'within' },
+        { category: 'utility', status: 'aboveEnvelope' },
+      ]);
+    });
+
+    it('still finds a ramp CG outside the limits at the top weight', () => {
+      const checks = checkLoadingPhases(
+        { ...profile, basicEmptyArm: 40.5 },
+        findLoadingPhases({ ...profile, basicEmptyArm: 40.5 }, loading(108)),
+      );
+      expect(checks.ramp.envelopes[0]?.status).toBe('forwardOfLimit');
+    });
+
+    it('checks zero fuel against the zero-fuel limit', () => {
+      const checks = checkLoadingPhases(
+        { ...profile, maxZeroFuelWeight: 2449 },
+        findLoadingPhases(profile, loading(108)),
+      );
+      expect(checks.zeroFuel).toMatchObject({
+        maxWeight: 2449,
+        isWithinMaxWeight: false,
+      });
+    });
+  });
+});

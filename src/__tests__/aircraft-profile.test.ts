@@ -6,6 +6,8 @@ import {
   type AircraftProfile,
 } from '../weight-and-balance.js';
 
+// The envelopes in this file are ours: a single limit point on each line
+// only fills the profile. Nothing here checks a CG.
 const c172s: AircraftProfile = {
   weightUnit: 'lb',
   lengthUnit: 'in',
@@ -16,6 +18,13 @@ const c172s: AircraftProfile = {
   maxLandingWeight: 2550,
   stations: [],
   fuelTanks: [],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [{ weight: 2550, arm: 35 }],
+      aftLimits: [{ weight: 2550, arm: 47.3 }],
+    },
+  ],
 };
 
 describe('resolveWeightLimits', () => {
@@ -46,6 +55,13 @@ describe('resolveWeightLimits', () => {
       maxLandingWeight: 620,
       stations: [],
       fuelTanks: [],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [{ weight: 650, arm: -400 }],
+          aftLimits: [{ weight: 650, arm: 200 }],
+        },
+      ],
     };
     expect(resolveWeightLimits(metric)).toEqual({
       maxRampWeight: 652,
@@ -68,6 +84,13 @@ const c182: AircraftProfile = {
   maxLandingWeight: 2950,
   stations: [],
   fuelTanks: [],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [{ weight: 2950, arm: 33 }],
+      aftLimits: [{ weight: 2950, arm: 46 }],
+    },
+  ],
   optionalEquipment: [
     { id: 'old-radio', weight: 12.2, arm: 15.8, inBasicEmptyWeight: true },
     { id: 'power-supply', weight: 9.2, arm: 95, inBasicEmptyWeight: true },
@@ -146,6 +169,13 @@ describe('findEmptyWeight', () => {
       maxLandingWeight: 620,
       stations: [],
       fuelTanks: [],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [{ weight: 650, arm: -400 }],
+          aftLimits: [{ weight: 650, arm: 200 }],
+        },
+      ],
       optionalEquipment: [
         { id: 'pedals', weight: 2, arm: -900, inBasicEmptyWeight: true },
         { id: 'pod', weight: 10, arm: 1200, inBasicEmptyWeight: false },

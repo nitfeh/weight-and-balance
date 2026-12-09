@@ -7,7 +7,8 @@ import {
 } from '../weight-and-balance.js';
 
 // Baggage areas A (+97) and B (+116) are from FAA-H-8083-1B, Fig. 5-1. The
-// other arms only exercise placement; no arithmetic is tested here.
+// other arms only exercise placement; no arithmetic is tested here. The
+// envelope is ours and only fills the profile.
 const profile: AircraftProfile = {
   weightUnit: 'lb',
   lengthUnit: 'in',
@@ -25,6 +26,13 @@ const profile: AircraftProfile = {
     { type: 'cargo', id: 'tool-box', arm: 120, fixedWeight: 25 },
   ],
   fuelTanks: [],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [{ weight: 2550, arm: 35 }],
+      aftLimits: [{ weight: 2550, arm: 47.3 }],
+    },
+  ],
 };
 
 const person = (stationId: string, weight = 170): Load => ({

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { cgEnvelopeSchema } from './cg-envelope.js';
 import { combinedLimitSchema } from './combined-limit.js';
 import { fuelTankSchema } from './fuel-tank.js';
 import { optionalEquipmentSchema } from './optional-equipment.js';
@@ -18,6 +19,7 @@ export const aircraftProfileSchema = z.strictObject({
   maxZeroFuelWeight: weightSchema.optional(),
   stations: z.array(stationSchema),
   fuelTanks: z.array(fuelTankSchema),
+  cgEnvelopes: z.array(cgEnvelopeSchema).min(1),
   combinedLimits: z.array(combinedLimitSchema).optional(),
   optionalEquipment: z.array(optionalEquipmentSchema).optional(),
 });

@@ -5,6 +5,7 @@ import {
   type Station,
 } from '../../weight-and-balance.js';
 
+// The envelope is ours: one limit point on each line only fills the profile.
 const c172s: AircraftProfile = {
   weightUnit: 'lb',
   lengthUnit: 'in',
@@ -15,6 +16,13 @@ const c172s: AircraftProfile = {
   maxLandingWeight: 2550,
   stations: [],
   fuelTanks: [],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [{ weight: 2550, arm: 35 }],
+      aftLimits: [{ weight: 2550, arm: 47.3 }],
+    },
+  ],
 };
 
 const seat: Station = { type: 'seat', id: 'pilot', arm: 37, maxWeight: 300 };
@@ -79,6 +87,21 @@ describe('aircraftProfileSchema', () => {
     expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
   });
 
+  it('accepts a profile with an envelope for each category', () => {
+    const profile: AircraftProfile = {
+      ...c172s,
+      cgEnvelopes: [
+        ...c172s.cgEnvelopes,
+        {
+          category: 'utility',
+          forwardLimits: [{ weight: 2200, arm: 35 }],
+          aftLimits: [{ weight: 2200, arm: 40.5 }],
+        },
+      ],
+    };
+    expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+  });
+
   it('accepts a profile with no combined limits', () => {
     expect(aircraftProfileSchema.safeParse(c172s).success).toBe(true);
   });
@@ -108,6 +131,13 @@ describe('aircraftProfileSchema', () => {
       'an invalid fuel tank',
       { fuelTanks: [{ id: 'left', arm: 61, capacity: 12, unusableFuel: 12 }] },
     ],
+    ['no envelope', { cgEnvelopes: [] }],
+    [
+      'an invalid envelope',
+      {
+        cgEnvelopes: [{ category: 'normal', forwardLimits: [], aftLimits: [] }],
+      },
+    ],
   ])('rejects %s', (_, change) => {
     const profile = { ...c172s, ...change };
     expect(aircraftProfileSchema.safeParse(profile).success).toBe(false);
@@ -128,6 +158,12 @@ describe('aircraftProfileSchema', () => {
   it('rejects a profile missing its fuel tanks', () => {
     const profile: Partial<AircraftProfile> = { ...c172s };
     delete profile.fuelTanks;
+    expect(aircraftProfileSchema.safeParse(profile).success).toBe(false);
+  });
+
+  it('rejects a profile missing its envelopes', () => {
+    const profile: Partial<AircraftProfile> = { ...c172s };
+    delete profile.cgEnvelopes;
     expect(aircraftProfileSchema.safeParse(profile).success).toBe(false);
   });
 });

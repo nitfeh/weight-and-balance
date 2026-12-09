@@ -12,7 +12,7 @@ import {
 // FAA-H-8083-1B, Fig. 6-1 (p. 6-2): two wing tanks of 105.0 gal, 103.0 gal
 // usable, at +61.0. At 6 lb/gal (Fig. 6-3 loads 140 gal as 840 lb), each
 // holds 630 lb, 12 lb of it unusable. Empty weight is Fig. 6-3's; the other
-// weights only fill the profile.
+// weights only fill the profile. The envelope is ours.
 const twin: AircraftProfile = {
   weightUnit: 'lb',
   lengthUnit: 'in',
@@ -25,6 +25,13 @@ const twin: AircraftProfile = {
   fuelTanks: [
     { id: 'left', arm: 61, capacity: 630, unusableFuel: 12 },
     { id: 'right', arm: 61, capacity: 630, unusableFuel: 12 },
+  ],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [{ weight: 5200, arm: 32 }],
+      aftLimits: [{ weight: 5200, arm: 43.6 }],
+    },
   ],
 };
 

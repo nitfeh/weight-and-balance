@@ -101,8 +101,10 @@ In this package: a tank's `unusableFuel`, the part of its capacity already in ba
 ## CG limits and envelopes
 
 **CG limits** (GAMA, p. G‑2). "The extreme CG locations within which the aircraft must be operated at a given weight. These limits are indicated on pertinent FAA aircraft type certificate data sheets, specifications, or weight and balance records."
+In this package, a `CgEnvelope` gives `forwardLimits` and `aftLimits`, each a list of weight and arm points with a straight line between them. Below a line's lowest point, that point's arm applies. `findCgLimits` returns both limits at a weight.
 
 **CG limits envelope** (p. G‑2). "An enclosed area on a graph of the airplane loaded weight and the CG location. If lines drawn from the weight and CG cross within this envelope, the airplane is properly loaded."
+In this package: each of the profile's `cgEnvelopes`. A point on a limit is within; a weight above the envelope's highest weight is outside. `checkLoadingPhases` checks zero fuel, ramp, takeoff and landing against every envelope, and a ramp weight above an envelope is checked against the limits at its highest weight.
 
 **CG moment envelope** (p. G‑2). "An enclosed area on a graph of the airplane loaded weight and loaded moment. If lines drawn from the weight and loaded moment cross within this envelope, the airplane is properly loaded."
 
@@ -125,8 +127,10 @@ The definitions below describe part 23 before Amendment 23-64 (81 FR 96689, Dece
 14 CFR 1.1 still lists normal, utility and acrobatic among its examples of aircraft categories.
 
 **Normal category** (p. G‑4). "A category of aircraft certificated under 14 CFR part 23 and CAR part 3 that allows the maximum weight and CG range while restricting the maneuvers that are permitted."
+In this package, each envelope names its `category`: `normal`, `utility`, `acrobatic` or any other name the profile gives.
 
 **Utility category** (p. G‑5). "A category of aircraft certificated under 14 CFR part 23 and CAR part 3 that permits limited acrobatic maneuvers but restricts the weight and the CG range."
+In this package, a utility envelope's highest weight is its maximum weight.
 
 **Load factor** (p. G‑3). "The ratio of the maximum load an aircraft can sustain to the total weight of the aircraft. Normal category aircraft must have a load factor of a least [sic] 3.8; utility category aircraft, 4.4; and acrobatic category aircraft, 6.0."
 

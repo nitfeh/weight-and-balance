@@ -10,7 +10,8 @@ import {
 // +117 (Fig. 6-9). The figure gives basic empty weight only as 2,625 lb at a
 // moment index of 2,864, so the arm is 286,400 / 2,625. Maximum weights are
 // from Fig. 6-6 and Fig. 6-10. The ramp limit and the tank's capacity (the
-// top row of Fig. 6-9, 600 lb) are ours.
+// top row of Fig. 6-9, 600 lb) are ours. So is the envelope: Fig. 6-10 is a
+// moment chart with no limits in the text.
 const twin: AircraftProfile = {
   weightUnit: 'lb',
   lengthUnit: 'in',
@@ -26,6 +27,13 @@ const twin: AircraftProfile = {
     { type: 'cargo', id: 'baggage', arm: 167, maxWeight: 200 },
   ],
   fuelTanks: [{ id: 'main', arm: 117, capacity: 600, unusableFuel: 0 }],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [{ weight: 3900, arm: 100 }],
+      aftLimits: [{ weight: 3900, arm: 120 }],
+    },
+  ],
 };
 
 // 80 gal of usable fuel at 6 lb/gal; 24 lb for start, taxi and takeoff; 35 gal
@@ -89,6 +97,13 @@ describe('findLoadingPhases', () => {
     fuelTanks: [
       { id: 'main', arm: 48, capacity: 130, unusableFuel: 10 },
       { id: 'aux', arm: 60, capacity: 60, unusableFuel: 0 },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [{ weight: 2000, arm: 35 }],
+        aftLimits: [{ weight: 2000, arm: 50 }],
+      },
     ],
   };
   const twoTankLoading: Loading = {
@@ -197,6 +212,13 @@ describe('findLoadingPhases', () => {
       maxLandingWeight: 620,
       stations: [{ type: 'seat', id: 'pilot', arm: 300 }],
       fuelTanks: [{ id: 'main', arm: 500, capacity: 60, unusableFuel: 2 }],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [{ weight: 650, arm: -400 }],
+          aftLimits: [{ weight: 650, arm: 200 }],
+        },
+      ],
     };
     const phases = findLoadingPhases(metric, {
       installedEquipmentIds: [],
