@@ -49,7 +49,7 @@ In this package, a profile's `oilInEmptyWeight` says which: `full` or `undrainab
 In this package: `basicEmptyWeight`. `findEmptyWeight` returns the empty weight with a chosen set of optional equipment installed.
 
 **Equipment list** (p. G‑3). "A list of items approved by the FAA for installation in a particular aircraft. The list includes the name, part number, weight, and arm of the component. Installation or removal of an item in the equipment list is considered to be a minor alteration."
-In this package: `optionalEquipment`, each item with a weight, an arm and whether basic empty weight includes it.
+In this package: `optionalEquipment`, each item with a weight, an arm and whether basic empty weight includes it. A source citation for the list is `equipmentList`.
 
 **Basic operating weight (BOW)** (p. G‑2). "The empty weight of the aircraft plus the weight of the required crew, their baggage, and other standard items, such as meals and potable water."
 In this package: basic empty weight plus every station's `fixedWeight`. `findBasicOperatingWeight` returns it with a chosen set of optional equipment installed.
@@ -173,3 +173,19 @@ In this package, a profile's optional `aircraftCategory` is the first sense, one
 **Tare weight** (p. G‑5). "The weight of any chocks or devices that are used to hold an aircraft on the scales when it is weighed. The tare weight must be subtracted from the scale reading to get the net weight of the aircraft."
 
 **Net weight** (p. G‑4). "The weight of the aircraft minus the weight of chocks or other devices used to hold the aircraft on the scales."
+
+## Sources
+
+A profile file cites the documents its data comes from, each in its `sources` with the `document` kind and the parts of the profile it covers. Empty weight and its arm come from the aircraft's own weight and balance record (`weightAndBalanceRecord`), which the glossary doesn't define. A part of the profile that holds data and that no citation covers is a profile problem.
+
+**Type certificate data sheets (TCDS)** (p. G‑5). "The official specifications issued by the FAA for an aircraft, engine, or propeller."
+In this package: `tcds`.
+
+**Aircraft specifications** (p. G‑1). "Documentation containing the pertinent specifications for aircraft certificated under the CARs."
+In this package: `aircraftSpecification`.
+
+**Pilot's operating handbook (POH)** (p. G‑4). "An FAA-approved document published by the airframe manufacturer that lists the operating conditions for a particular model of aircraft and its engine(s)."
+In this package: `poh`.
+
+**Airplane flight manual (AFM)** (p. G‑1). "An FAA-approved document, prepared by the holder of a type certificate for an aircraft, that specifies the operating limitations and contains the required markings and placards and other information applicable to the regulations under which the aircraft was certificated".
+In this package: `afm`.
