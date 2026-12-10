@@ -67,13 +67,13 @@ In this package, a `Load` is a person or an object at a station. `countPersons` 
 In this package: `zeroFuel` from `findLoadingPhases`, basic operating weight plus every load. Unusable fuel is already in it, through empty weight.
 
 **Ramp weight** (p. G‑4). "The zero fuel weight plus all of the usable fuel on board."
-In this package: `ramp` from `findLoadingPhases`.
+In this package: `ramp` from `findLoadingPhases`. A fuel plan's `rampFuel` is the usable fuel on board at the ramp.
 
 **Takeoff weight** (p. G‑5). "The weight of an aircraft just before beginning the takeoff roll. It is the ramp weight minus the weight of the fuel burned during start and taxi."
-In this package: `takeoff` from `findLoadingPhases`, the ramp weight minus a loading's `startAndTaxiFuel`.
+In this package: `takeoff` from `findLoadingPhases`, the ramp weight minus a loading's `startAndTaxiFuel`. A fuel plan's `takeoffFuel` is its ramp fuel minus its `startAndTaxiFuel`.
 
 **Landing weight** (p. G‑3). "The takeoff weight of an aircraft minus the fuel burned and/or dumped en route."
-In this package: `landing` from `findLoadingPhases`, the takeoff weight minus a loading's `fuelBurned`. Fuel used comes out of the tanks by a `burnSequence`, the loading's or else the profile's: steps taken in order, each burning its tanks together in proportion to the fuel in them, for its `weight` or until they are empty. With no sequence, it comes out of every tank in proportion to its usable fuel. A sequence that names an unknown tank or leaves one out is a profile problem.
+In this package: `landing` from `findLoadingPhases`, the takeoff weight minus a loading's `fuelBurned`. Fuel used comes out of the tanks by a `burnSequence`, the loading's or else the profile's: steps taken in order, each burning its tanks together in proportion to the fuel in them, for its `weight` or until they are empty. With no sequence, it comes out of every tank in proportion to its usable fuel. A sequence that names an unknown tank or leaves one out is a profile problem. A fuel plan's `tripFuel` is a loading's `fuelBurned`, and its `reserveFuel` is the fuel left at landing.
 
 ## Weight limits
 
@@ -96,6 +96,7 @@ In this package: `maxZeroFuelWeight`. When a profile has none, this package uses
 **Usable fuel** (GAMA, p. G‑5). "The fuel available for flight planning."
 In this package, each of the profile's `fuelTanks` has a `capacity` and an `unusableFuel`; its usable fuel is `capacity − unusableFuel`. A `FuelLoad` says whether its weight is usable fuel or total fuel. `resolveUsableFuel` returns the usable fuel of each load.
 Fuel is entered as weight. `findFuelWeight` turns a volume into weight with a `FuelDensity`, the weight of one `usGallon` or `liter` in the profile's weight unit, and `findFuelVolume` turns it back. `fuelDensityPresets` holds 6.0 lb/gal for AVGAS, 6.75 for Jet A, and the FAA's standard weights at 32 °F and 59 °F (p. 3‑4). `findFuelDensityFromSpecificGravity` multiplies a specific gravity by 8.345, the weight in pounds of a US gallon of water (p. 3‑4). The glossary has no term for density.
+A `FuelPlan` gives `startAndTaxiFuel` and two of `takeoffFuel`, `tripFuel` and `reserveFuel`, all usable fuel; takeoff fuel is trip fuel plus reserve fuel. `resolveFuelPlan` fills in the third and the ramp fuel, and `findLoadingFuelPlan` reads the same amounts from a loading. `findLoadingFuel` turns a plan into a loading's fuel loads, filling a `FuelFillOrder`'s groups of tanks in turn, each in proportion to its tanks' usable fuel. `findFuelPlanProblems` finds trip or reserve fuel above the takeoff fuel, ramp fuel above what the tanks hold, and a loading with less usable fuel than the plan. `findFuelForTime` gives the fuel used at a fuel flow per hour for a number of minutes (p. 6‑3). The glossary has no term for trip or reserve fuel.
 
 **Unusable fuel** (GAMA, p. G‑5). "The fuel remaining after a test has been completed in accordance with governmental regulations."
 In this package: a tank's `unusableFuel`, the part of its capacity already in basic empty weight. It is subtracted from a fuel load given as total fuel, and `resolveUsableFuel` reports the amount taken off. An aircraft item with `contents: 'unusableFuel'` on a profile whose tanks have unusable fuel is a `countedTwice` problem.

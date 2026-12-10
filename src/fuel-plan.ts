@@ -1,0 +1,291 @@
+import { findFuelProblems, resolveUsableFuel } from '@/fuel.js';
+import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
+import type { FuelFillOrder } from '@/schemas/fuel-fill-order.js';
+import type { FuelLoad } from '@/schemas/fuel-load.js';
+import type { FuelPlan } from '@/schemas/fuel-plan.js';
+import type { FuelTank } from '@/schemas/fuel-tank.js';
+import type { Loading } from '@/schemas/loading.js';
+
+/** Returns the fuel used in a number of minutes at a fuel flow per hour, in the flow's own unit. Throws a RangeError when either is negative or not finite. */
+export function findFuelForTime(fuelFlow: number, minutes: number): number {
+  assertAmount('Fuel flow', fuelFlow);
+  assertAmount('Minutes', minutes);
+  return (fuelFlow * minutes) / 60;
+}
+
+/** Every amount of a fuel plan, in usable fuel: ramp fuel is takeoff fuel plus start and taxi fuel, and takeoff fuel is trip fuel plus reserve fuel. */
+export interface ResolvedFuelPlan {
+  rampFuel: number;
+  startAndTaxiFuel: number;
+  takeoffFuel: number;
+  tripFuel: number;
+  reserveFuel: number;
+}
+
+/** Trip fuel more than the takeoff fuel, which would leave a negative reserve. */
+export interface TripFuelOverTakeoffFuelProblem {
+  code: 'tripFuelOverTakeoffFuel';
+  tripFuel: number;
+  takeoffFuel: number;
+}
+
+/** Reserve fuel more than the takeoff fuel, which would leave a negative trip fuel. */
+export interface ReserveFuelOverTakeoffFuelProblem {
+  code: 'reserveFuelOverTakeoffFuel';
+  reserveFuel: number;
+  takeoffFuel: number;
+}
+
+/** A tank in a fill order that the profile doesn't have. */
+export interface FillOrderUnknownTankProblem {
+  code: 'unknownTank';
+  groupIndex: number;
+  tankId: string;
+}
+
+/** A tank in a fill order group after an earlier group already named it. */
+export interface FillOrderTankListedTwiceProblem {
+  code: 'tankListedTwice';
+  groupIndex: number;
+  tankId: string;
+}
+
+/** Ramp fuel more than the usable fuel every tank holds together. */
+export interface RampFuelOverUsableCapacityProblem {
+  code: 'rampFuelOverUsableCapacity';
+  rampFuel: number;
+  usableCapacity: number;
+}
+
+/** Ramp fuel more than the usable fuel the fill order's tanks hold together. */
+export interface RampFuelOverFillOrderProblem {
+  code: 'rampFuelOverFillOrder';
+  rampFuel: number;
+  fillOrderCapacity: number;
+}
+
+/** A loading whose usable fuel is less than the plan's ramp fuel. */
+export interface LoadingFuelBelowPlanProblem {
+  code: 'loadingFuelBelowPlan';
+  loadingFuel: number;
+  rampFuel: number;
+}
+
+/** A fuel plan that can't be flown or loaded. */
+export type FuelPlanProblem =
+  | TripFuelOverTakeoffFuelProblem
+  | ReserveFuelOverTakeoffFuelProblem
+  | FillOrderUnknownTankProblem
+  | FillOrderTankListedTwiceProblem
+  | RampFuelOverUsableCapacityProblem
+  | RampFuelOverFillOrderProblem
+  | LoadingFuelBelowPlanProblem;
+
+/** Why a fuel plan can't be flown or loaded. */
+export type FuelPlanProblemCode = FuelPlanProblem['code'];
+
+/** Returns every amount of a fuel plan, filling in the missing one of takeoff, trip and reserve fuel. Throws a RangeError when trip or reserve fuel is more than the takeoff fuel. */
+export function resolveFuelPlan(plan: FuelPlan): ResolvedFuelPlan {
+  const problem = findAmountProblem(plan);
+  if (problem !== undefined) {
+    throw new RangeError(`Fuel plan: ${problem.code}`);
+  }
+
+  const takeoffFuel =
+    'takeoffFuel' in plan ? plan.takeoffFuel : plan.tripFuel + plan.reserveFuel;
+  const tripFuel =
+    'tripFuel' in plan ? plan.tripFuel : takeoffFuel - plan.reserveFuel;
+  const reserveFuel =
+    'reserveFuel' in plan ? plan.reserveFuel : takeoffFuel - tripFuel;
+
+  return {
+    rampFuel: takeoffFuel + plan.startAndTaxiFuel,
+    startAndTaxiFuel: plan.startAndTaxiFuel,
+    takeoffFuel,
+    tripFuel,
+    reserveFuel,
+  };
+}
+
+/** Returns the fuel plan a loading carries: its usable fuel as ramp fuel, its start and taxi fuel, its fuel burned as trip fuel, and the fuel left at landing as reserve fuel. Throws a RangeError for the first problem findFuelProblems finds, and when the start and taxi fuel or the fuel burned is more than the fuel left. */
+export function findLoadingFuelPlan(
+  profile: AircraftProfile,
+  loading: Loading,
+): ResolvedFuelPlan {
+  const rampFuel = sumUsableFuel(profile, loading.fuelLoads);
+  const takeoffFuel = rampFuel - loading.startAndTaxiFuel;
+  if (takeoffFuel < 0) {
+    throw new RangeError('Fuel used: startAndTaxiFuelOverUsableFuel');
+  }
+  const reserveFuel = takeoffFuel - loading.fuelBurned;
+  if (reserveFuel < 0) {
+    throw new RangeError('Fuel used: fuelBurnedOverRemainingFuel');
+  }
+
+  return {
+    rampFuel,
+    startAndTaxiFuel: loading.startAndTaxiFuel,
+    takeoffFuel,
+    tripFuel: loading.fuelBurned,
+    reserveFuel,
+  };
+}
+
+/** Returns the problems with a fuel plan. Trip or reserve fuel more than the takeoff fuel gives one problem, and nothing else is checked. Otherwise, in order: each tank in the fill order the profile doesn't have, each tank a later group names again, ramp fuel more than every tank's usable fuel or else more than the fill order's tanks hold, and a loading whose usable fuel is less than the ramp fuel. A loading with fuel load problems isn't compared; findFuelProblems reports them. An empty list means the plan fits. */
+export function findFuelPlanProblems(
+  profile: AircraftProfile,
+  plan: FuelPlan,
+  { fillOrder, loading }: { fillOrder?: FuelFillOrder; loading?: Loading } = {},
+): FuelPlanProblem[] {
+  const amountProblem = findAmountProblem(plan);
+  if (amountProblem !== undefined) {
+    return [amountProblem];
+  }
+
+  const { rampFuel } = resolveFuelPlan(plan);
+  const tanks = new Map<string, FuelTank>(
+    profile.fuelTanks.map((tank) => [tank.id, tank]),
+  );
+  const problems: FuelPlanProblem[] = [];
+
+  const fillOrderTanks = new Set<FuelTank>();
+  fillOrder?.forEach((group, groupIndex) => {
+    for (const tankId of group) {
+      const tank = tanks.get(tankId);
+      if (tank === undefined) {
+        problems.push({ code: 'unknownTank', groupIndex, tankId });
+      } else if (fillOrderTanks.has(tank)) {
+        problems.push({ code: 'tankListedTwice', groupIndex, tankId });
+      } else {
+        fillOrderTanks.add(tank);
+      }
+    }
+  });
+
+  const usableCapacity = sumUsableCapacity(profile.fuelTanks);
+  const fillOrderCapacity = sumUsableCapacity([...fillOrderTanks]);
+  if (rampFuel > usableCapacity) {
+    problems.push({
+      code: 'rampFuelOverUsableCapacity',
+      rampFuel,
+      usableCapacity,
+    });
+  } else if (fillOrder !== undefined && rampFuel > fillOrderCapacity) {
+    problems.push({
+      code: 'rampFuelOverFillOrder',
+      rampFuel,
+      fillOrderCapacity,
+    });
+  }
+
+  if (
+    loading !== undefined &&
+    findFuelProblems(profile, loading.fuelLoads).length === 0
+  ) {
+    const loadingFuel = sumUsableFuel(profile, loading.fuelLoads);
+    if (loadingFuel < rampFuel) {
+      problems.push({ code: 'loadingFuelBelowPlan', loadingFuel, rampFuel });
+    }
+  }
+
+  return problems;
+}
+
+/** The fuel fields of a loading. */
+export type LoadingFuel = Pick<
+  Loading,
+  'fuelLoads' | 'startAndTaxiFuel' | 'fuelBurned'
+>;
+
+/** Returns a loading's fuel fields for a fuel plan: its ramp fuel as usable fuel loads, its start and taxi fuel, and its trip fuel as fuel burned. Ramp fuel fills the fill order's groups in turn, each until full, shared within a group in proportion to each tank's usable capacity. With no fill order, every tank is one group. Every tank in the fill order gets a fuel load, empty ones included. Throws a RangeError for the first problem findFuelPlanProblems finds. */
+export function findLoadingFuel(
+  profile: AircraftProfile,
+  plan: FuelPlan,
+  fillOrder?: FuelFillOrder,
+): LoadingFuel {
+  const [problem] = findFuelPlanProblems(
+    profile,
+    plan,
+    fillOrder === undefined ? {} : { fillOrder },
+  );
+  if (problem !== undefined) {
+    throw new RangeError(`Fuel plan: ${problem.code}`);
+  }
+
+  const { rampFuel, startAndTaxiFuel, tripFuel } = resolveFuelPlan(plan);
+  const tanks = new Map<string, FuelTank>(
+    profile.fuelTanks.map((tank) => [tank.id, tank]),
+  );
+  const groups = (fillOrder ?? [profile.fuelTanks.map(({ id }) => id)]).map(
+    (group) => group.flatMap((tankId) => tanks.get(tankId) ?? []),
+  );
+
+  const fuelLoads: FuelLoad[] = [];
+  let fuelLeft = rampFuel;
+  for (const group of groups) {
+    const groupCapacity = sumUsableCapacity(group);
+    const isFull = fuelLeft >= groupCapacity;
+    const groupFuel = isFull ? groupCapacity : fuelLeft;
+    let groupFuelLeft = groupFuel;
+    group.forEach((tank, index) => {
+      const usable = tank.capacity - tank.unusableFuel;
+      let weight: number;
+      if (isFull) {
+        weight = usable;
+      } else if (index === group.length - 1) {
+        weight = groupFuelLeft;
+      } else {
+        weight = (groupFuel * usable) / groupCapacity;
+      }
+      groupFuelLeft -= weight;
+      fuelLoads.push({ tankId: tank.id, weight, basis: 'usable' });
+    });
+    fuelLeft -= groupFuel;
+  }
+
+  return { fuelLoads, startAndTaxiFuel, fuelBurned: tripFuel };
+}
+
+function findAmountProblem(
+  plan: FuelPlan,
+):
+  | TripFuelOverTakeoffFuelProblem
+  | ReserveFuelOverTakeoffFuelProblem
+  | undefined {
+  if ('takeoffFuel' in plan && 'tripFuel' in plan) {
+    const { tripFuel, takeoffFuel } = plan;
+    return tripFuel > takeoffFuel
+      ? { code: 'tripFuelOverTakeoffFuel', tripFuel, takeoffFuel }
+      : undefined;
+  }
+  if ('takeoffFuel' in plan) {
+    const { reserveFuel, takeoffFuel } = plan;
+    return reserveFuel > takeoffFuel
+      ? { code: 'reserveFuelOverTakeoffFuel', reserveFuel, takeoffFuel }
+      : undefined;
+  }
+  return undefined;
+}
+
+function sumUsableFuel(
+  profile: AircraftProfile,
+  fuelLoads: readonly FuelLoad[],
+): number {
+  return resolveUsableFuel(profile, fuelLoads).reduce(
+    (sum, { weight }) => sum + weight,
+    0,
+  );
+}
+
+function sumUsableCapacity(tanks: readonly FuelTank[]): number {
+  return tanks.reduce(
+    (sum, { capacity, unusableFuel }) => sum + capacity - unusableFuel,
+    0,
+  );
+}
+
+function assertAmount(name: string, amount: number): void {
+  if (!Number.isFinite(amount) || amount < 0) {
+    throw new RangeError(`${name} ${amount} is not zero or more`);
+  }
+}
