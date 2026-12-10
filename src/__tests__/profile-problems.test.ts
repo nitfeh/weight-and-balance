@@ -1091,3 +1091,125 @@ describe('findProfileProblems: oil or unusable fuel counted twice', () => {
     ]);
   });
 });
+
+describe('findProfileProblems with an empty-weight CG range', () => {
+  // TCDS A-675, Rev. 7 (Aeronca), p. 1: Model 50-C, C.G. range (+13.4) to
+  // (+20.7), empty weight C.G. range (+14.3) to (+20.5) with standard fuel
+  // tank only, maximum weight 1,150 lb, 2 seats at +21, 40 lb of baggage at
+  // +45, 12 gal of fuel at -10. The 640 lb empty weight, the empty CGs, the
+  // envelope's lowest weight and the tank's 72 lb with none unusable are ours.
+  const a675: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 640,
+    basicEmptyArm: 17,
+    emptyWeightCgRange: { forwardArm: 14.3, aftArm: 20.5 },
+    maxRampWeight: 1150,
+    maxTakeoffWeight: 1150,
+    maxLandingWeight: 1150,
+    stations: [
+      { type: 'seatRow', id: 'seats', arm: 21, seats: 2 },
+      { type: 'cargo', id: 'baggage', arm: 45, maxWeight: 40 },
+    ],
+    fuelTanks: [{ id: 'main', arm: -10, capacity: 72, unusableFuel: 0 }],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 640, arm: 13.4 },
+          { weight: 1150, arm: 13.4 },
+        ],
+        aftLimits: [
+          { weight: 640, arm: 20.7 },
+          { weight: 1150, arm: 20.7 },
+        ],
+      },
+    ],
+  };
+
+  // TCDS A-675, pp. 1 and 4: with Item 312(a), a 5 gal aux tank at +48, the
+  // range is (+14.3) to (+17.6).
+  const withAuxTank: AircraftProfile = {
+    ...a675,
+    emptyWeightCgRange: { forwardArm: 14.3, aftArm: 17.6 },
+    fuelTanks: [
+      ...a675.fuelTanks,
+      { id: 'aux', arm: 48, capacity: 30, unusableFuel: 0 },
+    ],
+  };
+
+  it('passes an empty CG within the range', () => {
+    expect(findProfileProblems(a675)).toEqual([]);
+  });
+
+  it.each([14.3, 20.5])('passes an empty CG on a limit at +%s', (arm) => {
+    expect(findProfileProblems({ ...a675, basicEmptyArm: arm })).toEqual([]);
+  });
+
+  it('finds an empty CG aft of the range with the aux tank installed', () => {
+    expect(findProfileProblems({ ...a675, basicEmptyArm: 18 })).toEqual([]);
+    expect(findProfileProblems({ ...withAuxTank, basicEmptyArm: 18 })).toEqual([
+      {
+        code: 'emptyWeightCgOutsideRange',
+        severity: 'warning',
+        line: 'aft',
+        forwardArm: 14.3,
+        aftArm: 17.6,
+        arm: 18,
+      },
+    ]);
+  });
+
+  it('finds an empty CG forward of the range', () => {
+    expect(findProfileProblems({ ...a675, basicEmptyArm: 14 })).toEqual([
+      {
+        code: 'emptyWeightCgOutsideRange',
+        severity: 'warning',
+        line: 'forward',
+        forwardArm: 14.3,
+        aftArm: 20.5,
+        arm: 14,
+      },
+    ]);
+  });
+
+  it('checks the empty CG as weighed, not with equipment changes', () => {
+    // Ours: 640 lb at +14.4 with an uninstalled 4 lb oil filter at -19
+    // (Item 106(a), p. 4) passes, though installing it gives +14.19.
+    const profile: AircraftProfile = {
+      ...a675,
+      basicEmptyArm: 14.4,
+      optionalEquipment: [
+        { id: 'oil-filter', weight: 4, arm: -19, inBasicEmptyWeight: false },
+      ],
+    };
+    expect(findProfileProblems(profile)).toEqual([]);
+  });
+
+  it('passes a profile with no range', () => {
+    const { emptyWeightCgRange: _, ...profile } = a675;
+    expect(findProfileProblems({ ...profile, basicEmptyArm: 30 })).toEqual([]);
+  });
+
+  it('lists an empty CG outside the range after stations counted twice', () => {
+    const profile: AircraftProfile = {
+      ...a675,
+      basicEmptyArm: 14,
+      oilInEmptyWeight: 'full',
+      stations: [
+        ...a675.stations,
+        {
+          type: 'aircraftItem',
+          id: 'oil',
+          arm: -21,
+          fixedWeight: 7.5,
+          contents: 'oil',
+        },
+      ],
+    };
+    expect(findProfileProblems(profile).map(({ code }) => code)).toEqual([
+      'countedTwice',
+      'emptyWeightCgOutsideRange',
+    ]);
+  });
+});

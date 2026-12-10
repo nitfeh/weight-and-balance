@@ -120,6 +120,7 @@ In this package: each of the profile's `cgEnvelopes`. A point on a limit is with
 **Empty weight center of gravity (EWCG)** (p. G‑3). "This is the center of gravity of the aircraft in the empty condition, containing only the items specified in the aircraft empty weight. This CG is an essential part of the weight and balance record of the aircraft."
 
 **Empty weight center of gravity range** (p. G‑3). "The distance between the allowable forward and aft empty-weight CG limits."
+In this package: a profile's optional `emptyWeightCgRange`, its `forwardArm` and `aftArm`. A profile without one has none, as a data sheet listing "None". `checkEmptyWeightCgRange` checks the empty CG with the installed equipment against it, and `findProfileProblems` warns when the basic empty CG is outside it, since an adverse-loading check is then needed (p. 7‑6).
 
 **Adverse loaded CG check** (p. G‑1). "A weight and balance check to determine that no condition of legal loading of an aircraft can move the CG outside of its allowable limits."
 In this package, `findAdverseLoadings` returns the most forward and most aft loading for each envelope, with the pilot and passengers at an occupant weight and the minimum fuel. `faaAdverseLoadingDefaults` holds the FAA's assumptions (p. 7‑7).

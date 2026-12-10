@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { cgEnvelopeSchema } from './cg-envelope.js';
 import { combinedLimitSchema } from './combined-limit.js';
+import { emptyWeightCgRangeSchema } from './empty-weight-cg-range.js';
 import { fuelTankSchema } from './fuel-tank.js';
 import { optionalEquipmentSchema } from './optional-equipment.js';
 import { stationSchema } from './station.js';
@@ -18,6 +19,7 @@ export const aircraftProfileSchema = z.strictObject({
   lengthUnit: lengthUnitSchema,
   basicEmptyWeight: weightSchema,
   basicEmptyArm: z.number(),
+  emptyWeightCgRange: emptyWeightCgRangeSchema.optional(),
   oilInEmptyWeight: oilInEmptyWeightSchema.optional(),
   maxRampWeight: weightSchema,
   maxTakeoffWeight: weightSchema,

@@ -34,6 +34,23 @@ describe('aircraftProfileSchema', () => {
     expect(aircraftProfileSchema.parse(c172s)).toEqual(c172s);
   });
 
+  it('accepts a profile with an empty-weight CG range', () => {
+    // TCDS A-675, Rev. 7, p. 1: Model 50-C with standard fuel tank only.
+    const profile: AircraftProfile = {
+      ...c172s,
+      emptyWeightCgRange: { forwardArm: 14.3, aftArm: 20.5 },
+    };
+    expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+  });
+
+  it('rejects an empty-weight CG range with its arms reversed', () => {
+    const profile = {
+      ...c172s,
+      emptyWeightCgRange: { forwardArm: 20.5, aftArm: 14.3 },
+    };
+    expect(aircraftProfileSchema.safeParse(profile).success).toBe(false);
+  });
+
   it('accepts a profile with stations', () => {
     const profile = { ...c172s, stations: [seat, cargo] };
     expect(aircraftProfileSchema.parse(profile)).toEqual(profile);

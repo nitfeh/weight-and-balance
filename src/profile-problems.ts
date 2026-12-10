@@ -81,6 +81,16 @@ export interface CountedTwiceProblem {
   contents: StationContents;
 }
 
+/** A basic empty CG outside the profile's empty-weight CG range, so an adverse-loading check is needed (FAA p. 7-6). Always a warning. `line` names the limit it is past. */
+export interface EmptyWeightCgOutsideRangeProblem {
+  code: 'emptyWeightCgOutsideRange';
+  severity: ProfileProblemSeverity;
+  line: CgLimitLine;
+  forwardArm: number;
+  aftArm: number;
+  arm: number;
+}
+
 /** A problem with a profile's data. */
 export type ProfileProblem =
   | TooFewLimitPointsProblem
@@ -88,7 +98,8 @@ export type ProfileProblem =
   | LimitPointAboveMaxWeightProblem
   | NoLimitPointAtEmptyWeightProblem
   | EnvelopeOutOfReachProblem
-  | CountedTwiceProblem;
+  | CountedTwiceProblem
+  | EmptyWeightCgOutsideRangeProblem;
 
 /** What kind of problem a profile has. */
 export type ProfileProblemCode = ProfileProblem['code'];
@@ -97,7 +108,7 @@ const minLimitPoints = 2;
 
 const reductionFactors: readonly ReductionFactor[] = [1, 100, 1000];
 
-/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice. Each check lists envelopes in profile order, the forward line before the aft line, and stations in profile order. An empty list means none was found. */
+/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range. Each check lists envelopes in profile order, the forward line before the aft line, and stations in profile order. An empty list means none was found. */
 export function findProfileProblems(
   profile: AircraftProfile,
 ): ProfileProblem[] {
@@ -114,6 +125,7 @@ export function findProfileProblems(
     ),
     ...findEnvelopesOutOfReach(profile),
     ...findCountedTwiceProblems(profile),
+    ...findEmptyWeightCgRangeProblems(profile),
   ];
 }
 
@@ -408,4 +420,34 @@ function findCountedTwiceProblems(
       },
     ];
   });
+}
+
+function findEmptyWeightCgRangeProblems(
+  profile: AircraftProfile,
+): EmptyWeightCgOutsideRangeProblem[] {
+  const range = profile.emptyWeightCgRange;
+  if (range === undefined) {
+    return [];
+  }
+
+  const arm = profile.basicEmptyArm;
+  let line: CgLimitLine;
+  if (arm < range.forwardArm) {
+    line = 'forward';
+  } else if (arm > range.aftArm) {
+    line = 'aft';
+  } else {
+    return [];
+  }
+
+  return [
+    {
+      code: 'emptyWeightCgOutsideRange',
+      severity: 'warning',
+      line,
+      forwardArm: range.forwardArm,
+      aftArm: range.aftArm,
+      arm,
+    },
+  ];
 }
