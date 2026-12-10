@@ -110,6 +110,7 @@ In this package: an adverse loading's `minimumFuel`, given directly or as `metoH
 
 **Undrainable oil** (p. G‑5). "The oil that does not drain from an engine lubricating system when the aircraft is in the normal ground attitude and the drain valve is left open. The weight of the undrainable oil is part of the empty weight of the aircraft."
 In this package, an aircraft item with `contents: 'oil'` on a profile whose `oilInEmptyWeight` is `full` is a `countedTwice` problem.
+Oil is entered as weight. `findOilWeight` turns a volume of oil into weight with an `OilDensity`, the weight of one `usQuart`, `usGallon` or `liter` in the profile's weight unit, and `findOilVolume` turns it back. `oilDensityPresets` holds the FAA's 7.5 lb per US gallon (p. 3‑4) and the same as 1.875 lb per US quart. The glossary has no term for oil density.
 
 ## CG limits and envelopes
 
