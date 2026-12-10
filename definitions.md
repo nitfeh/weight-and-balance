@@ -16,7 +16,7 @@ This package says "weight" throughout. ICAO calls the same thing "mass".
 In this package: `arm`, `basicEmptyArm`.
 
 **Station** (GAMA, p. G‑5). "A location along the airplane fuselage usually given in terms of distance from the reference datum."
-In this package, a `Station` is a place a load goes: a seat, a row of seats, a cargo area or an aircraft item, each at an arm. A seat, cargo area or aircraft item with a `fixedWeight` has that weight on board on every flight and takes no load. Each station's `id` is its own: two stations with one id are a profile problem.
+In this package, a `Station` is a place a load goes: a seat, a row of seats, a cargo area or an aircraft item, each at an arm. A seat, cargo area or aircraft item with a `fixedWeight` has that weight on board on every flight and takes no load. Each station's `id` is its own: two stations with one id are a profile problem, and so is a combined limit naming an id no station has.
 
 **Structural station** (p. G‑5). "A location in the aircraft, such as a bulkhead, that is identified by a number designating its distance in inches or percent MAC from the datum. The datum is, therefore, identified as station zero. The stations and arms are identical. An item located at station +50 would have an arm of 50 inches."
 

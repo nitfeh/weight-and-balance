@@ -113,6 +113,15 @@ export interface DuplicateCategoryProblem {
   envelopeIndexes: number[];
 }
 
+/** A combined limit naming a station the profile doesn't have. Always an error. The limit is identified by its index in the profile. */
+export interface UnknownStationProblem {
+  code: 'unknownStation';
+  severity: ProfileProblemSeverity;
+  combinedLimitIndex: number;
+  combinedLimitId: string;
+  stationId: string;
+}
+
 /** A required list with nothing in it. No stations is always an error. No fuel tanks is a warning unless the aircraft category carries no fuel. */
 export interface EmptyListProblem {
   code: 'emptyList';
@@ -131,6 +140,7 @@ export type ProfileProblem =
   | EmptyWeightCgOutsideRangeProblem
   | DuplicateIdProblem
   | DuplicateCategoryProblem
+  | UnknownStationProblem
   | EmptyListProblem;
 
 /** What kind of problem a profile has. */
@@ -145,7 +155,7 @@ const categoriesWithoutFuel: ReadonlySet<AircraftCategory> = new Set([
   'lighterThanAir',
 ]);
 
-/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then repeated envelope categories, then empty station and fuel tank lists. Each check lists envelopes in profile order, the forward line before the aft line, stations in profile order, and repeated values in order of first appearance. An empty list means none was found. */
+/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then repeated envelope categories, then combined limits naming an unknown station, then empty station and fuel tank lists. Each check lists envelopes, stations and combined limits in profile order, the forward line before the aft line, the stations a limit names in the limit's order, and repeated values in order of first appearance. An empty list means none was found. */
 export function findProfileProblems(
   profile: AircraftProfile,
 ): ProfileProblem[] {
@@ -165,6 +175,7 @@ export function findProfileProblems(
     ...findEmptyWeightCgRangeProblems(profile),
     ...findDuplicateIdProblems(profile),
     ...findDuplicateCategoryProblems(profile),
+    ...findUnknownStationProblems(profile),
     ...findEmptyListProblems(profile),
   ];
 }
@@ -525,6 +536,25 @@ function findDuplicateCategoryProblems(
       category,
       envelopeIndexes,
     }),
+  );
+}
+
+function findUnknownStationProblems(
+  profile: AircraftProfile,
+): UnknownStationProblem[] {
+  const stationIds = new Set(profile.stations.map(({ id }) => id));
+
+  return (profile.combinedLimits ?? []).flatMap(
+    ({ id, stationIds: named }, combinedLimitIndex) =>
+      named
+        .filter((stationId) => !stationIds.has(stationId))
+        .map((stationId): UnknownStationProblem => ({
+          code: 'unknownStation',
+          severity: 'error',
+          combinedLimitIndex,
+          combinedLimitId: id,
+          stationId,
+        })),
   );
 }
 

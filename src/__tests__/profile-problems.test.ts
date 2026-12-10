@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type AircraftProfile,
   type CgEnvelope,
+  type CombinedLimit,
   type FuelTank,
   type ProfileProblem,
   type Station,
@@ -1508,6 +1509,97 @@ describe('findProfileProblems: empty lists', () => {
       'emptyWeightCgOutsideRange',
       'duplicateId',
       'duplicateCategory',
+      'emptyList',
+    ]);
+  });
+});
+
+describe('findProfileProblems: combined limits naming an unknown station', () => {
+  // Ours: a cabin limit on A-675's seats and baggage, and the typos in it.
+  const cabin: CombinedLimit = {
+    id: 'cabin',
+    stationIds: ['seats', 'baggage'],
+    maxWeight: 400,
+  };
+
+  it('passes a limit that names only known stations', () => {
+    expect(findProfileProblems({ ...a675, combinedLimits: [cabin] })).toEqual(
+      [],
+    );
+  });
+
+  it('finds a misspelled station', () => {
+    const profile: AircraftProfile = {
+      ...a675,
+      combinedLimits: [{ ...cabin, stationIds: ['seats', 'bagage'] }],
+    };
+    expect(findProfileProblems(profile)).toEqual([
+      {
+        code: 'unknownStation',
+        severity: 'error',
+        combinedLimitIndex: 0,
+        combinedLimitId: 'cabin',
+        stationId: 'bagage',
+      },
+    ]);
+  });
+
+  it('gives each unknown station in the limit’s order, limit by limit', () => {
+    const profile: AircraftProfile = {
+      ...a675,
+      combinedLimits: [
+        cabin,
+        { id: 'aft', stationIds: ['rear', 'baggage', 'shelf'], maxWeight: 60 },
+      ],
+    };
+    expect(
+      findProfileProblems(profile).map((problem) =>
+        problem.code === 'unknownStation'
+          ? [
+              problem.combinedLimitIndex,
+              problem.combinedLimitId,
+              problem.stationId,
+            ]
+          : [],
+      ),
+    ).toEqual([
+      [1, 'aft', 'rear'],
+      [1, 'aft', 'shelf'],
+    ]);
+  });
+
+  it('compares ids exactly', () => {
+    const profile: AircraftProfile = {
+      ...a675,
+      combinedLimits: [{ ...cabin, stationIds: ['seats', 'Baggage'] }],
+    };
+    expect(findProfileProblems(profile)).toMatchObject([
+      { code: 'unknownStation', stationId: 'Baggage' },
+    ]);
+  });
+
+  it('finds a fuel tank id, which is not a station', () => {
+    const profile: AircraftProfile = {
+      ...a675,
+      combinedLimits: [{ ...cabin, stationIds: ['seats', 'main'] }],
+    };
+    expect(findProfileProblems(profile)).toMatchObject([
+      { code: 'unknownStation', stationId: 'main' },
+    ]);
+  });
+
+  it('lists unknown stations after repeated categories and before empty lists', () => {
+    const profile: AircraftProfile = {
+      ...a675,
+      stations: [a675Seats, a675Seats],
+      fuelTanks: [],
+      cgEnvelopes: [a675Normal, a675Normal],
+      combinedLimits: [{ ...cabin, stationIds: ['seats', 'bagage'] }],
+    };
+    expect(findProfileProblems(profile).map(({ code }) => code)).toEqual([
+      'duplicateId',
+      'duplicateCategory',
+      'unknownStation',
       'emptyList',
     ]);
   });
