@@ -1,3 +1,4 @@
+import { assertAmount, assertDensityFits } from '@/assertions.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type { OilDensity } from '@/schemas/oil-density.js';
 
@@ -27,21 +28,4 @@ export function findOilVolume(
   assertDensityFits(profile, density);
   assertAmount('Weight', weight);
   return weight / density.weight;
-}
-
-function assertDensityFits(
-  profile: Pick<AircraftProfile, 'weightUnit'>,
-  density: OilDensity,
-): void {
-  if (density.weightUnit !== profile.weightUnit) {
-    throw new RangeError(
-      `Density is in ${density.weightUnit} per ${density.volumeUnit}; the profile's weight unit is ${profile.weightUnit}`,
-    );
-  }
-}
-
-function assertAmount(name: string, amount: number): void {
-  if (!Number.isFinite(amount) || amount < 0) {
-    throw new RangeError(`${name} ${amount} is not zero or more`);
-  }
 }

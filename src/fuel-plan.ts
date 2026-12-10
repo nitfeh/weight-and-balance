@@ -1,3 +1,4 @@
+import { assertAmount } from '@/assertions.js';
 import { findFuelProblems, resolveUsableFuel } from '@/fuel.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type { FuelFillOrder } from '@/schemas/fuel-fill-order.js';
@@ -282,10 +283,4 @@ function sumUsableCapacity(tanks: readonly FuelTank[]): number {
     (sum, { capacity, unusableFuel }) => sum + capacity - unusableFuel,
     0,
   );
-}
-
-function assertAmount(name: string, amount: number): void {
-  if (!Number.isFinite(amount) || amount < 0) {
-    throw new RangeError(`${name} ${amount} is not zero or more`);
-  }
 }
