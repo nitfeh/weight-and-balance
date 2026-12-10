@@ -1,5 +1,6 @@
 import { findBasicOperatingWeight } from '@/aircraft-profile.js';
 import {
+  type FuelUsedProblem,
   findFuelMoment,
   findFuelUsedProblems,
   findRemainingFuel,
@@ -27,7 +28,7 @@ export interface LoadingPhases {
 /** The name of a loading phase: `zeroFuel`, `ramp`, `takeoff` or `landing`. */
 export type LoadingPhaseName = keyof LoadingPhases;
 
-/** Returns the weight, moment and CG arm at zero fuel, ramp, takeoff and landing. Fuel used comes out of every tank in proportion to its usable fuel, and each tank's moment comes from its arm or its moment table. Throws a RangeError for the first problem with the loads, the fuel loads, the installed equipment or the fuel used. */
+/** Returns the weight, moment and CG arm at zero fuel, ramp, takeoff and landing. Fuel used comes out of the tanks by the loading's burn sequence, or else the profile's, or else from every tank in proportion to its usable fuel, and each tank's moment comes from its arm or its moment table. Throws a RangeError for the first problem with the loads, the fuel loads, the installed equipment or the fuel used. */
 export function findLoadingPhases(
   profile: AircraftProfile,
   loading: Loading,
@@ -56,16 +57,15 @@ export function findLoadingPhases(
 
   const [fuelUsedProblem] = findFuelUsedProblems(profile, loading);
   if (fuelUsedProblem !== undefined) {
-    const where =
-      fuelUsedProblem.code === 'remainingFuelBelowMomentTable'
-        ? ` in tank "${fuelUsedProblem.tankId}" at ${fuelUsedProblem.phase}`
-        : '';
-    throw new RangeError(`Fuel used: ${fuelUsedProblem.code}${where}`);
+    throw new RangeError(
+      `Fuel used: ${fuelUsedProblem.code}${describeFuelUsedProblem(fuelUsedProblem)}`,
+    );
   }
 
   const tanks = new Map(profile.fuelTanks.map((tank) => [tank.id, tank]));
+  const burnSequence = loading.burnSequence ?? profile.burnSequence;
   const findFuelMomentAfter = (fuelUsed: number): number =>
-    findRemainingFuel(usableFuel, fuelUsed).reduce(
+    findRemainingFuel(usableFuel, fuelUsed, burnSequence).reduce(
       (sum, { tankId, weight }) => {
         const tank = tanks.get(tankId);
         return tank === undefined ? sum : sum + findFuelMoment(tank, weight);
@@ -88,6 +88,24 @@ export function findLoadingPhases(
     takeoff: toLoadingPhase(takeoffWeight, takeoffMoment),
     landing: toLoadingPhase(landingWeight, landingMoment),
   };
+}
+
+function describeFuelUsedProblem(problem: FuelUsedProblem): string {
+  switch (problem.code) {
+    case 'remainingFuelBelowMomentTable':
+      return ` in tank "${problem.tankId}" at ${problem.phase}`;
+    case 'unknownTank':
+      return ` "${problem.tankId}" in burn sequence step ${problem.stepIndex}`;
+    case 'tankNotInBurnSequence':
+      return ` "${problem.tankId}"`;
+    case 'burnStepOverFuel':
+      return ` in burn sequence step ${problem.stepIndex} at ${problem.phase}`;
+    case 'fuelUsedBeyondBurnSequence':
+      return ` at ${problem.phase}`;
+    case 'startAndTaxiFuelOverUsableFuel':
+    case 'fuelBurnedOverRemainingFuel':
+      return '';
+  }
 }
 
 function toLoadingPhase(weight: number, moment: number): LoadingPhase {

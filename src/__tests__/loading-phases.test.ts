@@ -148,6 +148,129 @@ describe('findLoadingPhases', () => {
     expect(phases.ramp.arm).not.toBe(phases.takeoff.arm);
   });
 
+  describe('with a burn sequence', () => {
+    // Hand-worked on twoTanks: zero fuel 1,700 lb and 67,400 lb-in. 6 lb is
+    // used by takeoff and 96 lb by landing.
+    const auxFirst: AircraftProfile = {
+      ...twoTanks,
+      burnSequence: [{ tankIds: ['aux'] }, { tankIds: ['main'] }],
+    };
+
+    it('burns the aux tank first, then the main tank', () => {
+      // Takeoff: main 120 x 48 + aux 54 x 60 = 9,000. Landing: main 84 x 48.
+      const phases = findLoadingPhases(auxFirst, twoTankLoading);
+      expect(phases.ramp).toEqual(
+        findLoadingPhases(twoTanks, twoTankLoading).ramp,
+      );
+      expect(phases.takeoff).toEqual({
+        weight: 1874,
+        moment: 76400,
+        arm: 76400 / 1874,
+      });
+      expect(phases.landing).toEqual({
+        weight: 1784,
+        moment: 71432,
+        arm: 71432 / 1784,
+      });
+      expect(phases.takeoff.arm.toFixed(4)).toBe('40.7684');
+      expect(phases.landing.arm.toFixed(4)).toBe('40.0404');
+    });
+
+    it('moves the landing CG forward of the proportional burn', () => {
+      const proportional = findLoadingPhases(twoTanks, twoTankLoading);
+      expect(proportional.landing.moment).toBe(71768);
+      expect(proportional.landing.arm.toFixed(4)).toBe('40.2287');
+      expect(
+        findLoadingPhases(auxFirst, twoTankLoading).landing.arm,
+      ).toBeLessThan(proportional.landing.arm);
+    });
+
+    it('burns tanks in one step as the proportional burn does', () => {
+      const both: AircraftProfile = {
+        ...twoTanks,
+        burnSequence: [{ tankIds: ['main', 'aux'] }],
+      };
+      expect(findLoadingPhases(both, twoTankLoading)).toEqual(
+        findLoadingPhases(twoTanks, twoTankLoading),
+      );
+    });
+
+    it('takes the loading’s sequence over the profile’s', () => {
+      // Takeoff on the main tank: main 114 x 48 + aux 60 x 60 = 9,072.
+      const phases = findLoadingPhases(auxFirst, {
+        ...twoTankLoading,
+        burnSequence: [
+          { tankIds: ['main'], weight: 10 },
+          { tankIds: ['aux'] },
+          { tankIds: ['main'] },
+        ],
+      });
+      expect(phases.takeoff).toEqual({
+        weight: 1874,
+        moment: 76472,
+        arm: 76472 / 1874,
+      });
+      expect(phases.takeoff.arm.toFixed(4)).toBe('40.8068');
+      expect(phases.landing.moment).toBe(71432);
+    });
+
+    it('reads a moment table the sequence burns empty', () => {
+      // Ours: aux as a table from 30 lb at +50 to 60 lb at +60. 54 lb reads
+      // 1,500 + 24 x 2,100 / 30 = 3,180; empty has no moment.
+      const tabled: AircraftProfile = {
+        ...auxFirst,
+        fuelTanks: [
+          { id: 'main', arm: 48, capacity: 130, unusableFuel: 10 },
+          {
+            id: 'aux',
+            capacity: 60,
+            unusableFuel: 0,
+            momentTable: [
+              { weight: 30, moment: 1500 },
+              { weight: 60, moment: 3600 },
+            ],
+          },
+        ],
+      };
+      const phases = findLoadingPhases(tabled, twoTankLoading);
+      expect(phases.ramp.moment).toBe(76760);
+      expect(phases.takeoff.moment).toBe(76340);
+      expect(phases.takeoff.arm.toFixed(4)).toBe('40.7364');
+      expect(phases.landing.moment).toBe(71432);
+      expect(() =>
+        findLoadingPhases(
+          { ...tabled, burnSequence: undefined },
+          twoTankLoading,
+        ),
+      ).toThrow(
+        'Fuel used: remainingFuelBelowMomentTable in tank "aux" at landing',
+      );
+    });
+
+    it.each([
+      [
+        [{ tankIds: ['aux'], weight: 70 }, { tankIds: ['main'] }],
+        'Fuel used: burnStepOverFuel in burn sequence step 0 at landing',
+      ],
+      [
+        [{ tankIds: ['main'], weight: 10 }, { tankIds: ['aux'] }],
+        'Fuel used: fuelUsedBeyondBurnSequence at landing',
+      ],
+      [
+        [{ tankIds: ['aux'] }, { tankIds: ['mian'] }],
+        'Fuel used: unknownTank "mian" in burn sequence step 1',
+      ],
+      [[{ tankIds: ['aux'] }], 'Fuel used: tankNotInBurnSequence "main"'],
+    ])(
+      'throws a RangeError for a sequence that can’t supply the fuel used',
+      (burnSequence, message) => {
+        const loading: Loading = { ...twoTankLoading, burnSequence };
+        expect(() => findLoadingPhases(twoTanks, loading)).toThrow(RangeError);
+        expect(() => findLoadingPhases(twoTanks, loading)).toThrow(message);
+      },
+    );
+  });
+
   it('keeps every phase at zero fuel when there is no fuel', () => {
     const phases = findLoadingPhases(twoTanks, {
       ...twoTankLoading,

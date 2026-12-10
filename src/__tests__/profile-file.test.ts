@@ -263,6 +263,34 @@ describe('findProfileFileProblems', () => {
     ]);
   });
 
+  it('finds an uncited burn sequence', () => {
+    // TCDS A-675, p. 4: Item 312(a), a 5 gal aux tank at +48. The 30 lb, the
+    // sequence and the handbook citation are ours.
+    const profile: AircraftProfile = {
+      ...a675,
+      fuelTanks: [
+        ...a675.fuelTanks,
+        { id: 'aux', arm: 48, capacity: 30, unusableFuel: 0 },
+      ],
+      burnSequence: [{ tankIds: ['aux'] }, { tankIds: ['main'] }],
+    };
+    const file: ProfileFile = { ...a675File, profile };
+    expect(findProfileFileProblems(file)).toEqual([uncited('burnSequence')]);
+
+    const withHandbook: ProfileFile = {
+      ...file,
+      sources: [
+        ...file.sources,
+        {
+          document: 'poh',
+          title: 'Owner’s manual',
+          covers: ['burnSequence'],
+        },
+      ],
+    };
+    expect(findProfileFileProblems(withHandbook)).toEqual([]);
+  });
+
   it("lists the profile's own problems first", () => {
     // Ours: an empty CG of +22, aft of the empty-weight CG range.
     const profile: AircraftProfile = { ...a675, basicEmptyArm: 22 };

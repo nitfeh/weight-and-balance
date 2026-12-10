@@ -22,6 +22,7 @@ export const profilePartSchema = z.enum([
   'fuelTanks',
   'cgEnvelopes',
   'optionalEquipment',
+  'burnSequence',
 ]);
 export type ProfilePart = z.infer<typeof profilePartSchema>;
 

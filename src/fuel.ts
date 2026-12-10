@@ -1,4 +1,5 @@
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
+import type { BurnSequence } from '@/schemas/burn-sequence.js';
 import type { FuelLoad } from '@/schemas/fuel-load.js';
 import type { FuelTank, VariableArmFuelTank } from '@/schemas/fuel-tank.js';
 import type { Loading } from '@/schemas/loading.js';
@@ -168,17 +169,129 @@ export interface RemainingFuel {
   weight: number;
 }
 
-/** Returns the usable fuel left in each tank, in the order given, after fuel used comes out of every tank in proportion to its usable fuel. */
+/** Returns the usable fuel left in each tank, in the order given, after fuel used. With no burn sequence, fuel used comes out of every tank in proportion to its usable fuel. With one, it comes out step by step: each step burns its weight, or its tanks empty when it has none, from its tanks in proportion to the fuel in each when the step starts. A tank with no usable fuel given holds none. Throws a RangeError when a step asks for more than its tanks hold, or fuel is still to be used after the last step. */
 export function findRemainingFuel(
   usableFuel: readonly UsableFuel[],
   fuelUsed: number,
+  burnSequence?: BurnSequence,
 ): RemainingFuel[] {
-  const total = usableFuel.reduce((sum, { weight }) => sum + weight, 0);
-  return usableFuel.map(({ tankId, weight }) => ({
+  if (burnSequence === undefined) {
+    const total = usableFuel.reduce((sum, { weight }) => sum + weight, 0);
+    return usableFuel.map(({ tankId, weight }) => ({
+      tankId,
+      weight: fuelUsed === 0 ? weight : (weight * (total - fuelUsed)) / total,
+    }));
+  }
+
+  const burn = burnInSequence(usableFuel, fuelUsed, burnSequence);
+  if (!Array.isArray(burn)) {
+    const where =
+      burn.code === 'burnStepOverFuel' ? ` step ${burn.stepIndex}` : '';
+    throw new RangeError(`Burn sequence${where}: ${burn.code}`);
+  }
+  return burn;
+}
+
+/** Fuel used that a burn sequence can't supply, before the phase is known. */
+type BurnShortfall =
+  | Omit<BurnStepOverFuelProblem, 'phase'>
+  | Omit<FuelUsedBeyondBurnSequenceProblem, 'phase'>;
+
+function burnInSequence(
+  usableFuel: readonly UsableFuel[],
+  fuelUsed: number,
+  burnSequence: BurnSequence,
+): RemainingFuel[] | BurnShortfall {
+  const fuel = new Map(
+    usableFuel.map(({ tankId, weight }) => [tankId, weight]),
+  );
+  let leftToUse = fuelUsed;
+
+  for (const [stepIndex, { tankIds, weight }] of burnSequence.entries()) {
+    if (leftToUse === 0) {
+      break;
+    }
+    const fuelInTanks = tankIds.reduce(
+      (sum, tankId) => sum + (fuel.get(tankId) ?? 0),
+      0,
+    );
+    const burned = Math.min(leftToUse, weight ?? fuelInTanks);
+    if (weight !== undefined && burned > fuelInTanks) {
+      return { code: 'burnStepOverFuel', stepIndex, weight, fuelInTanks };
+    }
+    if (burned > 0) {
+      for (const tankId of tankIds) {
+        const inTank = fuel.get(tankId);
+        if (inTank !== undefined) {
+          fuel.set(tankId, (inTank * (fuelInTanks - burned)) / fuelInTanks);
+        }
+      }
+    }
+    leftToUse -= burned;
+  }
+
+  if (leftToUse > 0) {
+    return {
+      code: 'fuelUsedBeyondBurnSequence',
+      fuelUsed,
+      sequenceFuel: fuelUsed - leftToUse,
+    };
+  }
+  return usableFuel.map(({ tankId }) => ({
     tankId,
-    weight: fuelUsed === 0 ? weight : (weight * (total - fuelUsed)) / total,
+    weight: fuel.get(tankId) ?? 0,
   }));
 }
+
+/** A burn sequence step naming a tank the profile doesn't have. */
+export interface BurnSequenceUnknownTankProblem {
+  code: 'unknownTank';
+  stepIndex: number;
+  tankId: string;
+}
+
+/** A profile tank no step of the burn sequence names, so its fuel is never burned. */
+export interface BurnSequenceTankLeftOutProblem {
+  code: 'tankNotInBurnSequence';
+  tankId: string;
+}
+
+/** A burn sequence that doesn't match the profile's tanks. */
+export type BurnSequenceProblem =
+  BurnSequenceUnknownTankProblem | BurnSequenceTankLeftOutProblem;
+
+/** Returns every tank a burn sequence names that the profile doesn't have, steps in order and tanks in each step's order, then every profile tank it leaves out, in profile order. An empty list means it names every tank and nothing else, as does no sequence. */
+export function findBurnSequenceProblems(
+  profile: AircraftProfile,
+  burnSequence: BurnSequence | undefined,
+): BurnSequenceProblem[] {
+  if (burnSequence === undefined) {
+    return [];
+  }
+  const tankIds = new Set(profile.fuelTanks.map(({ id }) => id));
+  const named = new Set(burnSequence.flatMap(({ tankIds }) => tankIds));
+
+  return [
+    ...burnSequence.flatMap(({ tankIds: stepTankIds }, stepIndex) =>
+      stepTankIds
+        .filter((tankId) => !tankIds.has(tankId))
+        .map((tankId): BurnSequenceUnknownTankProblem => ({
+          code: 'unknownTank',
+          stepIndex,
+          tankId,
+        })),
+    ),
+    ...profile.fuelTanks
+      .filter(({ id }) => !named.has(id))
+      .map(({ id }): BurnSequenceTankLeftOutProblem => ({
+        code: 'tankNotInBurnSequence',
+        tankId: id,
+      })),
+  ];
+}
+
+/** A phase whose fuel used is checked: takeoff or landing. */
+export type FuelUsedPhase = 'takeoff' | 'landing';
 
 /** Fuel used that is more than the fuel loaded: start and taxi fuel more than the usable fuel, or fuel burned more than what is left after start and taxi. */
 export interface FuelUsedOverFuelProblem {
@@ -188,20 +301,41 @@ export interface FuelUsedOverFuelProblem {
 /** Fuel left in a tank at takeoff or landing that is above zero and below the lowest row of its moment table. */
 export interface RemainingFuelBelowMomentTableProblem {
   code: 'remainingFuelBelowMomentTable';
-  phase: 'takeoff' | 'landing';
+  phase: FuelUsedPhase;
   tankId: string;
   weight: number;
   lowestWeight: number;
 }
 
+/** A burn sequence step whose weight is more than its tanks hold when the fuel used at takeoff or landing reaches it. */
+export interface BurnStepOverFuelProblem {
+  code: 'burnStepOverFuel';
+  phase: FuelUsedPhase;
+  stepIndex: number;
+  weight: number;
+  fuelInTanks: number;
+}
+
+/** Fuel used at takeoff or landing beyond what every step of the burn sequence burns. */
+export interface FuelUsedBeyondBurnSequenceProblem {
+  code: 'fuelUsedBeyondBurnSequence';
+  phase: FuelUsedPhase;
+  fuelUsed: number;
+  sequenceFuel: number;
+}
+
 /** Fuel used that can't come out of the fuel loaded. */
 export type FuelUsedProblem =
-  FuelUsedOverFuelProblem | RemainingFuelBelowMomentTableProblem;
+  | FuelUsedOverFuelProblem
+  | BurnSequenceProblem
+  | BurnStepOverFuelProblem
+  | FuelUsedBeyondBurnSequenceProblem
+  | RemainingFuelBelowMomentTableProblem;
 
 /** Why the fuel used can't come out of the fuel loaded. */
 export type FuelUsedProblemCode = FuelUsedProblem['code'];
 
-/** Returns the problems with the fuel used. Only fuel loads findFuelProblems doesn't flag count as loaded. Fuel used beyond the usable fuel gives one problem. Otherwise, each tank whose fuel at takeoff, then at landing, falls below its moment table gives one, tanks in fuel load order. An empty list means the fuel used fits the usable fuel. */
+/** Returns the problems with the fuel used. Only fuel loads findFuelProblems doesn't flag count as loaded, and the loading's burn sequence replaces the profile's. Fuel used beyond the usable fuel gives one problem. Otherwise, when fuel is used, every problem findBurnSequenceProblems finds with the burn sequence. Otherwise, the first step that asks for more than its tanks hold, or fuel used beyond the sequence, at takeoff and then at landing, gives one. Otherwise, each tank whose fuel at takeoff, then at landing, falls below its moment table gives one, tanks in fuel load order. An empty list means the fuel used fits the usable fuel. */
 export function findFuelUsedProblems(
   profile: AircraftProfile,
   loading: Loading,
@@ -227,16 +361,48 @@ export function findFuelUsedProblems(
     return [{ code: 'fuelBurnedOverRemainingFuel' }];
   }
 
-  const tanks = new Map<string, FuelTank>(
-    profile.fuelTanks.map((tank) => [tank.id, tank]),
-  );
-  const phases: [RemainingFuelBelowMomentTableProblem['phase'], number][] = [
+  const burnSequence = loading.burnSequence ?? profile.burnSequence;
+  const phases: [FuelUsedPhase, number][] = [
     ['takeoff', loading.startAndTaxiFuel],
     ['landing', loading.startAndTaxiFuel + loading.fuelBurned],
   ];
+  if (burnSequence === undefined) {
+    return findBelowMomentTableProblems(
+      profile,
+      phases.map(([phase, fuelUsed]) => [
+        phase,
+        findRemainingFuel(usableFuel, fuelUsed),
+      ]),
+    );
+  }
 
-  return phases.flatMap(([phase, fuelUsed]) =>
-    findRemainingFuel(usableFuel, fuelUsed).flatMap(
+  if (loading.startAndTaxiFuel + loading.fuelBurned > 0) {
+    const sequenceProblems = findBurnSequenceProblems(profile, burnSequence);
+    if (sequenceProblems.length > 0) {
+      return sequenceProblems;
+    }
+  }
+  const remaining: [FuelUsedPhase, RemainingFuel[]][] = [];
+  for (const [phase, fuelUsed] of phases) {
+    const burn = burnInSequence(usableFuel, fuelUsed, burnSequence);
+    if (!Array.isArray(burn)) {
+      return [{ ...burn, phase }];
+    }
+    remaining.push([phase, burn]);
+  }
+  return findBelowMomentTableProblems(profile, remaining);
+}
+
+function findBelowMomentTableProblems(
+  profile: AircraftProfile,
+  remaining: readonly [FuelUsedPhase, RemainingFuel[]][],
+): RemainingFuelBelowMomentTableProblem[] {
+  const tanks = new Map<string, FuelTank>(
+    profile.fuelTanks.map((tank) => [tank.id, tank]),
+  );
+
+  return remaining.flatMap(([phase, remainingFuel]) =>
+    remainingFuel.flatMap(
       ({ tankId, weight }): RemainingFuelBelowMomentTableProblem[] => {
         const tank = tanks.get(tankId);
         if (

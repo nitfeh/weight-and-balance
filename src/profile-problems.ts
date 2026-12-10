@@ -1,6 +1,12 @@
 import { findBasicOperatingWeight } from '@/aircraft-profile.js';
 import { findCgLimits, findEnvelopeMaxWeight } from '@/cg-envelope.js';
-import { findMomentTableRange, hasMomentTable } from '@/fuel.js';
+import {
+  type BurnSequenceTankLeftOutProblem,
+  type BurnSequenceUnknownTankProblem,
+  findBurnSequenceProblems,
+  findMomentTableRange,
+  hasMomentTable,
+} from '@/fuel.js';
 import type { LoadingPhaseName } from '@/loading-phases.js';
 import type { AircraftCategory } from '@/schemas/aircraft-category.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
@@ -124,6 +130,16 @@ export interface UnknownStationProblem {
   stationId: string;
 }
 
+/** A burn sequence step naming a tank the profile doesn't have. Always an error. */
+export interface UnknownTankProblem extends BurnSequenceUnknownTankProblem {
+  severity: ProfileProblemSeverity;
+}
+
+/** A tank the profile's burn sequence leaves out, so its fuel is never burned. Always an error. */
+export interface TankNotInBurnSequenceProblem extends BurnSequenceTankLeftOutProblem {
+  severity: ProfileProblemSeverity;
+}
+
 /** A tank whose moment table stops below its usable capacity, so fuel above the table's highest row can't be loaded. Always a warning. */
 export interface MomentTableBelowCapacityProblem {
   code: 'momentTableBelowCapacity';
@@ -152,6 +168,8 @@ export type ProfileProblem =
   | DuplicateIdProblem
   | DuplicateCategoryProblem
   | UnknownStationProblem
+  | UnknownTankProblem
+  | TankNotInBurnSequenceProblem
   | MomentTableBelowCapacityProblem
   | EmptyListProblem;
 
@@ -167,7 +185,7 @@ const categoriesWithoutFuel: ReadonlySet<AircraftCategory> = new Set([
   'lighterThanAir',
 ]);
 
-/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then repeated envelope categories, then combined limits naming an unknown station, then fuel tanks whose moment table stops below usable capacity, then empty station and fuel tank lists. Each check lists envelopes, stations and combined limits in profile order, the forward line before the aft line, the stations a limit names in the limit's order, and repeated values in order of first appearance. An empty list means none was found. */
+/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then repeated envelope categories, then combined limits naming an unknown station, then burn sequence steps naming an unknown tank and tanks the burn sequence leaves out, then fuel tanks whose moment table stops below usable capacity, then empty station and fuel tank lists. Each check lists envelopes, stations and combined limits in profile order, the forward line before the aft line, the stations a limit names in the limit's order, burn sequence steps in order, and repeated values in order of first appearance. An empty list means none was found. */
 export function findProfileProblems(
   profile: AircraftProfile,
 ): ProfileProblem[] {
@@ -188,6 +206,12 @@ export function findProfileProblems(
     ...findDuplicateIdProblems(profile),
     ...findDuplicateCategoryProblems(profile),
     ...findUnknownStationProblems(profile),
+    ...findBurnSequenceProblems(profile, profile.burnSequence).map(
+      (problem): UnknownTankProblem | TankNotInBurnSequenceProblem => ({
+        ...problem,
+        severity: 'error',
+      }),
+    ),
     ...findMomentTableProblems(profile),
     ...findEmptyListProblems(profile),
   ];

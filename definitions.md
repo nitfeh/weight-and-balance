@@ -72,7 +72,7 @@ In this package: `ramp` from `findLoadingPhases`.
 In this package: `takeoff` from `findLoadingPhases`, the ramp weight minus a loading's `startAndTaxiFuel`.
 
 **Landing weight** (p. G‑3). "The takeoff weight of an aircraft minus the fuel burned and/or dumped en route."
-In this package: `landing` from `findLoadingPhases`, the takeoff weight minus a loading's `fuelBurned`. Fuel used comes out of every tank in proportion to its usable fuel.
+In this package: `landing` from `findLoadingPhases`, the takeoff weight minus a loading's `fuelBurned`. Fuel used comes out of the tanks by a `burnSequence`, the loading's or else the profile's: steps taken in order, each burning its tanks together in proportion to the fuel in them, for its `weight` or until they are empty. With no sequence, it comes out of every tank in proportion to its usable fuel. A sequence that names an unknown tank or leaves one out is a profile problem.
 
 ## Weight limits
 

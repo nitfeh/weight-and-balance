@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import {
   type AircraftProfile,
+  type BurnSequence,
   type FixedArmFuelTank,
   type FuelLoad,
   type Loading,
   type VariableArmFuelTank,
+  findBurnSequenceProblems,
   findFuelMoment,
   findFuelProblems,
   findFuelUsedProblems,
@@ -512,5 +514,340 @@ describe('findFuelUsedProblems with a moment table', () => {
         lowestWeight: 18500,
       },
     ]);
+  });
+});
+
+// Hand-worked, the two-tank profile of the loading-phase tests: main 120 lb
+// usable at +48 (130 lb with 10 lb unusable), aux 60 lb at +60.
+const mainAndAux: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1500,
+  basicEmptyArm: 40,
+  maxRampWeight: 2000,
+  maxTakeoffWeight: 2000,
+  maxLandingWeight: 2000,
+  stations: [{ type: 'seat', id: 'pilot', arm: 37 }],
+  fuelTanks: [
+    { id: 'main', arm: 48, capacity: 130, unusableFuel: 10 },
+    { id: 'aux', arm: 60, capacity: 60, unusableFuel: 0 },
+  ],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [{ weight: 2000, arm: 35 }],
+      aftLimits: [{ weight: 2000, arm: 50 }],
+    },
+  ],
+};
+const auxThenMain: BurnSequence = [{ tankIds: ['aux'] }, { tankIds: ['main'] }];
+const mainAuxMain: BurnSequence = [
+  { tankIds: ['main'], weight: 10 },
+  { tankIds: ['aux'] },
+  { tankIds: ['main'] },
+];
+
+describe('findRemainingFuel with a burn sequence', () => {
+  const usableFuel = [
+    { tankId: 'main', weight: 120, unusableSubtracted: 10 },
+    { tankId: 'aux', weight: 60, unusableSubtracted: 0 },
+  ];
+
+  it('burns the first step’s tanks before the next', () => {
+    expect(findRemainingFuel(usableFuel, 6, auxThenMain)).toEqual([
+      { tankId: 'main', weight: 120 },
+      { tankId: 'aux', weight: 54 },
+    ]);
+    expect(findRemainingFuel(usableFuel, 96, auxThenMain)).toEqual([
+      { tankId: 'main', weight: 84 },
+      { tankId: 'aux', weight: 0 },
+    ]);
+  });
+
+  it('stops a step at its weight and comes back to a tank', () => {
+    expect(findRemainingFuel(usableFuel, 6, mainAuxMain)).toEqual([
+      { tankId: 'main', weight: 114 },
+      { tankId: 'aux', weight: 60 },
+    ]);
+    expect(findRemainingFuel(usableFuel, 10, mainAuxMain)).toEqual([
+      { tankId: 'main', weight: 110 },
+      { tankId: 'aux', weight: 60 },
+    ]);
+    expect(findRemainingFuel(usableFuel, 96, mainAuxMain)).toEqual([
+      { tankId: 'main', weight: 84 },
+      { tankId: 'aux', weight: 0 },
+    ]);
+  });
+
+  it('burns tanks in one step in proportion to the fuel in each', () => {
+    const both: BurnSequence = [{ tankIds: ['main', 'aux'] }];
+    for (const fuelUsed of [0, 6, 96, 180]) {
+      expect(findRemainingFuel(usableFuel, fuelUsed, both)).toEqual(
+        findRemainingFuel(usableFuel, fuelUsed),
+      );
+    }
+  });
+
+  it('splits a step in proportion to the fuel left when it starts', () => {
+    // 20 lb from main leaves 100 and 60; the next 32 lb come out 20 and 12.
+    const sequence: BurnSequence = [
+      { tankIds: ['main'], weight: 20 },
+      { tankIds: ['main', 'aux'] },
+    ];
+    expect(findRemainingFuel(usableFuel, 52, sequence)).toEqual([
+      { tankId: 'main', weight: 80 },
+      { tankId: 'aux', weight: 48 },
+    ]);
+  });
+
+  it('keeps every tank full with no fuel used', () => {
+    expect(findRemainingFuel(usableFuel, 0, auxThenMain)).toEqual([
+      { tankId: 'main', weight: 120 },
+      { tankId: 'aux', weight: 60 },
+    ]);
+  });
+
+  it('empties every tank when all the usable fuel is used', () => {
+    expect(findRemainingFuel(usableFuel, 180, mainAuxMain)).toEqual([
+      { tankId: 'main', weight: 0 },
+      { tankId: 'aux', weight: 0 },
+    ]);
+  });
+
+  it('treats a tank with no fuel given as empty', () => {
+    expect(
+      findRemainingFuel(
+        [{ tankId: 'main', weight: 120, unusableSubtracted: 10 }],
+        30,
+        [{ tankIds: ['aux'] }, { tankIds: ['main'] }],
+      ),
+    ).toEqual([{ tankId: 'main', weight: 90 }]);
+  });
+
+  it('throws a RangeError for a step asking more than its tanks hold', () => {
+    const sequence: BurnSequence = [
+      { tankIds: ['aux'], weight: 70 },
+      { tankIds: ['main'] },
+    ];
+    expect(findRemainingFuel(usableFuel, 60, sequence)).toEqual([
+      { tankId: 'main', weight: 120 },
+      { tankId: 'aux', weight: 0 },
+    ]);
+    expect(() => findRemainingFuel(usableFuel, 61, sequence)).toThrow(
+      new RangeError('Burn sequence step 0: burnStepOverFuel'),
+    );
+  });
+
+  it('throws a RangeError for fuel used beyond the sequence', () => {
+    const sequence: BurnSequence = [
+      { tankIds: ['main'], weight: 10 },
+      { tankIds: ['aux'] },
+    ];
+    expect(findRemainingFuel(usableFuel, 70, sequence)).toEqual([
+      { tankId: 'main', weight: 110 },
+      { tankId: 'aux', weight: 0 },
+    ]);
+    expect(() => findRemainingFuel(usableFuel, 71, sequence)).toThrow(
+      new RangeError('Burn sequence: fuelUsedBeyondBurnSequence'),
+    );
+  });
+});
+
+describe('findBurnSequenceProblems', () => {
+  it('finds nothing when the sequence names every tank and nothing else', () => {
+    expect(findBurnSequenceProblems(mainAndAux, auxThenMain)).toEqual([]);
+    expect(findBurnSequenceProblems(mainAndAux, mainAuxMain)).toEqual([]);
+  });
+
+  it('finds nothing with no sequence', () => {
+    expect(findBurnSequenceProblems(mainAndAux, undefined)).toEqual([]);
+  });
+
+  it('finds unknown tanks, then tanks left out', () => {
+    expect(
+      findBurnSequenceProblems(mainAndAux, [
+        { tankIds: ['tip', 'aux'] },
+        { tankIds: ['mian'] },
+      ]),
+    ).toEqual([
+      { code: 'unknownTank', stepIndex: 0, tankId: 'tip' },
+      { code: 'unknownTank', stepIndex: 1, tankId: 'mian' },
+      { code: 'tankNotInBurnSequence', tankId: 'main' },
+    ]);
+  });
+
+  it('compares ids exactly', () => {
+    expect(
+      findBurnSequenceProblems(mainAndAux, [
+        { tankIds: ['Aux'] },
+        { tankIds: ['main'] },
+      ]),
+    ).toEqual([
+      { code: 'unknownTank', stepIndex: 0, tankId: 'Aux' },
+      { code: 'tankNotInBurnSequence', tankId: 'aux' },
+    ]);
+  });
+});
+
+describe('findFuelUsedProblems with a burn sequence', () => {
+  const loading = (
+    burnSequence: BurnSequence | undefined,
+    startAndTaxiFuel = 6,
+    fuelBurned = 90,
+  ): Loading => ({
+    installedEquipmentIds: [],
+    loads: [],
+    fuelLoads: [total('main', 130), usable('aux', 60)],
+    startAndTaxiFuel,
+    fuelBurned,
+    ...(burnSequence === undefined ? {} : { burnSequence }),
+  });
+
+  it('finds no problem when the sequence supplies the fuel used', () => {
+    expect(findFuelUsedProblems(mainAndAux, loading(auxThenMain))).toEqual([]);
+    expect(findFuelUsedProblems(mainAndAux, loading(mainAuxMain))).toEqual([]);
+    expect(
+      findFuelUsedProblems(mainAndAux, loading(mainAuxMain, 0, 180)),
+    ).toEqual([]);
+  });
+
+  it('reports a step asking more than its tanks hold where it is reached', () => {
+    expect(
+      findFuelUsedProblems(
+        mainAndAux,
+        loading([{ tankIds: ['aux'], weight: 70 }, { tankIds: ['main'] }]),
+      ),
+    ).toEqual([
+      {
+        code: 'burnStepOverFuel',
+        phase: 'landing',
+        stepIndex: 0,
+        weight: 70,
+        fuelInTanks: 60,
+      },
+    ]);
+  });
+
+  it('reports fuel used beyond the sequence', () => {
+    expect(
+      findFuelUsedProblems(
+        mainAndAux,
+        loading([{ tankIds: ['main'], weight: 10 }, { tankIds: ['aux'] }]),
+      ),
+    ).toEqual([
+      {
+        code: 'fuelUsedBeyondBurnSequence',
+        phase: 'landing',
+        fuelUsed: 96,
+        sequenceFuel: 70,
+      },
+    ]);
+  });
+
+  it('reports takeoff alone when the sequence already fails there', () => {
+    expect(
+      findFuelUsedProblems(
+        mainAndAux,
+        loading([{ tankIds: ['main'], weight: 10 }, { tankIds: ['aux'] }], 80),
+      ),
+    ).toEqual([
+      {
+        code: 'fuelUsedBeyondBurnSequence',
+        phase: 'takeoff',
+        fuelUsed: 80,
+        sequenceFuel: 70,
+      },
+    ]);
+  });
+
+  it('reports unknown and left-out tanks before walking the sequence', () => {
+    expect(
+      findFuelUsedProblems(
+        mainAndAux,
+        loading([{ tankIds: ['aux'], weight: 70 }, { tankIds: ['mian'] }]),
+      ),
+    ).toEqual([
+      { code: 'unknownTank', stepIndex: 1, tankId: 'mian' },
+      { code: 'tankNotInBurnSequence', tankId: 'main' },
+    ]);
+  });
+
+  it('checks the sequence only when fuel is used', () => {
+    expect(
+      findFuelUsedProblems(mainAndAux, loading([{ tankIds: ['aux'] }], 0, 0)),
+    ).toEqual([]);
+  });
+
+  it('uses the profile’s sequence, and the loading’s over it', () => {
+    const profile: AircraftProfile = {
+      ...mainAndAux,
+      burnSequence: [{ tankIds: ['aux'] }],
+    };
+    expect(findFuelUsedProblems(profile, loading(undefined))).toEqual([
+      { code: 'tankNotInBurnSequence', tankId: 'main' },
+    ]);
+    expect(findFuelUsedProblems(profile, loading(auxThenMain))).toEqual([]);
+  });
+
+  it('reports fuel used beyond the usable fuel first', () => {
+    expect(
+      findFuelUsedProblems(mainAndAux, loading([{ tankIds: ['aux'] }], 0, 181)),
+    ).toEqual([{ code: 'fuelBurnedOverRemainingFuel' }]);
+  });
+
+  describe('with a moment table', () => {
+    // Ours: the aux tank as a table from 30 lb at +50 to 60 lb at +60.
+    const tabled: AircraftProfile = {
+      ...mainAndAux,
+      fuelTanks: [
+        { id: 'main', arm: 48, capacity: 130, unusableFuel: 10 },
+        {
+          id: 'aux',
+          capacity: 60,
+          unusableFuel: 0,
+          momentTable: [
+            { weight: 30, moment: 1500 },
+            { weight: 60, moment: 3600 },
+          ],
+        },
+      ],
+    };
+
+    it('reports fuel left below the table when burned in proportion', () => {
+      expect(findFuelUsedProblems(tabled, loading(undefined))).toEqual([
+        {
+          code: 'remainingFuelBelowMomentTable',
+          phase: 'landing',
+          tankId: 'aux',
+          weight: 28,
+          lowestWeight: 30,
+        },
+      ]);
+    });
+
+    it('finds none when the sequence burns the tank empty', () => {
+      expect(findFuelUsedProblems(tabled, loading(auxThenMain))).toEqual([]);
+    });
+
+    it('reports fuel the sequence leaves below the table', () => {
+      expect(
+        findFuelUsedProblems(
+          tabled,
+          loading([
+            { tankIds: ['aux'], weight: 40 },
+            { tankIds: ['main'] },
+            { tankIds: ['aux'] },
+          ]),
+        ),
+      ).toEqual([
+        {
+          code: 'remainingFuelBelowMomentTable',
+          phase: 'landing',
+          tankId: 'aux',
+          weight: 20,
+          lowestWeight: 30,
+        },
+      ]);
+    });
   });
 });

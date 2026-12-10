@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { aircraftCategorySchema } from '@/schemas/aircraft-category.js';
+import { burnSequenceSchema } from '@/schemas/burn-sequence.js';
 import { cgEnvelopeSchema } from '@/schemas/cg-envelope.js';
 import { combinedLimitSchema } from '@/schemas/combined-limit.js';
 import { emptyWeightCgRangeSchema } from '@/schemas/empty-weight-cg-range.js';
@@ -29,6 +30,7 @@ export const aircraftProfileSchema = z.strictObject({
   maxZeroFuelWeight: weightSchema.optional(),
   stations: z.array(stationSchema),
   fuelTanks: z.array(fuelTankSchema),
+  burnSequence: burnSequenceSchema.optional(),
   cgEnvelopes: z.array(cgEnvelopeSchema).min(1),
   combinedLimits: z.array(combinedLimitSchema).optional(),
   optionalEquipment: z.array(optionalEquipmentSchema).optional(),

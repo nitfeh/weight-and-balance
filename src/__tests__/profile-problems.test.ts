@@ -1605,6 +1605,66 @@ describe('findProfileProblems: combined limits naming an unknown station', () =>
   });
 });
 
+describe('findProfileProblems: burn sequence', () => {
+  // TCDS A-675, p. 4: Item 312(a), a 5 gal aux tank at +48; 30 lb and the
+  // sequences are ours.
+  const aux: FuelTank = { id: 'aux', arm: 48, capacity: 30, unusableFuel: 0 };
+  const twoTanks: AircraftProfile = { ...a675, fuelTanks: [a675Main, aux] };
+
+  it('passes a sequence that names every tank, one coming back', () => {
+    expect(
+      findProfileProblems({
+        ...twoTanks,
+        burnSequence: [
+          { tankIds: ['main'], weight: 6 },
+          { tankIds: ['aux'] },
+          { tankIds: ['main'] },
+        ],
+      }),
+    ).toEqual([]);
+  });
+
+  it('finds an unknown tank and a tank left out', () => {
+    expect(
+      findProfileProblems({
+        ...twoTanks,
+        burnSequence: [{ tankIds: ['aux'] }, { tankIds: ['mian'] }],
+      }),
+    ).toEqual([
+      { code: 'unknownTank', severity: 'error', stepIndex: 1, tankId: 'mian' },
+      { code: 'tankNotInBurnSequence', severity: 'error', tankId: 'main' },
+    ]);
+  });
+
+  it('lists them after unknown stations and before short tables', () => {
+    const profile: AircraftProfile = {
+      ...twoTanks,
+      fuelTanks: [
+        {
+          id: 'main',
+          capacity: 72,
+          unusableFuel: 0,
+          momentTable: [
+            { weight: 30, moment: -300 },
+            { weight: 60, moment: -600 },
+          ],
+        },
+        aux,
+      ],
+      combinedLimits: [
+        { id: 'cabin', stationIds: ['seats', 'bagage'], maxWeight: 400 },
+      ],
+      burnSequence: [{ tankIds: ['tip'] }, { tankIds: ['aux'] }],
+    };
+    expect(findProfileProblems(profile).map(({ code }) => code)).toEqual([
+      'unknownStation',
+      'unknownTank',
+      'tankNotInBurnSequence',
+      'momentTableBelowCapacity',
+    ]);
+  });
+});
+
 describe('findProfileProblems: moment tables', () => {
   // Ours: TCDS A-675's tank entered as a table at its arm of -10.
   const tabled = (
