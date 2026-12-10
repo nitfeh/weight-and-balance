@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { weightSchema } from './weight.js';
+import { weightSchema } from '@/schemas/weight.js';
 
 /** A maximum weight shared by several stations, such as two baggage areas with one limit between them. */
 export const combinedLimitSchema = z

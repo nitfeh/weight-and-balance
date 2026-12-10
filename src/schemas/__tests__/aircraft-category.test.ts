@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { aircraftCategorySchema } from '../../weight-and-balance.js';
+import { aircraftCategorySchema } from '@/weight-and-balance.js';
 
 describe('aircraftCategorySchema', () => {
   // 14 CFR 61.5(b)(1): the aircraft category ratings.

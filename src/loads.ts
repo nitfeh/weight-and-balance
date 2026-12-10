@@ -1,6 +1,6 @@
-import type { AircraftProfile } from './schemas/aircraft-profile.js';
-import type { Load } from './schemas/load.js';
-import type { Station } from './schemas/station.js';
+import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
+import type { Load } from '@/schemas/load.js';
+import type { Station } from '@/schemas/station.js';
 
 /** Why a load doesn't fit where it is placed. */
 export type LoadProblemCode =

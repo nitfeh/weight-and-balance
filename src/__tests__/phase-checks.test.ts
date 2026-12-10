@@ -5,7 +5,7 @@ import {
   type Loading,
   checkLoadingPhases,
   findLoadingPhases,
-} from '../weight-and-balance.js';
+} from '@/weight-and-balance.js';
 
 describe('checkLoadingPhases', () => {
   // FAA-H-8083-1B, Fig. 5-1 (p. 5-2): two 46 gal tanks at +46.6 with 88 gal

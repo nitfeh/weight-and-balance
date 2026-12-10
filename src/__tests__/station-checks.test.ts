@@ -4,7 +4,7 @@ import {
   type AircraftProfile,
   type Load,
   checkStationWeights,
-} from '../weight-and-balance.js';
+} from '@/weight-and-balance.js';
 
 describe('checkStationWeights', () => {
   // FAA-H-8083-1B, Fig. 5-1 (p. 5-2): baggage area A 100 lb at +97.0, area B

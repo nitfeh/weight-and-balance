@@ -1,10 +1,10 @@
-import { findBasicOperatingWeight } from './aircraft-profile.js';
-import { findCgLimits, findEnvelopeMaxWeight } from './cg-envelope.js';
-import type { LoadingPhaseName } from './loading-phases.js';
-import type { AircraftCategory } from './schemas/aircraft-category.js';
-import type { AircraftProfile } from './schemas/aircraft-profile.js';
-import type { CgEnvelope, CgLimitPoint } from './schemas/cg-envelope.js';
-import type { StationContents } from './schemas/station.js';
+import { findBasicOperatingWeight } from '@/aircraft-profile.js';
+import { findCgLimits, findEnvelopeMaxWeight } from '@/cg-envelope.js';
+import type { LoadingPhaseName } from '@/loading-phases.js';
+import type { AircraftCategory } from '@/schemas/aircraft-category.js';
+import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
+import type { CgEnvelope, CgLimitPoint } from '@/schemas/cg-envelope.js';
+import type { StationContents } from '@/schemas/station.js';
 
 /** How serious a profile problem is. */
 export type ProfileProblemSeverity = 'error' | 'warning';

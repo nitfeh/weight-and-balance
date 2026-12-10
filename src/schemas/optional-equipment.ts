@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { weightSchema } from './weight.js';
+import { weightSchema } from '@/schemas/weight.js';
 
 /** An item that can be installed or removed. `inBasicEmptyWeight` says whether basic empty weight was found with it installed. */
 export const optionalEquipmentSchema = z.strictObject({

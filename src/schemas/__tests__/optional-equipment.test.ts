@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type OptionalEquipment,
   optionalEquipmentSchema,
-} from '../../weight-and-balance.js';
+} from '@/weight-and-balance.js';
 
 // FAA-H-8083-1B, Fig. 7-4: an ELT at +135.0 in.
 const elt: OptionalEquipment = {

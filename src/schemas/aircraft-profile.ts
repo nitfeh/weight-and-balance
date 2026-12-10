@@ -1,14 +1,14 @@
 import { z } from 'zod';
 
-import { aircraftCategorySchema } from './aircraft-category.js';
-import { cgEnvelopeSchema } from './cg-envelope.js';
-import { combinedLimitSchema } from './combined-limit.js';
-import { emptyWeightCgRangeSchema } from './empty-weight-cg-range.js';
-import { fuelTankSchema } from './fuel-tank.js';
-import { optionalEquipmentSchema } from './optional-equipment.js';
-import { stationSchema } from './station.js';
-import { lengthUnitSchema, weightUnitSchema } from './units.js';
-import { weightSchema } from './weight.js';
+import { aircraftCategorySchema } from '@/schemas/aircraft-category.js';
+import { cgEnvelopeSchema } from '@/schemas/cg-envelope.js';
+import { combinedLimitSchema } from '@/schemas/combined-limit.js';
+import { emptyWeightCgRangeSchema } from '@/schemas/empty-weight-cg-range.js';
+import { fuelTankSchema } from '@/schemas/fuel-tank.js';
+import { optionalEquipmentSchema } from '@/schemas/optional-equipment.js';
+import { stationSchema } from '@/schemas/station.js';
+import { lengthUnitSchema, weightUnitSchema } from '@/schemas/units.js';
+import { weightSchema } from '@/schemas/weight.js';
 
 /** Whether basic empty weight includes full oil or only undrainable oil. */
 export const oilInEmptyWeightSchema = z.enum(['full', 'undrainable']);

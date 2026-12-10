@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { type Loading, loadingSchema } from '../../weight-and-balance.js';
+import { type Loading, loadingSchema } from '@/weight-and-balance.js';
 
 const loading: Loading = {
   installedEquipmentIds: ['seat'],

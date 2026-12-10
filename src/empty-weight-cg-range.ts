@@ -1,6 +1,6 @@
-import { findEmptyWeight } from './aircraft-profile.js';
-import type { CgMargins } from './cg-envelope.js';
-import type { AircraftProfile } from './schemas/aircraft-profile.js';
+import { findEmptyWeight } from '@/aircraft-profile.js';
+import type { CgMargins } from '@/cg-envelope.js';
+import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 
 /** The empty-weight CG against the profile's empty-weight CG range. `cgMargins` are positive within, negative outside and zero on a limit. Within the range, no legal loading can put the CG out of limits (FAA p. 7-6). */
 export interface EmptyWeightCgRangeCheck {

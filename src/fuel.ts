@@ -1,7 +1,7 @@
-import type { AircraftProfile } from './schemas/aircraft-profile.js';
-import type { FuelLoad } from './schemas/fuel-load.js';
-import type { FuelTank } from './schemas/fuel-tank.js';
-import type { Loading } from './schemas/loading.js';
+import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
+import type { FuelLoad } from '@/schemas/fuel-load.js';
+import type { FuelTank } from '@/schemas/fuel-tank.js';
+import type { Loading } from '@/schemas/loading.js';
 
 /** Why a fuel load can't be in its tank. */
 export type FuelProblemCode =

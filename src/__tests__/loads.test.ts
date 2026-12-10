@@ -5,7 +5,7 @@ import {
   type Load,
   countPersons,
   findLoadProblems,
-} from '../weight-and-balance.js';
+} from '@/weight-and-balance.js';
 
 // Baggage areas A (+97) and B (+116) are from FAA-H-8083-1B, Fig. 5-1. The
 // other arms only exercise placement; no arithmetic is tested here. The

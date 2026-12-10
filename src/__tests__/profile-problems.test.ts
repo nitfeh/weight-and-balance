@@ -8,7 +8,7 @@ import {
   type Station,
   checkCgEnvelopes,
   findProfileProblems,
-} from '../weight-and-balance.js';
+} from '@/weight-and-balance.js';
 
 const lineOf = (problem: ProfileProblem) =>
   'line' in problem ? problem.line : undefined;

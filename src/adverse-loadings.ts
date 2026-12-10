@@ -1,21 +1,21 @@
-import { findBasicOperatingWeight } from './aircraft-profile.js';
+import { findBasicOperatingWeight } from '@/aircraft-profile.js';
 import {
   type EnvelopeCheck,
   checkCgEnvelope,
   findCgLimits,
   findEnvelopeMaxWeight,
-} from './cg-envelope.js';
-import { findLoadingPhases } from './loading-phases.js';
-import type { CgLimitLine } from './profile-problems.js';
+} from '@/cg-envelope.js';
+import { findLoadingPhases } from '@/loading-phases.js';
+import type { CgLimitLine } from '@/profile-problems.js';
 import type {
   AdverseLoadingOptions,
   AdverseLoadingRule,
-} from './schemas/adverse-loading.js';
-import type { AircraftProfile } from './schemas/aircraft-profile.js';
-import type { CgEnvelope } from './schemas/cg-envelope.js';
-import type { Load } from './schemas/load.js';
-import type { Loading } from './schemas/loading.js';
-import type { SeatRowStation, SeatStation } from './schemas/station.js';
+} from '@/schemas/adverse-loading.js';
+import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
+import type { CgEnvelope } from '@/schemas/cg-envelope.js';
+import type { Load } from '@/schemas/load.js';
+import type { Loading } from '@/schemas/loading.js';
+import type { SeatRowStation, SeatStation } from '@/schemas/station.js';
 
 /** The FAA's assumptions for an adverse-loading check (FAA p. 7-7). The weights are in pounds and apply only to a profile in pounds: a pilot and each passenger at a nominal 170 lb, and a minimum fuel of METO horsepower ÷ 2 (1/12 gal per horsepower at 6 lb/gal). */
 export const faaAdverseLoadingDefaults = {

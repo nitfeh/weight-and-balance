@@ -1,5 +1,5 @@
-import type { AircraftProfile } from './schemas/aircraft-profile.js';
-import type { Load } from './schemas/load.js';
+import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
+import type { Load } from '@/schemas/load.js';
 
 /** A station's weight against its maximum. `weightMargin` is the maximum minus the weight: positive within, negative over. */
 export interface StationWeightCheck {

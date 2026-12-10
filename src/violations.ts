@@ -1,9 +1,9 @@
-import { findCgLimits, findEnvelopeMaxWeight } from './cg-envelope.js';
-import type { LoadingPhaseName, LoadingPhases } from './loading-phases.js';
-import { checkLoadingPhases } from './phase-checks.js';
-import type { AircraftProfile } from './schemas/aircraft-profile.js';
-import type { Load } from './schemas/load.js';
-import { checkStationWeights } from './station-checks.js';
+import { findCgLimits, findEnvelopeMaxWeight } from '@/cg-envelope.js';
+import type { LoadingPhaseName, LoadingPhases } from '@/loading-phases.js';
+import { checkLoadingPhases } from '@/phase-checks.js';
+import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
+import type { Load } from '@/schemas/load.js';
+import { checkStationWeights } from '@/station-checks.js';
 
 /** How serious a violation is. CG outside an envelope at zero fuel or ramp is a `warning`; every other violation is an `error`. */
 export type ViolationSeverity = 'error' | 'warning';

@@ -5,7 +5,7 @@ import {
   type Loading,
   findLoadingPhases,
   findViolations,
-} from '../weight-and-balance.js';
+} from '@/weight-and-balance.js';
 
 const findLoadingViolations = (profile: AircraftProfile, loading: Loading) =>
   findViolations(profile, findLoadingPhases(profile, loading), loading.loads);

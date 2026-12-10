@@ -8,7 +8,7 @@ import {
   findFuelUsedProblems,
   fuelLoadSchema,
   resolveUsableFuel,
-} from '../weight-and-balance.js';
+} from '@/weight-and-balance.js';
 
 // FAA-H-8083-1B, Fig. 6-1 (p. 6-2): two wing tanks of 105.0 gal, 103.0 gal
 // usable, at +61.0. At 6 lb/gal (Fig. 6-3 loads 140 gal as 840 lb), each

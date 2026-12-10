@@ -4,7 +4,7 @@ import {
   type CgEnvelope,
   cgEnvelopeSchema,
   standardEnvelopeCategorySchema,
-} from '../../weight-and-balance.js';
+} from '@/weight-and-balance.js';
 
 // FAA-H-8083-1B, p. 2-6: Cirrus SR20 CG range, S/N 1148 and on.
 const sr20: CgEnvelope = {

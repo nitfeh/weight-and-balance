@@ -4,7 +4,7 @@ import {
   type AircraftProfile,
   type OptionalEquipment,
   checkEmptyWeightCgRange,
-} from '../weight-and-balance.js';
+} from '@/weight-and-balance.js';
 
 // TCDS A-675, Rev. 7 (Aeronca), p. 1: Model 50-C, datum the wing leading edge,
 // C.G. range (+13.4) to (+20.7), empty weight C.G. range (+14.3) to (+20.5)

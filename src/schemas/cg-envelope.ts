@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { weightSchema } from './weight.js';
+import { weightSchema } from '@/schemas/weight.js';
 
 /** A point on a CG limit line: the limiting arm at a weight. */
 export const cgLimitPointSchema = z.strictObject({

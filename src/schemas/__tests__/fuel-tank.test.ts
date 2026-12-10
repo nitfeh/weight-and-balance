@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { type FuelTank, fuelTankSchema } from '../../weight-and-balance.js';
+import { type FuelTank, fuelTankSchema } from '@/weight-and-balance.js';
 
 // FAA-H-8083-1B, Fig. 6-1 (p. 6-2): a wing tank of 105.0 gal, 103.0 gal
 // usable, at +61.0, at 6 lb/gal.

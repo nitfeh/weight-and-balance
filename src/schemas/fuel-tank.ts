@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { weightSchema } from './weight.js';
+import { weightSchema } from '@/schemas/weight.js';
 
 /** A fuel tank at a fixed arm. `capacity` is all the fuel it holds; `unusableFuel` is the part of it already in basic empty weight. */
 export const fuelTankSchema = z

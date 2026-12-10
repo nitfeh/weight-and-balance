@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { type FuelLoad, fuelLoadSchema } from '../../weight-and-balance.js';
+import { type FuelLoad, fuelLoadSchema } from '@/weight-and-balance.js';
 
 const fuelLoad: FuelLoad = { tankId: 'left', weight: 420, basis: 'usable' };
 

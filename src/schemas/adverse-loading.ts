@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { weightSchema } from './weight.js';
+import { weightSchema } from '@/schemas/weight.js';
 
 /** How an adverse loading picks its items. `limitAtEssentialWeight` loads every item forward of the forward limit (or aft of the aft limit) at the essentials' weight. `everyCombination` tries every set of items and keeps the one nearest the limit or furthest past it. */
 export const adverseLoadingRuleSchema = z.enum([

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type EmptyWeightCgRange,
   emptyWeightCgRangeSchema,
-} from '../../weight-and-balance.js';
+} from '@/weight-and-balance.js';
 
 // TCDS A-675, Rev. 7, p. 1: Model 50-C, empty weight C.G. range (+14.3) to
 // (+20.5) with standard fuel tank only.

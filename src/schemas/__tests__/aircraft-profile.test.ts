@@ -4,7 +4,7 @@ import {
   type AircraftProfile,
   type Station,
   aircraftProfileSchema,
-} from '../../weight-and-balance.js';
+} from '@/weight-and-balance.js';
 
 // The envelope is ours: one limit point on each line only fills the profile.
 const c172s: AircraftProfile = {

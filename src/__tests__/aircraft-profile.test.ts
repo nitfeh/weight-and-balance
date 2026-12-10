@@ -5,7 +5,7 @@ import {
   findBasicOperatingWeight,
   findEmptyWeight,
   resolveWeightLimits,
-} from '../weight-and-balance.js';
+} from '@/weight-and-balance.js';
 
 // The envelopes in this file are ours: a single limit point on each line
 // only fills the profile. Nothing here checks a CG.

@@ -1,14 +1,14 @@
-import { resolveWeightLimits } from './aircraft-profile.js';
+import { resolveWeightLimits } from '@/aircraft-profile.js';
 import {
   type EnvelopeCheck,
   checkCgEnvelope,
   findCgMargins,
   findEnvelopeMaxWeight,
   findEnvelopeStatus,
-} from './cg-envelope.js';
-import type { LoadingPhase, LoadingPhases } from './loading-phases.js';
-import type { AircraftProfile } from './schemas/aircraft-profile.js';
-import type { CgEnvelope } from './schemas/cg-envelope.js';
+} from '@/cg-envelope.js';
+import type { LoadingPhase, LoadingPhases } from '@/loading-phases.js';
+import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
+import type { CgEnvelope } from '@/schemas/cg-envelope.js';
 
 /** One phase checked against its maximum weight and every envelope. `weightMargin` is the maximum weight minus the phase's weight: positive within, negative over. */
 export interface PhaseCheck {

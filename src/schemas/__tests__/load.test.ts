@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { type Load, loadSchema } from '../../weight-and-balance.js';
+import { type Load, loadSchema } from '@/weight-and-balance.js';
 
 const pilot: Load = { stationId: 'pilot', kind: 'person', weight: 170 };
 

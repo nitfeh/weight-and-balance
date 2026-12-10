@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type AdverseLoadingOptions,
   adverseLoadingOptionsSchema,
-} from '../../weight-and-balance.js';
+} from '@/weight-and-balance.js';
 
 // FAA-H-8083-1B, Fig. 7-6 (p. 7-6): the pilot in the front seats, METO
 // horsepower 230.

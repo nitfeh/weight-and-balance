@@ -9,7 +9,7 @@ import {
   findCgMargins,
   findEnvelopeMaxWeight,
   findEnvelopeStatus,
-} from '../weight-and-balance.js';
+} from '@/weight-and-balance.js';
 
 // FAA-H-8083-1B, Fig. 5-1 (p. 5-2): CG range (+40.9) to (+46.0) at 3,100 lb,
 // (+33.0) to (+46.0) at 2,250 lb or less, straight line variation between.

@@ -1,8 +1,8 @@
-import { findBasicOperatingWeight } from './aircraft-profile.js';
-import { findFuelUsedProblems, resolveUsableFuel } from './fuel.js';
-import { findLoadProblems } from './loads.js';
-import type { AircraftProfile } from './schemas/aircraft-profile.js';
-import type { Loading } from './schemas/loading.js';
+import { findBasicOperatingWeight } from '@/aircraft-profile.js';
+import { findFuelUsedProblems, resolveUsableFuel } from '@/fuel.js';
+import { findLoadProblems } from '@/loads.js';
+import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
+import type { Loading } from '@/schemas/loading.js';
 
 /** The weight, moment and CG arm at one point of a flight. */
 export interface LoadingPhase {

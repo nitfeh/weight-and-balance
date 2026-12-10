@@ -1,5 +1,5 @@
-import type { AircraftProfile } from './schemas/aircraft-profile.js';
-import type { CgEnvelope, CgLimitPoint } from './schemas/cg-envelope.js';
+import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
+import type { CgEnvelope, CgLimitPoint } from '@/schemas/cg-envelope.js';
 
 /** The forward and aft CG limits at one weight. */
 export interface CgLimits {
