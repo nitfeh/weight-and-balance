@@ -1604,3 +1604,98 @@ describe('findProfileProblems: combined limits naming an unknown station', () =>
     ]);
   });
 });
+
+describe('findProfileProblems: moment tables', () => {
+  // Ours: TCDS A-675's tank entered as a table at its arm of -10.
+  const tabled = (
+    capacity: number,
+    unusableFuel: number,
+    highestWeight: number,
+  ): FuelTank => ({
+    id: 'main',
+    capacity,
+    unusableFuel,
+    momentTable: [
+      { weight: 30, moment: -300 },
+      { weight: highestWeight, moment: highestWeight * -10 },
+    ],
+  });
+
+  it('passes a table that reaches usable capacity', () => {
+    expect(
+      findProfileProblems({ ...a675, fuelTanks: [tabled(72, 0, 72)] }),
+    ).toEqual([]);
+    expect(
+      findProfileProblems({ ...a675, fuelTanks: [tabled(74, 2, 72)] }),
+    ).toEqual([]);
+  });
+
+  it('warns about a table that stops below usable capacity', () => {
+    expect(
+      findProfileProblems({ ...a675, fuelTanks: [tabled(72, 0, 60)] }),
+    ).toEqual([
+      {
+        code: 'momentTableBelowCapacity',
+        severity: 'warning',
+        tankId: 'main',
+        usableCapacity: 72,
+        highestWeight: 60,
+      },
+    ]);
+  });
+
+  it('lists a short table after unknown stations and before empty lists', () => {
+    // With no stations, only the tank at -10 is left to reach the envelope.
+    const profile: AircraftProfile = {
+      ...a675,
+      stations: [],
+      fuelTanks: [tabled(72, 0, 60)],
+      combinedLimits: [
+        { id: 'cabin', stationIds: ['seats', 'baggage'], maxWeight: 400 },
+      ],
+    };
+    expect(findProfileProblems(profile).map(({ code }) => code)).toEqual([
+      'envelopeOutOfReach',
+      'unknownStation',
+      'unknownStation',
+      'momentTableBelowCapacity',
+      'emptyList',
+    ]);
+  });
+
+  it('reaches with the foremost and aftmost row arms', () => {
+    // Hand-worked: A-675's 640 lb at +17 with only a tank whose rows sit at +30
+    // and +40. At 1,150 lb any loading lies between (10,880 + 510 x 30) / 1,150
+    // and (10,880 + 510 x 40) / 1,150, aft of the +20.7 limit. The row at
+    // zero weight has no arm and is skipped.
+    const profile: AircraftProfile = {
+      ...a675,
+      stations: [],
+      fuelTanks: [
+        {
+          id: 'main',
+          capacity: 72,
+          unusableFuel: 0,
+          momentTable: [
+            { weight: 0, moment: 0 },
+            { weight: 30, moment: 900 },
+            { weight: 72, moment: 2880 },
+          ],
+        },
+      ],
+    };
+    expect(findProblemsBesideEmptyLists(profile)).toEqual([
+      {
+        code: 'envelopeOutOfReach',
+        severity: 'warning',
+        envelopeIndex: 0,
+        category: 'normal',
+        weight: 1150,
+        forwardArm: 13.4,
+        aftArm: 20.7,
+        foremostArm: expect.closeTo(26180 / 1150, 9) as number,
+        aftmostArm: expect.closeTo(31280 / 1150, 9) as number,
+      },
+    ]);
+  });
+});

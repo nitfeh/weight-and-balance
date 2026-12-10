@@ -5,6 +5,7 @@ import {
   findCgLimits,
   findEnvelopeMaxWeight,
 } from '@/cg-envelope.js';
+import { findFuelMoment, hasMomentTable } from '@/fuel.js';
 import { findLoadingPhases } from '@/loading-phases.js';
 import type { CgLimitLine } from '@/profile-problems.js';
 import type {
@@ -13,6 +14,7 @@ import type {
 } from '@/schemas/adverse-loading.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type { CgEnvelope } from '@/schemas/cg-envelope.js';
+import type { FuelTank } from '@/schemas/fuel-tank.js';
 import type { Load } from '@/schemas/load.js';
 import type { Loading } from '@/schemas/loading.js';
 import type { SeatRowStation, SeatStation } from '@/schemas/station.js';
@@ -59,9 +61,11 @@ export interface AdverseLoadings {
 /** The most items `everyCombination` tries every set of. */
 const maxCombinationItems = 20;
 
+/** A station or tank to fill. A tank fills from `fuelStart`, its minimum fuel share; its `arm` is that of the fuel it can take. */
 interface Item {
   stationId?: string;
-  tankId?: string;
+  tank?: FuelTank;
+  fuelStart?: number;
   isSeat: boolean;
   arm: number;
   capacity: number;
@@ -84,7 +88,7 @@ interface Fill {
 
 /**
  * Returns the most forward and most aft legal loading for each envelope (FAA p. 7-7). Each holds the basic operating weight, the pilot and the minimum fuel, and fills the items its rule picks, most adverse first, up to the lower of maximum takeoff weight and the envelope's highest weight.
- * Throws a RangeError when the pilot station is unknown, isn't a seat or seat row or has a fixed weight; when a default weight is needed on a profile not in pounds; when neither minimum fuel nor METO horsepower is given; when the minimum fuel is more than the usable fuel; or when `everyCombination` has more than 20 items to try.
+ * Throws a RangeError when the pilot station is unknown, isn't a seat or seat row or has a fixed weight; when a default weight is needed on a profile not in pounds; when neither minimum fuel nor METO horsepower is given; when the minimum fuel is more than the usable fuel; when a tank's minimum fuel share or full usable fuel is outside its moment table; or when `everyCombination` has more than 20 items to try. A partly filled variable-arm tank outside its moment table throws too.
  */
 export function findAdverseLoadings(
   profile: AircraftProfile,
@@ -255,14 +259,14 @@ function findEssentials(
     0,
   );
   const minimumFuelShares = new Map<string, number>();
-  for (const { id, arm, capacity, unusableFuel } of profile.fuelTanks) {
+  for (const tank of profile.fuelTanks) {
     const share =
       minimumFuel === 0
         ? 0
-        : (minimumFuel * (capacity - unusableFuel)) / usableFuel;
-    minimumFuelShares.set(id, share);
+        : (minimumFuel * (tank.capacity - tank.unusableFuel)) / usableFuel;
+    minimumFuelShares.set(tank.id, share);
     weight += share;
-    moment += share * arm;
+    moment += findFuelMoment(tank, share);
   }
 
   const combinedRemaining = new Map<string, number>(
@@ -331,11 +335,21 @@ function findItems(
     }
   }
 
-  for (const { id, arm, capacity, unusableFuel } of profile.fuelTanks) {
-    const room =
-      capacity - unusableFuel - (essentials.minimumFuelShares.get(id) ?? 0);
+  for (const tank of profile.fuelTanks) {
+    const fuelStart = essentials.minimumFuelShares.get(tank.id) ?? 0;
+    const room = tank.capacity - tank.unusableFuel - fuelStart;
     if (room > 0) {
-      items.push({ tankId: id, isSeat: false, arm, capacity: room });
+      items.push({
+        tank,
+        fuelStart,
+        isSeat: false,
+        arm: hasMomentTable(tank)
+          ? (findFuelMoment(tank, fuelStart + room) -
+              findFuelMoment(tank, fuelStart)) /
+            room
+          : tank.arm,
+        capacity: room,
+      });
     }
   }
 
@@ -369,13 +383,25 @@ function fillItems(
 
     amounts.set(item, amount);
     weight += amount;
-    moment += amount * item.arm;
+    moment += findItemMoment(item, amount);
     for (const { id } of limits) {
       combinedRemaining.set(id, (combinedRemaining.get(id) ?? 0) - amount);
     }
   }
 
   return { weight, moment, amounts };
+}
+
+/** Returns the moment an item adds when filled with an amount: from the tank's moment table for a variable-arm tank, otherwise at the item's arm. */
+function findItemMoment(item: Item, amount: number): number {
+  if (item.tank === undefined || !hasMomentTable(item.tank)) {
+    return amount * item.arm;
+  }
+  const fuelStart = item.fuelStart ?? 0;
+  return (
+    findFuelMoment(item.tank, fuelStart + amount) -
+    findFuelMoment(item.tank, fuelStart)
+  );
 }
 
 /** Tries every set of items, each filled most adverse first, and returns the fill with the smallest margin to the line. On a tie, the first set found is kept. */
@@ -426,8 +452,8 @@ function buildLoading(
     if (item.stationId !== undefined) {
       filledStations.set(item.stationId, item);
     }
-    if (item.tankId !== undefined) {
-      filledTanks.set(item.tankId, amount);
+    if (item.tank !== undefined) {
+      filledTanks.set(item.tank.id, amount);
     }
   }
 

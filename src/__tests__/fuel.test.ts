@@ -2,11 +2,17 @@ import { describe, expect, it } from 'vitest';
 
 import {
   type AircraftProfile,
+  type FixedArmFuelTank,
   type FuelLoad,
   type Loading,
+  type VariableArmFuelTank,
+  findFuelMoment,
   findFuelProblems,
   findFuelUsedProblems,
+  findRemainingFuel,
   fuelLoadSchema,
+  hasMomentTable,
+  isWithinMomentTable,
   resolveUsableFuel,
 } from '@/weight-and-balance.js';
 
@@ -232,6 +238,279 @@ describe('findFuelUsedProblems', () => {
     expect(findFuelUsedProblems(twin, loading(fuelLoads, 0, 420))).toEqual([]);
     expect(findFuelUsedProblems(twin, loading(fuelLoads, 0, 421))).toEqual([
       { code: 'fuelBurnedOverRemainingFuel' },
+    ]);
+  });
+});
+
+// FAA-H-8083-1B, Fig. 9-5 (p. 9-4): the fuel loading tables of a three-tank
+// transport airplane. Moments are printed divided by 1,000. Tanks 1 and 3 share
+// a table up to their full capacity of 12,000 lb. Tank 2 runs from 18,500 lb to
+// its full capacity of 30,000 lb; its 8,500-12,000 lb rows aren't used, since
+// the figure leaves out 12,500-18,000 lb, and its 26,500 lb row is left out
+// because it prints 24,244 where 26,500 x 914.1 = 24,224. The figure prints
+// 24,000 lb as "24.000". No unusable fuel is ours.
+const fig95Wing = (id: string): VariableArmFuelTank => ({
+  id,
+  capacity: 12000,
+  unusableFuel: 0,
+  momentTable: [
+    { weight: 8500, moment: 8_433_000 },
+    { weight: 9000, moment: 8_937_000 },
+    { weight: 9500, moment: 9_442_000 },
+    { weight: 10000, moment: 9_947_000 },
+    { weight: 10500, moment: 10_451_000 },
+    { weight: 11000, moment: 10_957_000 },
+    { weight: 11500, moment: 11_463_000 },
+    { weight: 12000, moment: 11_970_000 },
+  ],
+});
+const fig95Center: VariableArmFuelTank = {
+  id: 'tank2',
+  capacity: 30000,
+  unusableFuel: 0,
+  momentTable: [
+    { weight: 18500, moment: 16_929_000 },
+    { weight: 19000, moment: 17_385_000 },
+    { weight: 19500, moment: 17_841_000 },
+    { weight: 20000, moment: 18_298_000 },
+    { weight: 20500, moment: 18_753_000 },
+    { weight: 21000, moment: 19_209_000 },
+    { weight: 21500, moment: 19_664_000 },
+    { weight: 22000, moment: 20_121_000 },
+    { weight: 22500, moment: 20_576_000 },
+    { weight: 23000, moment: 21_034_000 },
+    { weight: 23500, moment: 21_488_000 },
+    { weight: 24000, moment: 21_943_000 },
+    { weight: 24500, moment: 22_400_000 },
+    { weight: 25000, moment: 22_855_000 },
+    { weight: 25500, moment: 23_312_000 },
+    { weight: 26000, moment: 23_767_000 },
+    { weight: 27000, moment: 24_678_000 },
+    { weight: 27500, moment: 25_132_000 },
+    { weight: 28000, moment: 25_589_000 },
+    { weight: 28500, moment: 26_043_000 },
+    { weight: 29000, moment: 26_497_000 },
+    { weight: 29500, moment: 26_954_000 },
+    { weight: 30000, moment: 27_408_000 },
+  ],
+};
+const tank1 = fig95Wing('tank1');
+const fig61Left: FixedArmFuelTank = {
+  id: 'left',
+  arm: 61,
+  capacity: 630,
+  unusableFuel: 12,
+};
+
+// Fig. 9-5's tanks on Fig. 6-1's profile, which only fills the other fields.
+const fig95: AircraftProfile = {
+  ...twin,
+  fuelTanks: [tank1, fig95Center, fig95Wing('tank3')],
+};
+
+describe('hasMomentTable', () => {
+  it('tells a moment table from a fixed arm', () => {
+    expect(hasMomentTable(tank1)).toBe(true);
+    expect(hasMomentTable(fig61Left)).toBe(false);
+  });
+});
+
+describe('findFuelMoment', () => {
+  it('reads a row as printed', () => {
+    expect(findFuelMoment(tank1, 10500)).toBe(10_451_000);
+    expect(findFuelMoment(fig95Center, 28000)).toBe(25_589_000);
+  });
+
+  it('interpolates in a straight line between rows', () => {
+    expect(findFuelMoment(tank1, 10250)).toBe(10_199_000);
+  });
+
+  it('interpolates across a row left out', () => {
+    expect(findFuelMoment(fig95Center, 26500)).toBe(24_222_500);
+  });
+
+  it('reads the lowest and highest rows', () => {
+    expect(findFuelMoment(tank1, 8500)).toBe(8_433_000);
+    expect(findFuelMoment(tank1, 12000)).toBe(11_970_000);
+  });
+
+  it('reads rows given in any order', () => {
+    const reversed = {
+      ...tank1,
+      momentTable: [...tank1.momentTable].reverse(),
+    };
+    expect(findFuelMoment(reversed, 10250)).toBe(10_199_000);
+  });
+
+  it('gives no fuel no moment, below the lowest row', () => {
+    expect(findFuelMoment(tank1, 0)).toBe(0);
+  });
+
+  it.each([
+    ['below the lowest row', 8000],
+    ['above the highest row', 12000.5],
+  ])('throws for a weight %s', (_, weight) => {
+    expect(() => findFuelMoment(tank1, weight)).toThrow(RangeError);
+  });
+
+  it('multiplies a fixed arm', () => {
+    expect(findFuelMoment(fig61Left, 420)).toBe(25_620);
+  });
+});
+
+describe('isWithinMomentTable', () => {
+  it.each([
+    [0, true],
+    [8499, false],
+    [8500, true],
+    [12000, true],
+    [12001, false],
+  ])('at %d lb is %s', (weight, expected) => {
+    expect(isWithinMomentTable(tank1, weight)).toBe(expected);
+  });
+
+  it('is always within for a fixed arm', () => {
+    expect(isWithinMomentTable(fig61Left, 1)).toBe(true);
+  });
+});
+
+describe('findFuelProblems with a moment table', () => {
+  it('accepts fuel within the table, and no fuel', () => {
+    expect(
+      findFuelProblems(fig95, [
+        usable('tank1', 10500),
+        usable('tank2', 28000),
+        usable('tank3', 0),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('reports usable fuel below the table', () => {
+    expect(findFuelProblems(fig95, [usable('tank1', 8000)])).toEqual([
+      { code: 'outsideMomentTable', loadIndex: 0, tankId: 'tank1' },
+    ]);
+  });
+
+  it('checks total fuel once its unusable fuel is taken off', () => {
+    const withUnusable: AircraftProfile = {
+      ...fig95,
+      fuelTanks: [{ ...tank1, capacity: 12100, unusableFuel: 100 }],
+    };
+    expect(findFuelProblems(withUnusable, [total('tank1', 8600)])).toEqual([]);
+    expect(findFuelProblems(withUnusable, [total('tank1', 8550)])).toEqual([
+      { code: 'outsideMomentTable', loadIndex: 0, tankId: 'tank1' },
+    ]);
+  });
+
+  it('reports usable fuel above a table that stops below capacity', () => {
+    const roomy: AircraftProfile = {
+      ...fig95,
+      fuelTanks: [{ ...fig95Center, capacity: 32000 }],
+    };
+    expect(findFuelProblems(roomy, [usable('tank2', 31000)])).toEqual([
+      { code: 'outsideMomentTable', loadIndex: 0, tankId: 'tank2' },
+    ]);
+  });
+
+  it('reports over capacity before the table', () => {
+    expect(findFuelProblems(fig95, [usable('tank1', 13000)])).toEqual([
+      { code: 'overCapacity', loadIndex: 0, tankId: 'tank1' },
+    ]);
+  });
+});
+
+describe('findRemainingFuel', () => {
+  const usableFuel = [
+    { tankId: 'main', weight: 120, unusableSubtracted: 10 },
+    { tankId: 'aux', weight: 60, unusableSubtracted: 0 },
+  ];
+
+  it('takes fuel used from every tank in proportion to its usable fuel', () => {
+    expect(findRemainingFuel(usableFuel, 6)).toEqual([
+      { tankId: 'main', weight: 116 },
+      { tankId: 'aux', weight: 58 },
+    ]);
+  });
+
+  it('keeps every tank full with no fuel used', () => {
+    expect(findRemainingFuel(usableFuel, 0)).toEqual([
+      { tankId: 'main', weight: 120 },
+      { tankId: 'aux', weight: 60 },
+    ]);
+  });
+
+  it('empties every tank when all the usable fuel is used', () => {
+    expect(findRemainingFuel(usableFuel, 180)).toEqual([
+      { tankId: 'main', weight: 0 },
+      { tankId: 'aux', weight: 0 },
+    ]);
+  });
+});
+
+describe('findFuelUsedProblems with a moment table', () => {
+  const loading = (
+    fuelLoads: FuelLoad[],
+    startAndTaxiFuel: number,
+    fuelBurned: number,
+  ): Loading => ({
+    installedEquipmentIds: [],
+    loads: [],
+    fuelLoads,
+    startAndTaxiFuel,
+    fuelBurned,
+  });
+  const center = [usable('tank2', 28000)];
+
+  it('finds no problem while the fuel left stays within the table', () => {
+    expect(findFuelUsedProblems(fig95, loading(center, 500, 9000))).toEqual([]);
+  });
+
+  it('reports fuel at landing below the table', () => {
+    expect(findFuelUsedProblems(fig95, loading(center, 0, 10000))).toEqual([
+      {
+        code: 'remainingFuelBelowMomentTable',
+        phase: 'landing',
+        tankId: 'tank2',
+        weight: 18000,
+        lowestWeight: 18500,
+      },
+    ]);
+  });
+
+  it('reports takeoff and then landing', () => {
+    expect(findFuelUsedProblems(fig95, loading(center, 10000, 0))).toEqual([
+      {
+        code: 'remainingFuelBelowMomentTable',
+        phase: 'takeoff',
+        tankId: 'tank2',
+        weight: 18000,
+        lowestWeight: 18500,
+      },
+      {
+        code: 'remainingFuelBelowMomentTable',
+        phase: 'landing',
+        tankId: 'tank2',
+        weight: 18000,
+        lowestWeight: 18500,
+      },
+    ]);
+  });
+
+  it('accepts every bit of usable fuel used', () => {
+    expect(findFuelUsedProblems(fig95, loading(center, 0, 28000))).toEqual([]);
+  });
+
+  it('reports only the tanks that fall below their table', () => {
+    // 3,100 lb used of 31,000 leaves 10,800 lb in tank 1 and 17,100 lb in tank 2.
+    const fuelLoads = [usable('tank1', 12000), usable('tank2', 19000)];
+    expect(findFuelUsedProblems(fig95, loading(fuelLoads, 0, 3100))).toEqual([
+      {
+        code: 'remainingFuelBelowMomentTable',
+        phase: 'landing',
+        tankId: 'tank2',
+        weight: 17100,
+        lowestWeight: 18500,
+      },
     ]);
   });
 });

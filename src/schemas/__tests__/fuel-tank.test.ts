@@ -11,7 +11,39 @@ const leftTank: FuelTank = {
   unusableFuel: 12,
 };
 
+// FAA-H-8083-1B, Fig. 9-5 (p. 9-4): tank 1, whose moment table runs to its
+// full capacity of 12,000 lb. Moments are printed divided by 1,000; only the
+// first and last rows are used here. No unusable fuel is ours.
+const tank1: FuelTank = {
+  id: 'tank1',
+  capacity: 12000,
+  unusableFuel: 0,
+  momentTable: [
+    { weight: 8500, moment: 8_433_000 },
+    { weight: 12000, moment: 11_970_000 },
+  ],
+};
+
 describe('fuelTankSchema', () => {
+  it('accepts a tank with a moment table', () => {
+    expect(fuelTankSchema.parse(tank1)).toEqual(tank1);
+  });
+
+  it.each([
+    ['both an arm and a moment table', { ...tank1, arm: 995 }],
+    [
+      'neither an arm nor a moment table',
+      { id: 'tank1', capacity: 12000, unusableFuel: 0 },
+    ],
+    [
+      'a moment table of one row',
+      { ...tank1, momentTable: [{ weight: 8500, moment: 8_433_000 }] },
+    ],
+    ['unusable fuel equal to capacity', { ...tank1, unusableFuel: 12000 }],
+  ])('rejects a tank with %s', (_, tank) => {
+    expect(fuelTankSchema.safeParse(tank).success).toBe(false);
+  });
+
   it('accepts a tank', () => {
     expect(fuelTankSchema.parse(leftTank)).toEqual(leftTank);
   });

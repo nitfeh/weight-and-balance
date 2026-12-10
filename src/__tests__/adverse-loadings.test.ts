@@ -394,3 +394,72 @@ describe('findAdverseLoadings: inputs', () => {
     expect(result.minimumFuel).toBe(52);
   });
 });
+
+describe('findAdverseLoadings with moment tables', () => {
+  const withTanks = (
+    left: AircraftProfile['fuelTanks'][number],
+    right: AircraftProfile['fuelTanks'][number],
+  ): AircraftProfile => ({ ...fig76, fuelTanks: [left, right] });
+  const tabled = (
+    id: string,
+    momentTable: { weight: number; moment: number }[],
+  ) => ({ id, capacity: 276, unusableFuel: 12, momentTable });
+  const options = { pilotStationId: 'front', metoHorsepower: 230 };
+
+  it('matches fixed arms when the table holds the same arm', () => {
+    // Ours: Fig. 7-6's tanks at +48.2 entered as tables.
+    const rows = [
+      { weight: 0, moment: 0 },
+      { weight: 264, moment: 264 * 48.2 },
+    ];
+    const fixed = findAdverseLoadings(fig76, options).envelopes[0];
+    const table = findAdverseLoadings(
+      withTanks(tabled('left', rows), tabled('right', rows)),
+      options,
+    ).envelopes[0];
+
+    for (const line of ['forward', 'aft'] as const) {
+      expect(table?.[line].loading).toEqual(fixed?.[line].loading);
+      expect(table?.[line].weight).toBe(fixed?.[line].weight);
+      expect(table?.[line].moment).toBeCloseTo(fixed?.[line].moment ?? 0, 6);
+    }
+  });
+
+  it('moves the aft loading with the arm of the fuel it adds', () => {
+    // Ours: each tank's fuel at +46 up to 132 lb and +50 on average when full,
+    // so full fuel adds 2 x 13,200 instead of 528 x 48.2 to Fig. 7-10's
+    // 3,074 lb at 140,848.24 lb-in.
+    const rows = [
+      { weight: 0, moment: 0 },
+      { weight: 132, moment: 132 * 46 },
+      { weight: 264, moment: 13200 },
+    ];
+    const [normal] = findAdverseLoadings(
+      withTanks(tabled('left', rows), tabled('right', rows)),
+      options,
+    ).envelopes;
+
+    expect(normal?.aft.weight).toBe(3074);
+    expect(normal?.aft.moment).toBeCloseTo(140848.24 - 25449.6 + 26400, 6);
+    expect(normal?.aft.check.status).toBe('aftOfLimit');
+  });
+
+  it('throws when the minimum fuel share is below a table', () => {
+    // Ours: 115 lb of minimum fuel splits as 57.5 lb a tank, below a table that
+    // starts at 60 lb.
+    const rows = [
+      { weight: 60, moment: 60 * 48.2 },
+      { weight: 264, moment: 264 * 48.2 },
+    ];
+    expect(() =>
+      findAdverseLoadings(
+        withTanks(tabled('left', rows), tabled('right', rows)),
+        options,
+      ),
+    ).toThrow(
+      new RangeError(
+        'Usable fuel 57.5 in tank "left" is outside its moment table',
+      ),
+    );
+  });
+});

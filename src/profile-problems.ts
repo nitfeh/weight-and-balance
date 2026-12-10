@@ -1,9 +1,11 @@
 import { findBasicOperatingWeight } from '@/aircraft-profile.js';
 import { findCgLimits, findEnvelopeMaxWeight } from '@/cg-envelope.js';
+import { findMomentTableRange, hasMomentTable } from '@/fuel.js';
 import type { LoadingPhaseName } from '@/loading-phases.js';
 import type { AircraftCategory } from '@/schemas/aircraft-category.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type { CgEnvelope, CgLimitPoint } from '@/schemas/cg-envelope.js';
+import type { FuelTank } from '@/schemas/fuel-tank.js';
 import type { StationContents } from '@/schemas/station.js';
 
 /** How serious a profile problem is. */
@@ -122,6 +124,15 @@ export interface UnknownStationProblem {
   stationId: string;
 }
 
+/** A tank whose moment table stops below its usable capacity, so fuel above the table's highest row can't be loaded. Always a warning. */
+export interface MomentTableBelowCapacityProblem {
+  code: 'momentTableBelowCapacity';
+  severity: ProfileProblemSeverity;
+  tankId: string;
+  usableCapacity: number;
+  highestWeight: number;
+}
+
 /** A required list with nothing in it. No stations is always an error. No fuel tanks is a warning unless the aircraft category carries no fuel. */
 export interface EmptyListProblem {
   code: 'emptyList';
@@ -141,6 +152,7 @@ export type ProfileProblem =
   | DuplicateIdProblem
   | DuplicateCategoryProblem
   | UnknownStationProblem
+  | MomentTableBelowCapacityProblem
   | EmptyListProblem;
 
 /** What kind of problem a profile has. */
@@ -155,7 +167,7 @@ const categoriesWithoutFuel: ReadonlySet<AircraftCategory> = new Set([
   'lighterThanAir',
 ]);
 
-/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then repeated envelope categories, then combined limits naming an unknown station, then empty station and fuel tank lists. Each check lists envelopes, stations and combined limits in profile order, the forward line before the aft line, the stations a limit names in the limit's order, and repeated values in order of first appearance. An empty list means none was found. */
+/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then repeated envelope categories, then combined limits naming an unknown station, then fuel tanks whose moment table stops below usable capacity, then empty station and fuel tank lists. Each check lists envelopes, stations and combined limits in profile order, the forward line before the aft line, the stations a limit names in the limit's order, and repeated values in order of first appearance. An empty list means none was found. */
 export function findProfileProblems(
   profile: AircraftProfile,
 ): ProfileProblem[] {
@@ -176,6 +188,7 @@ export function findProfileProblems(
     ...findDuplicateIdProblems(profile),
     ...findDuplicateCategoryProblems(profile),
     ...findUnknownStationProblems(profile),
+    ...findMomentTableProblems(profile),
     ...findEmptyListProblems(profile),
   ];
 }
@@ -341,7 +354,7 @@ function findEnvelopesOutOfReach(
           station.type === 'seatRow' || station.fixedWeight === undefined,
       )
       .map(({ arm }) => arm),
-    ...profile.fuelTanks.map(({ arm }) => arm),
+    ...profile.fuelTanks.flatMap(findTankArms),
   ];
 
   if (loadArms.length === 0) {
@@ -501,6 +514,41 @@ function findEmptyWeightCgRangeProblems(
       arm,
     },
   ];
+}
+
+/** Returns a tank's arm, or for a moment table the arm of every row above zero weight. Between rows the arm stays between its neighbours', so these bound every arm the tank's fuel can have. */
+function findTankArms(tank: FuelTank): number[] {
+  if (!hasMomentTable(tank)) {
+    return [tank.arm];
+  }
+  return tank.momentTable
+    .filter(({ weight }) => weight > 0)
+    .map(({ weight, moment }) => moment / weight);
+}
+
+function findMomentTableProblems(
+  profile: AircraftProfile,
+): MomentTableBelowCapacityProblem[] {
+  return profile.fuelTanks.flatMap(
+    (tank): MomentTableBelowCapacityProblem[] => {
+      if (!hasMomentTable(tank)) {
+        return [];
+      }
+      const usableCapacity = tank.capacity - tank.unusableFuel;
+      const { highestWeight } = findMomentTableRange(tank);
+      return highestWeight < usableCapacity
+        ? [
+            {
+              code: 'momentTableBelowCapacity',
+              severity: 'warning',
+              tankId: tank.id,
+              usableCapacity,
+              highestWeight,
+            },
+          ]
+        : [];
+    },
+  );
 }
 
 function findDuplicateIdProblems(

@@ -2,6 +2,7 @@ export * from '@/schemas/units.js';
 export * from '@/schemas/station.js';
 export * from '@/schemas/combined-limit.js';
 export * from '@/schemas/optional-equipment.js';
+export * from '@/schemas/fuel-moment-table.js';
 export * from '@/schemas/fuel-tank.js';
 export * from '@/schemas/cg-envelope.js';
 export * from '@/schemas/empty-weight-cg-range.js';

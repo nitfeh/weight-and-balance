@@ -241,6 +241,34 @@ describe('findLoadingPhases', () => {
     });
   });
 
+  // Hand-worked: twoTanks with the aux tank on a table from 20 lb (+50) to
+  // 60 lb (+60), 65 lb-in per lb between. Fuel used comes out in proportion:
+  // 116 and 58 lb left at takeoff, 56 and 28 lb at landing.
+  it('reads every tank’s moment at the fuel it has left', () => {
+    const tabled: AircraftProfile = {
+      ...twoTanks,
+      fuelTanks: [
+        { id: 'main', arm: 48, capacity: 130, unusableFuel: 10 },
+        {
+          id: 'aux',
+          capacity: 60,
+          unusableFuel: 0,
+          momentTable: [
+            { weight: 60, moment: 3600 },
+            { weight: 20, moment: 1000 },
+          ],
+        },
+      ],
+    };
+    const phases = findLoadingPhases(tabled, twoTankLoading);
+    expect(phases.ramp.moment).toBe(67400 + 120 * 48 + 3600);
+    expect(phases.takeoff.moment).toBe(67400 + 116 * 48 + 1000 + 38 * 65);
+    expect(phases.landing.moment).toBe(67400 + 56 * 48 + 1000 + 8 * 65);
+    expect(phases.takeoff.moment).not.toBe(
+      findLoadingPhases(twoTanks, twoTankLoading).takeoff.moment,
+    );
+  });
+
   it.each([
     [
       'a load problem',
@@ -276,5 +304,160 @@ describe('findLoadingPhases', () => {
   ])('throws a RangeError for %s', (_, loading, message) => {
     expect(() => findLoadingPhases(twoTanks, loading)).toThrow(RangeError);
     expect(() => findLoadingPhases(twoTanks, loading)).toThrow(message);
+  });
+});
+
+describe('findLoadingPhases with a moment table', () => {
+  // FAA-H-8083-1B, Fig. 6-9 (p. 6-5) entered as a moment table: usable fuel
+  // and its moment, printed divided by 100. FAA p. 6-3 says to interpolate
+  // between the weights a table includes. The figure's loading is Fig. 6-6's.
+  const fig69: AircraftProfile = {
+    ...twin,
+    fuelTanks: [
+      {
+        id: 'main',
+        capacity: 600,
+        unusableFuel: 0,
+        momentTable: [
+          { weight: 60, moment: 7000 },
+          { weight: 120, moment: 14000 },
+          { weight: 180, moment: 21100 },
+          { weight: 240, moment: 28100 },
+          { weight: 300, moment: 35100 },
+          { weight: 360, moment: 42100 },
+          { weight: 420, moment: 49100 },
+          { weight: 480, moment: 56200 },
+          { weight: 540, moment: 63200 },
+          { weight: 600, moment: 70200 },
+        ],
+      },
+    ],
+  };
+
+  // 456 lb at takeoff reads 49,100 + 36 x 7,100 / 60 = 53,360, and 246 lb at
+  // landing 28,100 + 6 x 7,000 / 60 = 28,800. The figure prints the moment
+  // indexes 4,324, 4,296 and 4,050.
+  it('reproduces FAA Fig. 6-6 from the table', () => {
+    const phases = findLoadingPhases(fig69, fig66);
+    expect(phases.ramp.weight).toBe(3805);
+    expect(phases.takeoff.weight).toBe(3781);
+    expect(phases.landing.weight).toBe(3571);
+    expect(phases.ramp.moment).toBeCloseTo(376210 + 56200, 8);
+    expect(phases.takeoff.moment).toBeCloseTo(376210 + 53360, 8);
+    expect(phases.landing.moment).toBeCloseTo(376210 + 28800, 8);
+    expect(Math.round(phases.ramp.moment / 100)).toBe(4324);
+    expect(Math.round(phases.takeoff.moment / 100)).toBe(4296);
+    expect(Math.round(phases.landing.moment / 100)).toBe(4050);
+  });
+
+  // FAA-H-8083-1B, Figs. 9-4 and 9-5 (pp. 9-3, 9-4). Basic operating weight
+  // is 105,500 lb at an index of 92,837 (p. 9-3 prints 98,837.0; Fig. 9-4's
+  // column adds up with 92,837). Passengers are 170 lb each at the compartment
+  // centroids, +582 and +1,028; cargo is at +680 and +1,166. Fuel moments are
+  // Fig. 9-5's, printed divided by 1,000. The tanks' 26,500 lb row prints
+  // 24,244 where 26,500 x 914.1 = 24,224, and is left out. The maximum
+  // weights, seat counts, no unusable fuel and the envelope are ours.
+  const wingTable = [
+    { weight: 8500, moment: 8_433_000 },
+    { weight: 9000, moment: 8_937_000 },
+    { weight: 9500, moment: 9_442_000 },
+    { weight: 10000, moment: 9_947_000 },
+    { weight: 10500, moment: 10_451_000 },
+    { weight: 11000, moment: 10_957_000 },
+    { weight: 11500, moment: 11_463_000 },
+    { weight: 12000, moment: 11_970_000 },
+  ];
+  const fig95: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 105500,
+    basicEmptyArm: 92_837_000 / 105500,
+    maxRampWeight: 200000,
+    maxTakeoffWeight: 200000,
+    maxLandingWeight: 200000,
+    stations: [
+      { type: 'seatRow', id: 'forward', arm: 582, seats: 29 },
+      { type: 'seatRow', id: 'aft', arm: 1028, seats: 133 },
+      { type: 'cargo', id: 'forwardHold', arm: 680 },
+      { type: 'cargo', id: 'aftHold', arm: 1166 },
+    ],
+    fuelTanks: [
+      { id: 'tank1', capacity: 12000, unusableFuel: 0, momentTable: wingTable },
+      {
+        id: 'tank2',
+        capacity: 30000,
+        unusableFuel: 0,
+        momentTable: [
+          { weight: 18500, moment: 16_929_000 },
+          { weight: 22000, moment: 20_121_000 },
+          { weight: 26000, moment: 23_767_000 },
+          { weight: 27000, moment: 24_678_000 },
+          { weight: 28000, moment: 25_589_000 },
+          { weight: 30000, moment: 27_408_000 },
+        ],
+      },
+      { id: 'tank3', capacity: 12000, unusableFuel: 0, momentTable: wingTable },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'transport',
+        forwardLimits: [{ weight: 200000, arm: 880 }],
+        aftLimits: [{ weight: 200000, arm: 940 }],
+      },
+    ],
+  };
+  const passengers = (stationId: string, count: number) =>
+    Array.from({ length: count }, () => ({
+      stationId,
+      kind: 'person' as const,
+      weight: 170,
+    }));
+  const fig94: Loading = {
+    installedEquipmentIds: [],
+    loads: [
+      ...passengers('forward', 18),
+      ...passengers('aft', 95),
+      { stationId: 'forwardHold', kind: 'object', weight: 1500 },
+      { stationId: 'aftHold', kind: 'object', weight: 2500 },
+    ],
+    fuelLoads: [
+      { tankId: 'tank1', weight: 10500, basis: 'usable' },
+      { tankId: 'tank3', weight: 10500, basis: 'usable' },
+      { tankId: 'tank2', weight: 28000, basis: 'usable' },
+    ],
+    startAndTaxiFuel: 0,
+    fuelBurned: 0,
+  };
+
+  it('reproduces FAA Fig. 9-4 with Fig. 9-5’s fuel tables', () => {
+    const { ramp } = findLoadingPhases(fig95, fig94);
+    expect(ramp.weight).toBe(177710);
+    expect(ramp.moment).toBeCloseTo(161_646_120, 5);
+    expect(Math.round(ramp.moment / 1000)).toBe(161646);
+  });
+
+  it('throws when the fuel left falls below a table', () => {
+    expect(() =>
+      findLoadingPhases(fig95, {
+        ...fig94,
+        fuelLoads: [{ tankId: 'tank2', weight: 28000, basis: 'usable' }],
+        fuelBurned: 10000,
+      }),
+    ).toThrow(
+      new RangeError(
+        'Fuel used: remainingFuelBelowMomentTable in tank "tank2" at landing',
+      ),
+    );
+  });
+
+  it('throws for fuel loaded outside a table', () => {
+    expect(() =>
+      findLoadingPhases(fig95, {
+        ...fig94,
+        fuelLoads: [{ tankId: 'tank1', weight: 8000, basis: 'usable' }],
+      }),
+    ).toThrow(
+      new RangeError('Fuel load 0 in tank "tank1": outsideMomentTable'),
+    );
   });
 });

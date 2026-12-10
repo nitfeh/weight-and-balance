@@ -21,6 +21,7 @@ In this package, a `Station` is a place a load goes: a seat, a row of seats, a c
 **Structural station** (p. G‑5). "A location in the aircraft, such as a bulkhead, that is identified by a number designating its distance in inches or percent MAC from the datum. The datum is, therefore, identified as station zero. The stations and arms are identical. An item located at station +50 would have an arm of 50 inches."
 
 **Centroid** (p. G‑2). "The distance in inches aft of the datum of the center of a compartment or a fuel tank for weight and balance purposes."
+In this package, a fuel tank has either a fixed `arm` or a `momentTable`: rows of usable fuel weight and full moment, read in a straight line between rows (FAA p. 6‑3). A weight outside the table is an `outsideMomentTable` problem, and fuel left below it after fuel used is a `remainingFuelBelowMomentTable` problem. No fuel has no moment. A table that stops below the tank's usable capacity is a `momentTableBelowCapacity` profile problem.
 
 **Moment** (GAMA, p. G‑4). "The product of the weight of an item multiplied by its arm. (Moment divided by a constant is used to simplify balance calculations by reducing the number of digits; see reduction factor.)"
 
