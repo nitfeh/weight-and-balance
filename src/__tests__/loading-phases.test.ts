@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type AircraftProfile,
   type Loading,
+  findLoadingAtFuelUsed,
   findLoadingPhases,
 } from '@/weight-and-balance.js';
 
@@ -51,6 +52,40 @@ const fig66: Loading = {
   fuelBurned: 210,
 };
 
+// Hand-worked: 1,500 lb at +40, a 200 lb pilot at +37, 120 lb of usable fuel
+// at +48 and 60 lb at +60. The fuel's arm is 9,360 / 180 = +52.
+const twoTanks: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1500,
+  basicEmptyArm: 40,
+  maxRampWeight: 2000,
+  maxTakeoffWeight: 2000,
+  maxLandingWeight: 2000,
+  stations: [{ type: 'seat', id: 'pilot', arm: 37 }],
+  fuelTanks: [
+    { id: 'main', arm: 48, capacity: 130, unusableFuel: 10 },
+    { id: 'aux', arm: 60, capacity: 60, unusableFuel: 0 },
+  ],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [{ weight: 2000, arm: 35 }],
+      aftLimits: [{ weight: 2000, arm: 50 }],
+    },
+  ],
+};
+const twoTankLoading: Loading = {
+  installedEquipmentIds: [],
+  loads: [{ stationId: 'pilot', kind: 'person', weight: 200 }],
+  fuelLoads: [
+    { tankId: 'main', weight: 130, basis: 'total' },
+    { tankId: 'aux', weight: 60, basis: 'usable' },
+  ],
+  startAndTaxiFuel: 6,
+  fuelBurned: 90,
+};
+
 describe('findLoadingPhases', () => {
   describe('FAA Fig. 6-6', () => {
     const phases = findLoadingPhases(twin, fig66);
@@ -84,40 +119,6 @@ describe('findLoadingPhases', () => {
       expect(phases.takeoff.arm.toFixed(1)).toBe('113.6');
     });
   });
-
-  // Hand-worked: 1,500 lb at +40, a 200 lb pilot at +37, 120 lb of usable fuel
-  // at +48 and 60 lb at +60. The fuel's arm is 9,360 / 180 = +52.
-  const twoTanks: AircraftProfile = {
-    weightUnit: 'lb',
-    lengthUnit: 'in',
-    basicEmptyWeight: 1500,
-    basicEmptyArm: 40,
-    maxRampWeight: 2000,
-    maxTakeoffWeight: 2000,
-    maxLandingWeight: 2000,
-    stations: [{ type: 'seat', id: 'pilot', arm: 37 }],
-    fuelTanks: [
-      { id: 'main', arm: 48, capacity: 130, unusableFuel: 10 },
-      { id: 'aux', arm: 60, capacity: 60, unusableFuel: 0 },
-    ],
-    cgEnvelopes: [
-      {
-        category: 'normal',
-        forwardLimits: [{ weight: 2000, arm: 35 }],
-        aftLimits: [{ weight: 2000, arm: 50 }],
-      },
-    ],
-  };
-  const twoTankLoading: Loading = {
-    installedEquipmentIds: [],
-    loads: [{ stationId: 'pilot', kind: 'person', weight: 200 }],
-    fuelLoads: [
-      { tankId: 'main', weight: 130, basis: 'total' },
-      { tankId: 'aux', weight: 60, basis: 'usable' },
-    ],
-    startAndTaxiFuel: 6,
-    fuelBurned: 90,
-  };
 
   it('takes fuel used from every tank at the loaded fuel’s arm', () => {
     const phases = findLoadingPhases(twoTanks, twoTankLoading);
@@ -581,6 +582,90 @@ describe('findLoadingPhases with a moment table', () => {
       }),
     ).toThrow(
       new RangeError('Fuel load 0 in tank "tank1": outsideMomentTable'),
+    );
+  });
+});
+
+describe('findLoadingAtFuelUsed', () => {
+  const auxFirst: Loading = {
+    ...twoTankLoading,
+    burnSequence: [{ tankIds: ['aux'] }, { tankIds: ['main'] }],
+  };
+
+  it('matches the ramp, takeoff and landing phases exactly', () => {
+    // 1,880 − 0.1 − 80.1 and 1,880 − (0.1 + 80.1) differ as floats.
+    const loading: Loading = {
+      ...twoTankLoading,
+      startAndTaxiFuel: 0.1,
+      fuelBurned: 80.1,
+    };
+    const phases = findLoadingPhases(twoTanks, loading);
+    expect(findLoadingAtFuelUsed(twoTanks, loading, 0)).toEqual(phases.ramp);
+    expect(findLoadingAtFuelUsed(twoTanks, loading, 0.1)).toEqual(
+      phases.takeoff,
+    );
+    expect(findLoadingAtFuelUsed(twoTanks, loading, 0.1 + 80.1)).toEqual(
+      phases.landing,
+    );
+  });
+
+  it('takes fuel from every tank at +52 with no burn sequence', () => {
+    expect(findLoadingAtFuelUsed(twoTanks, twoTankLoading, 45)).toEqual({
+      weight: 1835,
+      moment: 74420,
+      arm: 74420 / 1835,
+    });
+  });
+
+  // Aux has 15 lb left: 900 lb-in at +60.
+  it('follows the burn sequence', () => {
+    expect(findLoadingAtFuelUsed(twoTanks, auxFirst, 45)).toEqual({
+      weight: 1835,
+      moment: 74060,
+      arm: 74060 / 1835,
+    });
+  });
+
+  // Aux on a table at +50 up to 30 lb: 15 lb reads 750 lb-in.
+  it('reads a tank’s moment table', () => {
+    const tableAux: AircraftProfile = {
+      ...twoTanks,
+      fuelTanks: [
+        { id: 'main', arm: 48, capacity: 130, unusableFuel: 10 },
+        {
+          id: 'aux',
+          capacity: 60,
+          unusableFuel: 0,
+          momentTable: [
+            { weight: 0, moment: 0 },
+            { weight: 30, moment: 1500 },
+            { weight: 60, moment: 3600 },
+          ],
+        },
+      ],
+    };
+    expect(findLoadingAtFuelUsed(tableAux, auxFirst, 45)).toEqual({
+      weight: 1835,
+      moment: 73910,
+      arm: 73910 / 1835,
+    });
+  });
+
+  it('throws for fuel used outside ramp to landing', () => {
+    for (const fuelUsed of [-1, 96.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() =>
+        findLoadingAtFuelUsed(twoTanks, twoTankLoading, fuelUsed),
+      ).toThrow(RangeError);
+    }
+  });
+
+  it('throws for the problems findLoadingPhases throws for', () => {
+    const loading: Loading = {
+      ...twoTankLoading,
+      loads: [{ stationId: 'copilot', kind: 'person', weight: 170 }],
+    };
+    expect(() => findLoadingAtFuelUsed(twoTanks, loading, 0)).toThrow(
+      'Load 0 at station "copilot": unknownStation',
     );
   });
 });

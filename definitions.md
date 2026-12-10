@@ -34,6 +34,7 @@ In this package, `ReductionFactor` is 1, 100 or 1,000, where 1 is a full moment.
 **Center of gravity (CG)** (GAMA, p. G‑2). "The point at which an airplane would balance if suspended. Its distance from the reference datum is determined by dividing the total moment by the total weight of the airplane. It is the mass center of the aircraft, or the theoretical point at which the entire weight of the aircraft is assumed to be concentrated. It may be expressed in percent of MAC (mean aerodynamic cord [sic]) or in inches from the reference datum."
 
 **CG arm** (GAMA, p. G‑2). "The arm obtained by adding the airplane's individual moments and dividing the sum by the total weight."
+In this package: `findLoadingAtFuelUsed` gives it after any amount of fuel used from ramp to landing, and `findCgPath` gives it at each point where the way fuel comes out changes, with weight and moment changing in a straight line between them. `checkCgPath` gives the stretches of fuel used over which it is outside each envelope.
 
 **Butt (or buttock) line zero** (p. G‑2). "A line through the symmetrical center of an aircraft from nose to tail. It serves as the datum for measuring the arms used to determine the lateral CG. Lateral moments that cause the aircraft to rotate clockwise are positive (+), and those that cause it to rotate counterclockwise are negative (–)."
 

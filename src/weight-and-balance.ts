@@ -23,6 +23,7 @@ export * from '@/loads.js';
 export * from '@/fuel.js';
 export * from '@/loading-phases.js';
 export * from '@/phase-checks.js';
+export * from '@/cg-path.js';
 export * from '@/station-checks.js';
 export * from '@/violations.js';
 export * from '@/profile-problems.js';

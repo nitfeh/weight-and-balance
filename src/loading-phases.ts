@@ -33,6 +33,66 @@ export function findLoadingPhases(
   profile: AircraftProfile,
   loading: Loading,
 ): LoadingPhases {
+  const { zeroFuelWeight, zeroFuelMoment, fuelWeight, findFuelMomentAfter } =
+    prepareLoading(profile, loading);
+
+  const startAndTaxiFuel = loading.startAndTaxiFuel;
+  const rampWeight = zeroFuelWeight + fuelWeight;
+  const rampMoment = zeroFuelMoment + findFuelMomentAfter(0);
+  const takeoffWeight = rampWeight - startAndTaxiFuel;
+  const takeoffMoment = zeroFuelMoment + findFuelMomentAfter(startAndTaxiFuel);
+  const landingWeight = takeoffWeight - loading.fuelBurned;
+  const landingMoment =
+    zeroFuelMoment + findFuelMomentAfter(startAndTaxiFuel + loading.fuelBurned);
+
+  return {
+    zeroFuel: toLoadingPhase(zeroFuelWeight, zeroFuelMoment),
+    ramp: toLoadingPhase(rampWeight, rampMoment),
+    takeoff: toLoadingPhase(takeoffWeight, takeoffMoment),
+    landing: toLoadingPhase(landingWeight, landingMoment),
+  };
+}
+
+/** Returns the weight, moment and CG arm after an amount of fuel used, from none at the ramp to the start and taxi fuel plus the fuel burned at landing. Fuel comes out of the tanks as in findLoadingPhases. Throws a RangeError for any problem findLoadingPhases throws for, and for fuel used outside that range. */
+export function findLoadingAtFuelUsed(
+  profile: AircraftProfile,
+  loading: Loading,
+  fuelUsed: number,
+): LoadingPhase {
+  const { zeroFuelWeight, zeroFuelMoment, fuelWeight, findFuelMomentAfter } =
+    prepareLoading(profile, loading);
+
+  const landingFuelUsed = loading.startAndTaxiFuel + loading.fuelBurned;
+  if (!(fuelUsed >= 0 && fuelUsed <= landingFuelUsed)) {
+    throw new RangeError(
+      `Fuel used ${fuelUsed} is outside 0 to ${landingFuelUsed}, ramp to landing`,
+    );
+  }
+
+  // Subtracted as findLoadingPhases does, so takeoff and landing match it exactly.
+  const rampWeight = zeroFuelWeight + fuelWeight;
+  const { startAndTaxiFuel, fuelBurned } = loading;
+  let weight = rampWeight - fuelUsed;
+  if (fuelUsed > startAndTaxiFuel) {
+    const burned =
+      fuelUsed === landingFuelUsed ? fuelBurned : fuelUsed - startAndTaxiFuel;
+    weight = rampWeight - startAndTaxiFuel - burned;
+  }
+
+  return toLoadingPhase(weight, zeroFuelMoment + findFuelMomentAfter(fuelUsed));
+}
+
+interface PreparedLoading {
+  zeroFuelWeight: number;
+  zeroFuelMoment: number;
+  fuelWeight: number;
+  findFuelMomentAfter: (fuelUsed: number) => number;
+}
+
+function prepareLoading(
+  profile: AircraftProfile,
+  loading: Loading,
+): PreparedLoading {
   const [loadProblem] = findLoadProblems(profile, loading.loads);
   if (loadProblem !== undefined) {
     throw new RangeError(
@@ -73,21 +133,7 @@ export function findLoadingPhases(
       0,
     );
 
-  const startAndTaxiFuel = loading.startAndTaxiFuel;
-  const rampWeight = zeroFuelWeight + fuelWeight;
-  const rampMoment = zeroFuelMoment + findFuelMomentAfter(0);
-  const takeoffWeight = rampWeight - startAndTaxiFuel;
-  const takeoffMoment = zeroFuelMoment + findFuelMomentAfter(startAndTaxiFuel);
-  const landingWeight = takeoffWeight - loading.fuelBurned;
-  const landingMoment =
-    zeroFuelMoment + findFuelMomentAfter(startAndTaxiFuel + loading.fuelBurned);
-
-  return {
-    zeroFuel: toLoadingPhase(zeroFuelWeight, zeroFuelMoment),
-    ramp: toLoadingPhase(rampWeight, rampMoment),
-    takeoff: toLoadingPhase(takeoffWeight, takeoffMoment),
-    landing: toLoadingPhase(landingWeight, landingMoment),
-  };
+  return { zeroFuelWeight, zeroFuelMoment, fuelWeight, findFuelMomentAfter };
 }
 
 function describeFuelUsedProblem(problem: FuelUsedProblem): string {
