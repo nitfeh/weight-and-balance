@@ -95,6 +95,7 @@ In this package: `maxZeroFuelWeight`. When a profile has none, this package uses
 
 **Usable fuel** (GAMA, p. G‑5). "The fuel available for flight planning."
 In this package, each of the profile's `fuelTanks` has a `capacity` and an `unusableFuel`; its usable fuel is `capacity − unusableFuel`. A `FuelLoad` says whether its weight is usable fuel or total fuel. `resolveUsableFuel` returns the usable fuel of each load.
+Fuel is entered as weight. `findFuelWeight` turns a volume into weight with a `FuelDensity`, the weight of one `usGallon` or `liter` in the profile's weight unit, and `findFuelVolume` turns it back. `fuelDensityPresets` holds 6.0 lb/gal for AVGAS, 6.75 for Jet A, and the FAA's standard weights at 32 °F and 59 °F (p. 3‑4). `findFuelDensityFromSpecificGravity` multiplies a specific gravity by 8.345, the weight in pounds of a US gallon of water (p. 3‑4). The glossary has no term for density.
 
 **Unusable fuel** (GAMA, p. G‑5). "The fuel remaining after a test has been completed in accordance with governmental regulations."
 In this package: a tank's `unusableFuel`, the part of its capacity already in basic empty weight. It is subtracted from a fuel load given as total fuel, and `resolveUsableFuel` reports the amount taken off. An aircraft item with `contents: 'unusableFuel'` on a profile whose tanks have unusable fuel is a `countedTwice` problem.
