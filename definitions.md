@@ -16,7 +16,7 @@ This package says "weight" throughout. ICAO calls the same thing "mass".
 In this package: `arm`, `basicEmptyArm`.
 
 **Station** (GAMA, p. G‑5). "A location along the airplane fuselage usually given in terms of distance from the reference datum."
-In this package, a `Station` is a place a load goes: a seat, a row of seats, a cargo area or an aircraft item, each at an arm. A seat, cargo area or aircraft item with a `fixedWeight` has that weight on board on every flight and takes no load.
+In this package, a `Station` is a place a load goes: a seat, a row of seats, a cargo area or an aircraft item, each at an arm. A seat, cargo area or aircraft item with a `fixedWeight` has that weight on board on every flight and takes no load. Each station's `id` is its own: two stations with one id are a profile problem.
 
 **Structural station** (p. G‑5). "A location in the aircraft, such as a bulkhead, that is identified by a number designating its distance in inches or percent MAC from the datum. The datum is, therefore, identified as station zero. The stations and arms are identical. An item located at station +50 would have an arm of 50 inches."
 
@@ -144,6 +144,9 @@ In this package, each envelope names its `category`: `normal`, `utility`, `acrob
 In this package, a utility envelope's highest weight is its maximum weight.
 
 **Load factor** (p. G‑3). "The ratio of the maximum load an aircraft can sustain to the total weight of the aircraft. Normal category aircraft must have a load factor of a least [sic] 3.8; utility category aircraft, 4.4; and acrobatic category aircraft, 6.0."
+
+**Category** (14 CFR 1.1). "(1) As used with respect to the certification, ratings, privileges, and limitations of airmen, means a broad classification of aircraft. Examples include: airplane; rotorcraft; glider; and lighter-than-air; and (2) As used with respect to the certification of aircraft, means a grouping of aircraft based upon intended use or operating limitations. Examples include: transport, normal, utility, acrobatic, limited, restricted, and provisional."
+In this package, a profile's optional `aircraftCategory` is the first sense, one of the aircraft category ratings in 14 CFR 61.5(b)(1): airplane, rotorcraft, glider, lighter-than-air, powered-lift, powered parachute and weight-shift-control aircraft. An envelope's `category` is the second sense.
 
 ## Mean aerodynamic chord
 

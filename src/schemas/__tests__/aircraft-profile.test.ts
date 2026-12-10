@@ -128,6 +128,16 @@ describe('aircraftProfileSchema', () => {
     },
   );
 
+  it('accepts a profile with an aircraft category', () => {
+    const profile: AircraftProfile = { ...c172s, aircraftCategory: 'airplane' };
+    expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+  });
+
+  it('accepts repeated ids and empty lists, which are profile problems', () => {
+    const profile = { ...c172s, stations: [seat, { ...seat, arm: 73 }] };
+    expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+  });
+
   it('accepts a profile with no combined limits', () => {
     expect(aircraftProfileSchema.safeParse(c172s).success).toBe(true);
   });
@@ -144,6 +154,7 @@ describe('aircraftProfileSchema', () => {
     ['an infinite arm', { basicEmptyArm: Number.POSITIVE_INFINITY }],
     ['an unknown unit', { weightUnit: 'stone' }],
     ['unknown oil in empty weight', { oilInEmptyWeight: 'drained' }],
+    ['an unknown aircraft category', { aircraftCategory: 'normal' }],
     ['a misspelled key', { maxZeroFuelWieght: 2400 }],
     ['an invalid station', { stations: [{ ...seat, arm: Number.NaN }] }],
     [

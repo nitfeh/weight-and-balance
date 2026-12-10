@@ -1,6 +1,7 @@
 import { findBasicOperatingWeight } from './aircraft-profile.js';
 import { findCgLimits, findEnvelopeMaxWeight } from './cg-envelope.js';
 import type { LoadingPhaseName } from './loading-phases.js';
+import type { AircraftCategory } from './schemas/aircraft-category.js';
 import type { AircraftProfile } from './schemas/aircraft-profile.js';
 import type { CgEnvelope, CgLimitPoint } from './schemas/cg-envelope.js';
 import type { StationContents } from './schemas/station.js';
@@ -91,6 +92,34 @@ export interface EmptyWeightCgOutsideRangeProblem {
   arm: number;
 }
 
+/** A profile list whose items have ids. */
+export type ProfileIdList =
+  'stations' | 'fuelTanks' | 'optionalEquipment' | 'combinedLimits';
+
+/** An id given to more than one item in one list. Always an error. `indexes` are the items' positions in the list. */
+export interface DuplicateIdProblem {
+  code: 'duplicateId';
+  severity: ProfileProblemSeverity;
+  list: ProfileIdList;
+  id: string;
+  indexes: number[];
+}
+
+/** A category given to more than one envelope. Always an error. */
+export interface DuplicateCategoryProblem {
+  code: 'duplicateCategory';
+  severity: ProfileProblemSeverity;
+  category: string;
+  envelopeIndexes: number[];
+}
+
+/** A required list with nothing in it. No stations is always an error. No fuel tanks is a warning unless the aircraft category carries no fuel. */
+export interface EmptyListProblem {
+  code: 'emptyList';
+  severity: ProfileProblemSeverity;
+  list: 'stations' | 'fuelTanks';
+}
+
 /** A problem with a profile's data. */
 export type ProfileProblem =
   | TooFewLimitPointsProblem
@@ -99,7 +128,10 @@ export type ProfileProblem =
   | NoLimitPointAtEmptyWeightProblem
   | EnvelopeOutOfReachProblem
   | CountedTwiceProblem
-  | EmptyWeightCgOutsideRangeProblem;
+  | EmptyWeightCgOutsideRangeProblem
+  | DuplicateIdProblem
+  | DuplicateCategoryProblem
+  | EmptyListProblem;
 
 /** What kind of problem a profile has. */
 export type ProfileProblemCode = ProfileProblem['code'];
@@ -108,7 +140,12 @@ const minLimitPoints = 2;
 
 const reductionFactors: readonly ReductionFactor[] = [1, 100, 1000];
 
-/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range. Each check lists envelopes in profile order, the forward line before the aft line, and stations in profile order. An empty list means none was found. */
+const categoriesWithoutFuel: ReadonlySet<AircraftCategory> = new Set([
+  'glider',
+  'lighterThanAir',
+]);
+
+/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then repeated envelope categories, then empty station and fuel tank lists. Each check lists envelopes in profile order, the forward line before the aft line, stations in profile order, and repeated values in order of first appearance. An empty list means none was found. */
 export function findProfileProblems(
   profile: AircraftProfile,
 ): ProfileProblem[] {
@@ -126,6 +163,9 @@ export function findProfileProblems(
     ...findEnvelopesOutOfReach(profile),
     ...findCountedTwiceProblems(profile),
     ...findEmptyWeightCgRangeProblems(profile),
+    ...findDuplicateIdProblems(profile),
+    ...findDuplicateCategoryProblems(profile),
+    ...findEmptyListProblems(profile),
   ];
 }
 
@@ -450,4 +490,71 @@ function findEmptyWeightCgRangeProblems(
       arm,
     },
   ];
+}
+
+function findDuplicateIdProblems(
+  profile: AircraftProfile,
+): DuplicateIdProblem[] {
+  const lists: [ProfileIdList, readonly { id: string }[]][] = [
+    ['stations', profile.stations],
+    ['fuelTanks', profile.fuelTanks],
+    ['optionalEquipment', profile.optionalEquipment ?? []],
+    ['combinedLimits', profile.combinedLimits ?? []],
+  ];
+
+  return lists.flatMap(([list, items]) =>
+    findRepeats(items.map(({ id }) => id)).map(
+      ([id, indexes]): DuplicateIdProblem => ({
+        code: 'duplicateId',
+        severity: 'error',
+        list,
+        id,
+        indexes,
+      }),
+    ),
+  );
+}
+
+function findDuplicateCategoryProblems(
+  profile: AircraftProfile,
+): DuplicateCategoryProblem[] {
+  return findRepeats(profile.cgEnvelopes.map(({ category }) => category)).map(
+    ([category, envelopeIndexes]) => ({
+      code: 'duplicateCategory',
+      severity: 'error',
+      category,
+      envelopeIndexes,
+    }),
+  );
+}
+
+function findEmptyListProblems(profile: AircraftProfile): EmptyListProblem[] {
+  const problems: EmptyListProblem[] = [];
+
+  if (profile.stations.length === 0) {
+    problems.push({ code: 'emptyList', severity: 'error', list: 'stations' });
+  }
+
+  const carriesFuel =
+    profile.aircraftCategory === undefined ||
+    !categoriesWithoutFuel.has(profile.aircraftCategory);
+
+  if (profile.fuelTanks.length === 0 && carriesFuel) {
+    problems.push({
+      code: 'emptyList',
+      severity: 'warning',
+      list: 'fuelTanks',
+    });
+  }
+
+  return problems;
+}
+
+/** Returns each value given more than once, with every index it is at, in order of first appearance. */
+function findRepeats(values: readonly string[]): [string, number[]][] {
+  const indexes = new Map<string, number[]>();
+  values.forEach((value, index) => {
+    indexes.set(value, [...(indexes.get(value) ?? []), index]);
+  });
+  return [...indexes].filter(([, at]) => at.length > 1);
 }

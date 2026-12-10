@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type AircraftProfile,
   type CgEnvelope,
+  type FuelTank,
   type ProfileProblem,
   type Station,
   checkCgEnvelopes,
@@ -83,9 +84,16 @@ const singlePoint: CgEnvelope = {
   aftLimits: [{ weight: 2550, arm: 47.3 }],
 };
 
+// Most fixtures below leave stations or tanks empty on purpose, so that the
+// reach check has nothing to measure. Empty lists have their own tests.
+const findProblemsBesideEmptyLists = (profile: AircraftProfile) =>
+  findProfileProblems(profile).filter(({ code }) => code !== 'emptyList');
+
 describe('findProfileProblems', () => {
   it('finds no problems with the Fig. 5-1 envelope', () => {
-    expect(findProfileProblems(withEnvelopes([fig51Normal]))).toEqual([]);
+    expect(findProblemsBesideEmptyLists(withEnvelopes([fig51Normal]))).toEqual(
+      [],
+    );
   });
 
   it('finds no problems with lines of three and four points', () => {
@@ -96,12 +104,12 @@ describe('findProfileProblems', () => {
       maxRampWeight: 3000,
       maxTakeoffWeight: 3000,
     };
-    expect(findProfileProblems(profile)).toEqual([]);
+    expect(findProblemsBesideEmptyLists(profile)).toEqual([]);
   });
 
   it('finds a forward and an aft line with one point each', () => {
     expect(
-      findProfileProblems(withEnvelopes([singlePoint])).filter(
+      findProblemsBesideEmptyLists(withEnvelopes([singlePoint])).filter(
         ({ code }) => code === 'tooFewLimitPoints',
       ),
     ).toEqual([
@@ -134,7 +142,9 @@ describe('findProfileProblems', () => {
       ],
       aftLimits: [{ weight: 2700, arm: 42.0 }],
     };
-    expect(findProfileProblems(withEnvelopes([fig51Normal, utility]))).toEqual([
+    expect(
+      findProblemsBesideEmptyLists(withEnvelopes([fig51Normal, utility])),
+    ).toEqual([
       {
         code: 'tooFewLimitPoints',
         severity: 'error',
@@ -161,7 +171,7 @@ describe('findProfileProblems', () => {
       forwardLimits: [{ weight: 3100, arm: 40.9 }],
     };
     expect(
-      findProfileProblems(withEnvelopes([fig51Normal, short])),
+      findProblemsBesideEmptyLists(withEnvelopes([fig51Normal, short])),
     ).toMatchObject([
       {
         code: 'tooFewLimitPoints',
@@ -175,13 +185,18 @@ describe('findProfileProblems', () => {
         category: 'normal',
         line: 'forward',
       },
+      {
+        code: 'duplicateCategory',
+        category: 'normal',
+        envelopeIndexes: [0, 1],
+      },
     ]);
   });
 
   it('lists envelopes in profile order, forward before aft', () => {
-    const problems = findProfileProblems(
+    const problems = findProblemsBesideEmptyLists(
       withEnvelopes([
-        singlePoint,
+        { ...singlePoint, category: 'acrobatic' },
         fig51Normal,
         { ...singlePoint, category: 'utility' },
       ]),
@@ -206,7 +221,7 @@ describe('findProfileProblems', () => {
 
   it('leaves a one-point envelope computing', () => {
     const profile = withEnvelopes([singlePoint]);
-    expect(findProfileProblems(profile)).toHaveLength(6);
+    expect(findProblemsBesideEmptyLists(profile)).toHaveLength(6);
     expect(checkCgEnvelopes(profile, 2400, 40)).toMatchObject([
       { status: 'within' },
     ]);
@@ -239,7 +254,7 @@ describe('findProfileProblems: no limit point at maximum weight', () => {
       maxRampWeight: 3000,
       maxTakeoffWeight: 3000,
     };
-    expect(findProfileProblems(profile)).toEqual([
+    expect(findProblemsBesideEmptyLists(profile)).toEqual([
       {
         code: 'noLimitPointAtMaxWeight',
         severity: 'error',
@@ -264,7 +279,9 @@ describe('findProfileProblems: no limit point at maximum weight', () => {
   });
 
   it('passes lines that end exactly at maximum takeoff and ramp weight', () => {
-    expect(findProfileProblems(withEnvelopes([fig51Normal]))).toEqual([]);
+    expect(findProblemsBesideEmptyLists(withEnvelopes([fig51Normal]))).toEqual(
+      [],
+    );
   });
 
   it('warns when the lines end at maximum takeoff weight but below maximum ramp weight', () => {
@@ -273,7 +290,7 @@ describe('findProfileProblems: no limit point at maximum weight', () => {
       ...withEnvelopes([fig51Normal]),
       maxRampWeight: 3110,
     };
-    expect(findProfileProblems(profile)).toEqual([
+    expect(findProblemsBesideEmptyLists(profile)).toEqual([
       {
         code: 'noLimitPointAtMaxWeight',
         severity: 'warning',
@@ -306,7 +323,7 @@ describe('findProfileProblems: no limit point at maximum weight', () => {
         { weight: 3000, arm: 46.0 },
       ],
     };
-    expect(findProfileProblems(withEnvelopes([shortAft]))).toEqual([
+    expect(findProblemsBesideEmptyLists(withEnvelopes([shortAft]))).toEqual([
       {
         code: 'noLimitPointAtMaxWeight',
         severity: 'error',
@@ -334,7 +351,7 @@ describe('findProfileProblems: no limit point at maximum weight', () => {
       ]),
       maxRampWeight: 3110,
     };
-    expect(findProfileProblems(profile)).toMatchObject([
+    expect(findProblemsBesideEmptyLists(profile)).toMatchObject([
       { line: 'forward', severity: 'warning', phase: 'ramp' },
       { line: 'aft', severity: 'error', phase: 'takeoff' },
     ]);
@@ -353,9 +370,9 @@ describe('findProfileProblems: no limit point at maximum weight', () => {
         { weight: 2700, arm: 42.0 },
       ],
     };
-    expect(findProfileProblems(withEnvelopes([fig51Normal, utility]))).toEqual(
-      [],
-    );
+    expect(
+      findProblemsBesideEmptyLists(withEnvelopes([fig51Normal, utility])),
+    ).toEqual([]);
   });
 
   it('checks only the highest envelope when none reaches maximum weight', () => {
@@ -378,7 +395,7 @@ describe('findProfileProblems: no limit point at maximum weight', () => {
       maxTakeoffWeight: 3000,
     };
     expect(
-      findProfileProblems(profile).map((problem) => [
+      findProblemsBesideEmptyLists(profile).map((problem) => [
         envelopeOf(problem),
         lineOf(problem),
       ]),
@@ -399,7 +416,7 @@ describe('findProfileProblems: no limit point at maximum weight', () => {
       maxTakeoffWeight: 3000,
     };
     expect(
-      findProfileProblems(profile).map((problem) => [
+      findProblemsBesideEmptyLists(profile).map((problem) => [
         envelopeOf(problem),
         lineOf(problem),
       ]),
@@ -413,10 +430,9 @@ describe('findProfileProblems: no limit point at maximum weight', () => {
 
   it('lists lines with too few points before lines short of maximum weight', () => {
     expect(
-      findProfileProblems(withEnvelopes([singlePoint])).map((problem) => [
-        problem.code,
-        lineOf(problem),
-      ]),
+      findProblemsBesideEmptyLists(withEnvelopes([singlePoint])).map(
+        (problem) => [problem.code, lineOf(problem)],
+      ),
     ).toEqual([
       ['tooFewLimitPoints', 'forward'],
       ['tooFewLimitPoints', 'aft'],
@@ -433,7 +449,9 @@ describe('findProfileProblems: no limit point at maximum weight', () => {
       forwardLimits: [{ weight: 3100, arm: 40.9 }],
     };
     expect(
-      findProfileProblems(withEnvelopes([short])).map(({ code }) => code),
+      findProblemsBesideEmptyLists(withEnvelopes([short])).map(
+        ({ code }) => code,
+      ),
     ).toEqual(['tooFewLimitPoints', 'noLimitPointAtEmptyWeight']);
   });
 });
@@ -455,7 +473,7 @@ describe('findProfileProblems: limit point above maximum weight', () => {
       maxRampWeight: 2900,
       maxTakeoffWeight: 2900,
     };
-    expect(findProfileProblems(profile)).toEqual([
+    expect(findProblemsBesideEmptyLists(profile)).toEqual([
       {
         ...aboveMaxWeight,
         line: 'forward',
@@ -479,7 +497,7 @@ describe('findProfileProblems: limit point above maximum weight', () => {
       ...withEnvelopes([fig51Normal]),
       maxTakeoffWeight: 3050,
     };
-    expect(findProfileProblems(profile)).toEqual([
+    expect(findProblemsBesideEmptyLists(profile)).toEqual([
       {
         ...aboveMaxWeight,
         line: 'forward',
@@ -504,7 +522,7 @@ describe('findProfileProblems: limit point above maximum weight', () => {
       maxRampWeight: 3080,
       maxTakeoffWeight: 3050,
     };
-    expect(findProfileProblems(profile)).toEqual([
+    expect(findProblemsBesideEmptyLists(profile)).toEqual([
       {
         ...aboveMaxWeight,
         line: 'forward',
@@ -531,7 +549,7 @@ describe('findProfileProblems: limit point above maximum weight', () => {
         { weight: 3200, arm: 41.8 },
       ],
     };
-    expect(findProfileProblems(withEnvelopes([tallForward]))).toEqual([
+    expect(findProblemsBesideEmptyLists(withEnvelopes([tallForward]))).toEqual([
       {
         ...aboveMaxWeight,
         line: 'forward',
@@ -551,7 +569,7 @@ describe('findProfileProblems: limit point above maximum weight', () => {
       maxTakeoffWeight: 3050,
     };
     expect(
-      findProfileProblems(profile).map((problem) => [
+      findProblemsBesideEmptyLists(profile).map((problem) => [
         problem.code,
         lineOf(problem),
       ]),
@@ -561,7 +579,7 @@ describe('findProfileProblems: limit point above maximum weight', () => {
       ['limitPointAboveMaxWeight', 'forward'],
       ['limitPointAboveMaxWeight', 'aft'],
     ]);
-    expect(findProfileProblems(profile)).toMatchObject([
+    expect(findProblemsBesideEmptyLists(profile)).toMatchObject([
       { severity: 'warning', phase: 'ramp', maxWeight: 3110 },
       { severity: 'warning', phase: 'ramp', maxWeight: 3110 },
       { severity: 'warning', phase: 'takeoff', maxWeight: 3050 },
@@ -578,7 +596,9 @@ describe('findProfileProblems: no limit point at basic empty weight', () => {
   } as const;
 
   it('warns when the Fig. 5-1 lines as printed start at 2,250 lb', () => {
-    expect(findProfileProblems(withEnvelopes([fig51AsPrinted]))).toEqual([
+    expect(
+      findProblemsBesideEmptyLists(withEnvelopes([fig51AsPrinted])),
+    ).toEqual([
       {
         ...atEmptyWeight,
         envelopeIndex: 0,
@@ -597,7 +617,9 @@ describe('findProfileProblems: no limit point at basic empty weight', () => {
   });
 
   it('passes lines that start exactly at basic empty weight', () => {
-    expect(findProfileProblems(withEnvelopes([fig51Normal]))).toEqual([]);
+    expect(findProblemsBesideEmptyLists(withEnvelopes([fig51Normal]))).toEqual(
+      [],
+    );
   });
 
   it('passes a line that starts below basic empty weight', () => {
@@ -609,7 +631,7 @@ describe('findProfileProblems: no limit point at basic empty weight', () => {
         { weight: 3100, arm: 46.0 },
       ],
     };
-    expect(findProfileProblems(withEnvelopes([lowAft]))).toEqual([]);
+    expect(findProblemsBesideEmptyLists(withEnvelopes([lowAft]))).toEqual([]);
   });
 
   it('finds only the line that starts above', () => {
@@ -619,7 +641,7 @@ describe('findProfileProblems: no limit point at basic empty weight', () => {
       ...fig51Normal,
       aftLimits: fig51AsPrinted.aftLimits,
     };
-    expect(findProfileProblems(withEnvelopes([printedAft]))).toEqual([
+    expect(findProblemsBesideEmptyLists(withEnvelopes([printedAft]))).toEqual([
       {
         ...atEmptyWeight,
         envelopeIndex: 0,
@@ -643,7 +665,9 @@ describe('findProfileProblems: no limit point at basic empty weight', () => {
         { weight: 2700, arm: 42.0 },
       ],
     };
-    expect(findProfileProblems(withEnvelopes([fig51Normal, utility]))).toEqual([
+    expect(
+      findProblemsBesideEmptyLists(withEnvelopes([fig51Normal, utility])),
+    ).toEqual([
       {
         ...atEmptyWeight,
         envelopeIndex: 1,
@@ -668,7 +692,7 @@ describe('findProfileProblems: no limit point at basic empty weight', () => {
       maxTakeoffWeight: 3050,
     };
     expect(
-      findProfileProblems(profile).map((problem) => [
+      findProblemsBesideEmptyLists(profile).map((problem) => [
         problem.code,
         lineOf(problem),
       ]),
@@ -683,7 +707,7 @@ describe('findProfileProblems: no limit point at basic empty weight', () => {
   it('still checks a loading below the lowest point against its arms', () => {
     // FAA-H-8083-1B, p. 7-8: 1,876 lb at +32.2, 0.8 in forward of +33.
     const profile = withEnvelopes([fig51AsPrinted]);
-    expect(findProfileProblems(profile)).toHaveLength(2);
+    expect(findProblemsBesideEmptyLists(profile)).toHaveLength(2);
     expect(checkCgEnvelopes(profile, 1876, 32.2)).toMatchObject([
       { status: 'forwardOfLimit' },
     ]);
@@ -737,25 +761,27 @@ describe('findProfileProblems: envelope out of reach', () => {
   });
 
   it('passes the Fig. 5-1 envelope with its stations', () => {
-    expect(findProfileProblems(withStations([fig51Normal]))).toEqual([]);
+    expect(findProblemsBesideEmptyLists(withStations([fig51Normal]))).toEqual(
+      [],
+    );
   });
 
   it('finds Fig. 5-1 typed as moments divided by 1,000', () => {
     expect(
-      findProfileProblems(withStations([fig51TypedAsMoments(1000)])),
+      findProblemsBesideEmptyLists(withStations([fig51TypedAsMoments(1000)])),
     ).toEqual([{ ...outOfReachAt2250(74.25, 103.5), reductionFactor: 1000 }]);
   });
 
   it('finds Fig. 5-1 typed as moments divided by 100', () => {
     expect(
-      findProfileProblems(withStations([fig51TypedAsMoments(100)])),
+      findProblemsBesideEmptyLists(withStations([fig51TypedAsMoments(100)])),
     ).toEqual([{ ...outOfReachAt2250(742.5, 1035), reductionFactor: 100 }]);
   });
 
   it('finds Fig. 5-1 typed as full moments', () => {
-    expect(findProfileProblems(withStations([fig51TypedAsMoments(1)]))).toEqual(
-      [{ ...outOfReachAt2250(74250, 103500), reductionFactor: 1 }],
-    );
+    expect(
+      findProblemsBesideEmptyLists(withStations([fig51TypedAsMoments(1)])),
+    ).toEqual([{ ...outOfReachAt2250(74250, 103500), reductionFactor: 1 }]);
   });
 
   it('finds a forward line typed as moments, with no reduction factor', () => {
@@ -763,7 +789,7 @@ describe('findProfileProblems: envelope out of reach', () => {
       ...fig51Normal,
       forwardLimits: fig51TypedAsMoments(1000).forwardLimits,
     };
-    expect(findProfileProblems(withStations([envelope]))).toEqual([
+    expect(findProblemsBesideEmptyLists(withStations([envelope]))).toEqual([
       outOfReachAt2250(74.25, 46),
     ]);
   });
@@ -773,18 +799,18 @@ describe('findProfileProblems: envelope out of reach', () => {
       ...fig51Normal,
       aftLimits: fig51TypedAsMoments(1000).aftLimits,
     };
-    expect(findProfileProblems(withStations([envelope]))).toEqual([]);
+    expect(findProblemsBesideEmptyLists(withStations([envelope]))).toEqual([]);
   });
 
   it('checks nothing when the profile takes no loads', () => {
     expect(
-      findProfileProblems(withEnvelopes([fig51TypedAsMoments(1000)])),
+      findProblemsBesideEmptyLists(withEnvelopes([fig51TypedAsMoments(1000)])),
     ).toEqual([]);
   });
 
   it('lists lines above basic empty weight before envelopes out of reach', () => {
     const printedTypedAsMoments: CgEnvelope = {
-      category: 'normal',
+      category: 'utility',
       forwardLimits: [
         { weight: 2250, arm: 74.25 },
         { weight: 3100, arm: 126.79 },
@@ -795,7 +821,7 @@ describe('findProfileProblems: envelope out of reach', () => {
       ],
     };
     expect(
-      findProfileProblems(
+      findProblemsBesideEmptyLists(
         withStations([fig51Normal, printedTypedAsMoments]),
       ).map((problem) => [problem.code, envelopeOf(problem), lineOf(problem)]),
     ).toEqual([
@@ -833,11 +859,11 @@ describe('findProfileProblems: envelope out of reach', () => {
   });
 
   it('passes a limit that touches the reach, skipping basic operating weight', () => {
-    expect(findProfileProblems(handWorked(44, 50))).toEqual([]);
+    expect(findProblemsBesideEmptyLists(handWorked(44, 50))).toEqual([]);
   });
 
   it('finds a forward limit just past the reach', () => {
-    expect(findProfileProblems(handWorked(44.5, 50))).toEqual([
+    expect(findProblemsBesideEmptyLists(handWorked(44.5, 50))).toEqual([
       {
         code: 'envelopeOutOfReach',
         severity: 'warning',
@@ -858,7 +884,7 @@ describe('findProfileProblems: envelope out of reach', () => {
       stations: [],
       fuelTanks: [{ id: 'main', arm: 60, capacity: 600, unusableFuel: 0 }],
     };
-    expect(findProfileProblems(profile)).toEqual([]);
+    expect(findProblemsBesideEmptyLists(profile)).toEqual([]);
   });
 
   it('measures from basic operating weight', () => {
@@ -871,8 +897,8 @@ describe('findProfileProblems: envelope out of reach', () => {
         { type: 'aircraftItem', id: 'kit', arm: 20, fixedWeight: 100 },
       ],
     };
-    expect(findProfileProblems(profile)).toEqual([]);
-    expect(findProfileProblems(base)).toMatchObject([
+    expect(findProblemsBesideEmptyLists(profile)).toEqual([]);
+    expect(findProblemsBesideEmptyLists(base)).toMatchObject([
       { code: 'envelopeOutOfReach', foremostArm: 44 },
     ]);
   });
@@ -886,7 +912,7 @@ describe('findProfileProblems: envelope out of reach', () => {
         { id: 'radio', weight: 100, arm: 20, inBasicEmptyWeight: true },
       ],
     };
-    expect(findProfileProblems(profile)).toEqual([]);
+    expect(findProblemsBesideEmptyLists(profile)).toEqual([]);
   });
 });
 
@@ -989,11 +1015,13 @@ describe('findProfileProblems: oil or unusable fuel counted twice', () => {
   });
 
   it('passes an oil station when empty weight has only undrainable oil', () => {
-    expect(findProfileProblems(fig76)).toEqual([]);
+    expect(findProblemsBesideEmptyLists(fig76)).toEqual([]);
   });
 
   it('finds unusable fuel that empty weight already includes', () => {
-    expect(findProfileProblems(withStations(fig76, unusableFuel))).toEqual([
+    expect(
+      findProblemsBesideEmptyLists(withStations(fig76, unusableFuel)),
+    ).toEqual([
       {
         code: 'countedTwice',
         severity: 'error',
@@ -1004,11 +1032,11 @@ describe('findProfileProblems: oil or unusable fuel counted twice', () => {
   });
 
   it('passes Fig. 6-1 with no oil station', () => {
-    expect(findProfileProblems(fig61)).toEqual([]);
+    expect(findProblemsBesideEmptyLists(fig61)).toEqual([]);
   });
 
   it('finds oil when empty weight has full oil', () => {
-    expect(findProfileProblems(withStations(fig61, oil))).toEqual([
+    expect(findProblemsBesideEmptyLists(withStations(fig61, oil))).toEqual([
       {
         code: 'countedTwice',
         severity: 'error',
@@ -1025,14 +1053,16 @@ describe('findProfileProblems: oil or unusable fuel counted twice', () => {
       arm: -3.3,
       contents: 'oil',
     };
-    expect(findProfileProblems(withStations(fig61, loadable))).toMatchObject([
-      { code: 'countedTwice', stationId: 'oil' },
-    ]);
+    expect(
+      findProblemsBesideEmptyLists(withStations(fig61, loadable)),
+    ).toMatchObject([{ code: 'countedTwice', stationId: 'oil' }]);
   });
 
   it('passes oil when the profile does not say what empty weight holds', () => {
     const { oilInEmptyWeight: _, ...profile } = fig61;
-    expect(findProfileProblems(withStations(profile, oil))).toEqual([]);
+    expect(findProblemsBesideEmptyLists(withStations(profile, oil))).toEqual(
+      [],
+    );
   });
 
   it('passes unusable fuel when no tank has any in empty weight', () => {
@@ -1041,7 +1071,7 @@ describe('findProfileProblems: oil or unusable fuel counted twice', () => {
       ...withStations(fig76, unusableFuel),
       fuelTanks: fig76.fuelTanks.map((tank) => ({ ...tank, unusableFuel: 0 })),
     };
-    expect(findProfileProblems(profile)).toEqual([]);
+    expect(findProblemsBesideEmptyLists(profile)).toEqual([]);
   });
 
   it('passes unusable fuel on a profile with no tanks', () => {
@@ -1049,7 +1079,7 @@ describe('findProfileProblems: oil or unusable fuel counted twice', () => {
       ...withStations(fig76, unusableFuel),
       fuelTanks: [],
     };
-    expect(findProfileProblems(profile)).toEqual([]);
+    expect(findProblemsBesideEmptyLists(profile)).toEqual([]);
   });
 
   it('passes an aircraft item that says nothing of its contents', () => {
@@ -1059,7 +1089,7 @@ describe('findProfileProblems: oil or unusable fuel counted twice', () => {
       arm: -3.3,
       fixedWeight: 45,
     };
-    expect(findProfileProblems(withStations(fig61, item))).toEqual([]);
+    expect(findProblemsBesideEmptyLists(withStations(fig61, item))).toEqual([]);
   });
 
   it('lists envelopes out of reach before stations counted twice', () => {
@@ -1080,7 +1110,7 @@ describe('findProfileProblems: oil or unusable fuel counted twice', () => {
       ],
     };
     expect(
-      findProfileProblems(profile).map((problem) => [
+      findProblemsBesideEmptyLists(profile).map((problem) => [
         problem.code,
         'stationId' in problem ? problem.stationId : undefined,
       ]),
@@ -1092,41 +1122,50 @@ describe('findProfileProblems: oil or unusable fuel counted twice', () => {
   });
 });
 
-describe('findProfileProblems with an empty-weight CG range', () => {
-  // TCDS A-675, Rev. 7 (Aeronca), p. 1: Model 50-C, C.G. range (+13.4) to
-  // (+20.7), empty weight C.G. range (+14.3) to (+20.5) with standard fuel
-  // tank only, maximum weight 1,150 lb, 2 seats at +21, 40 lb of baggage at
-  // +45, 12 gal of fuel at -10. The 640 lb empty weight, the empty CGs, the
-  // envelope's lowest weight and the tank's 72 lb with none unusable are ours.
-  const a675: AircraftProfile = {
-    weightUnit: 'lb',
-    lengthUnit: 'in',
-    basicEmptyWeight: 640,
-    basicEmptyArm: 17,
-    emptyWeightCgRange: { forwardArm: 14.3, aftArm: 20.5 },
-    maxRampWeight: 1150,
-    maxTakeoffWeight: 1150,
-    maxLandingWeight: 1150,
-    stations: [
-      { type: 'seatRow', id: 'seats', arm: 21, seats: 2 },
-      { type: 'cargo', id: 'baggage', arm: 45, maxWeight: 40 },
-    ],
-    fuelTanks: [{ id: 'main', arm: -10, capacity: 72, unusableFuel: 0 }],
-    cgEnvelopes: [
-      {
-        category: 'normal',
-        forwardLimits: [
-          { weight: 640, arm: 13.4 },
-          { weight: 1150, arm: 13.4 },
-        ],
-        aftLimits: [
-          { weight: 640, arm: 20.7 },
-          { weight: 1150, arm: 20.7 },
-        ],
-      },
-    ],
-  };
+// TCDS A-675, Rev. 7 (Aeronca), p. 1: Model 50-C, C.G. range (+13.4) to
+// (+20.7), empty weight C.G. range (+14.3) to (+20.5) with standard fuel
+// tank only, maximum weight 1,150 lb, 2 seats at +21, 40 lb of baggage at
+// +45, 12 gal of fuel at -10. The 640 lb empty weight, the empty CGs, the
+// envelope's lowest weight and the tank's 72 lb with none unusable are ours.
+const a675Seats: Station = { type: 'seatRow', id: 'seats', arm: 21, seats: 2 };
+const a675Baggage: Station = {
+  type: 'cargo',
+  id: 'baggage',
+  arm: 45,
+  maxWeight: 40,
+};
+const a675Main: FuelTank = {
+  id: 'main',
+  arm: -10,
+  capacity: 72,
+  unusableFuel: 0,
+};
+const a675Normal: CgEnvelope = {
+  category: 'normal',
+  forwardLimits: [
+    { weight: 640, arm: 13.4 },
+    { weight: 1150, arm: 13.4 },
+  ],
+  aftLimits: [
+    { weight: 640, arm: 20.7 },
+    { weight: 1150, arm: 20.7 },
+  ],
+};
+const a675: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 640,
+  basicEmptyArm: 17,
+  emptyWeightCgRange: { forwardArm: 14.3, aftArm: 20.5 },
+  maxRampWeight: 1150,
+  maxTakeoffWeight: 1150,
+  maxLandingWeight: 1150,
+  stations: [a675Seats, a675Baggage],
+  fuelTanks: [a675Main],
+  cgEnvelopes: [a675Normal],
+};
 
+describe('findProfileProblems with an empty-weight CG range', () => {
   // TCDS A-675, pp. 1 and 4: with Item 312(a), a 5 gal aux tank at +48, the
   // range is (+14.3) to (+17.6).
   const withAuxTank: AircraftProfile = {
@@ -1210,6 +1249,266 @@ describe('findProfileProblems with an empty-weight CG range', () => {
     expect(findProfileProblems(profile).map(({ code }) => code)).toEqual([
       'countedTwice',
       'emptyWeightCgOutsideRange',
+    ]);
+  });
+});
+
+describe('findProfileProblems: duplicate ids', () => {
+  // TCDS A-675, p. 4: Item 312(a), a 5 gal aux tank at +48; 30 lb is ours.
+  const aux: FuelTank = { id: 'aux', arm: 48, capacity: 30, unusableFuel: 0 };
+  const twoTanks: AircraftProfile = { ...a675, fuelTanks: [a675Main, aux] };
+
+  it('passes A-675 with every id once', () => {
+    expect(findProfileProblems(twoTanks)).toEqual([]);
+  });
+
+  it('finds a station id given twice', () => {
+    // Ours: the seats typed with the baggage area's id.
+    const profile: AircraftProfile = {
+      ...a675,
+      stations: [
+        { type: 'seatRow', id: 'baggage', arm: 21, seats: 2 },
+        { type: 'cargo', id: 'baggage', arm: 45, maxWeight: 40 },
+      ],
+    };
+    expect(findProfileProblems(profile)).toEqual([
+      {
+        code: 'duplicateId',
+        severity: 'error',
+        list: 'stations',
+        id: 'baggage',
+        indexes: [0, 1],
+      },
+    ]);
+  });
+
+  it('gives an id once with every index it is at', () => {
+    const profile: AircraftProfile = {
+      ...twoTanks,
+      fuelTanks: [a675Main, aux, { ...aux, id: 'main' }, a675Main],
+    };
+    expect(findProfileProblems(profile)).toEqual([
+      {
+        code: 'duplicateId',
+        severity: 'error',
+        list: 'fuelTanks',
+        id: 'main',
+        indexes: [0, 2, 3],
+      },
+    ]);
+  });
+
+  it('finds optional equipment and combined limits given the same id', () => {
+    // TCDS A-675, p. 4: Item 106(a), an oil filter, 4 lb at -19. The second
+    // item and the combined limits are ours.
+    const filter = {
+      id: 'filter',
+      weight: 4,
+      arm: -19,
+      inBasicEmptyWeight: false,
+    };
+    const limit = {
+      id: 'cabin',
+      stationIds: ['seats', 'baggage'],
+      maxWeight: 400,
+    };
+    const profile: AircraftProfile = {
+      ...a675,
+      optionalEquipment: [filter, { ...filter, weight: 3 }],
+      combinedLimits: [limit, { ...limit, maxWeight: 380 }],
+    };
+    expect(findProfileProblems(profile)).toEqual([
+      {
+        code: 'duplicateId',
+        severity: 'error',
+        list: 'optionalEquipment',
+        id: 'filter',
+        indexes: [0, 1],
+      },
+      {
+        code: 'duplicateId',
+        severity: 'error',
+        list: 'combinedLimits',
+        id: 'cabin',
+        indexes: [0, 1],
+      },
+    ]);
+  });
+
+  it('passes a station and a tank with the same id', () => {
+    const profile: AircraftProfile = {
+      ...twoTanks,
+      stations: [
+        ...a675.stations,
+        { type: 'cargo', id: 'aux', arm: 48, maxWeight: 30 },
+      ],
+    };
+    expect(findProfileProblems(profile)).toEqual([]);
+  });
+
+  it('compares ids exactly', () => {
+    const profile: AircraftProfile = {
+      ...a675,
+      stations: [
+        ...a675.stations,
+        { type: 'cargo', id: 'Baggage', arm: 45, maxWeight: 40 },
+        { type: 'cargo', id: 'baggage ', arm: 45, maxWeight: 40 },
+      ],
+    };
+    expect(findProfileProblems(profile)).toEqual([]);
+  });
+
+  it('lists each id in order of first appearance, list by list', () => {
+    const filter = {
+      id: 'filter',
+      weight: 4,
+      arm: -19,
+      inBasicEmptyWeight: false,
+    };
+    const limit = {
+      id: 'cabin',
+      stationIds: ['seats', 'baggage'],
+      maxWeight: 400,
+    };
+    const profile: AircraftProfile = {
+      ...a675,
+      stations: [a675Baggage, a675Seats, a675Seats, a675Baggage],
+      fuelTanks: [aux, a675Main, aux],
+      optionalEquipment: [filter, filter],
+      combinedLimits: [limit, limit],
+    };
+    expect(
+      findProfileProblems(profile).map((problem) =>
+        problem.code === 'duplicateId' ? [problem.list, problem.id] : [],
+      ),
+    ).toEqual([
+      ['stations', 'baggage'],
+      ['stations', 'seats'],
+      ['fuelTanks', 'aux'],
+      ['optionalEquipment', 'filter'],
+      ['combinedLimits', 'cabin'],
+    ]);
+  });
+});
+
+describe('findProfileProblems: duplicate envelope categories', () => {
+  // Ours: a narrower utility envelope.
+  const utility: CgEnvelope = {
+    category: 'utility',
+    forwardLimits: [
+      { weight: 640, arm: 14 },
+      { weight: 1000, arm: 14 },
+    ],
+    aftLimits: [
+      { weight: 640, arm: 18 },
+      { weight: 1000, arm: 18 },
+    ],
+  };
+
+  it('passes one envelope for each category', () => {
+    expect(
+      findProfileProblems({ ...a675, cgEnvelopes: [a675Normal, utility] }),
+    ).toEqual([]);
+  });
+
+  it('finds a category given to two envelopes', () => {
+    const profile = { ...a675, cgEnvelopes: [a675Normal, utility, a675Normal] };
+    expect(findProfileProblems(profile)).toEqual([
+      {
+        code: 'duplicateCategory',
+        severity: 'error',
+        category: 'normal',
+        envelopeIndexes: [0, 2],
+      },
+    ]);
+  });
+
+  it('lists categories in order of first appearance', () => {
+    const profile = {
+      ...a675,
+      cgEnvelopes: [utility, a675Normal, a675Normal, utility],
+    };
+    expect(
+      findProfileProblems(profile).map((problem) =>
+        problem.code === 'duplicateCategory' ? problem.envelopeIndexes : [],
+      ),
+    ).toEqual([
+      [0, 3],
+      [1, 2],
+    ]);
+  });
+});
+
+describe('findProfileProblems: empty lists', () => {
+  // Ours: A-675's limits with one seat and no tanks, as a glider might have.
+  const seatOnly: AircraftProfile = {
+    ...a675,
+    stations: [{ type: 'seat', id: 'pilot', arm: 21 }],
+    fuelTanks: [],
+  };
+
+  it('finds no stations as an error and no tanks as a warning', () => {
+    const profile = { ...a675, stations: [], fuelTanks: [] };
+    expect(findProfileProblems(profile)).toEqual([
+      { code: 'emptyList', severity: 'error', list: 'stations' },
+      { code: 'emptyList', severity: 'warning', list: 'fuelTanks' },
+    ]);
+  });
+
+  it.each(['glider', 'lighterThanAir'] as const)(
+    'passes no tanks on a %s, but not no stations',
+    (aircraftCategory) => {
+      expect(findProfileProblems({ ...seatOnly, aircraftCategory })).toEqual(
+        [],
+      );
+      expect(
+        findProfileProblems({ ...seatOnly, aircraftCategory, stations: [] }),
+      ).toEqual([{ code: 'emptyList', severity: 'error', list: 'stations' }]);
+    },
+  );
+
+  it.each([
+    'airplane',
+    'rotorcraft',
+    'poweredLift',
+    'poweredParachute',
+    'weightShiftControl',
+  ] as const)('warns of no tanks on a %s', (aircraftCategory) => {
+    expect(findProfileProblems({ ...seatOnly, aircraftCategory })).toEqual([
+      { code: 'emptyList', severity: 'warning', list: 'fuelTanks' },
+    ]);
+  });
+
+  it('warns of no tanks when the aircraft category is left out', () => {
+    expect(findProfileProblems(seatOnly)).toEqual([
+      { code: 'emptyList', severity: 'warning', list: 'fuelTanks' },
+    ]);
+  });
+
+  it('passes a glider with tanks', () => {
+    expect(
+      findProfileProblems({ ...a675, aircraftCategory: 'glider' }),
+    ).toEqual([]);
+  });
+
+  it('passes empty optional equipment and combined limits', () => {
+    const profile = { ...a675, optionalEquipment: [], combinedLimits: [] };
+    expect(findProfileProblems(profile)).toEqual([]);
+  });
+
+  it('lists duplicates after an empty CG outside the range, and empty lists last', () => {
+    const profile: AircraftProfile = {
+      ...a675,
+      basicEmptyArm: 14,
+      stations: [a675Seats, a675Seats],
+      fuelTanks: [],
+      cgEnvelopes: [a675Normal, a675Normal],
+    };
+    expect(findProfileProblems(profile).map(({ code }) => code)).toEqual([
+      'emptyWeightCgOutsideRange',
+      'duplicateId',
+      'duplicateCategory',
+      'emptyList',
     ]);
   });
 });

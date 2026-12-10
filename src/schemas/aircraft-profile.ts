@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { aircraftCategorySchema } from './aircraft-category.js';
 import { cgEnvelopeSchema } from './cg-envelope.js';
 import { combinedLimitSchema } from './combined-limit.js';
 import { emptyWeightCgRangeSchema } from './empty-weight-cg-range.js';
@@ -15,6 +16,7 @@ export type OilInEmptyWeight = z.infer<typeof oilInEmptyWeightSchema>;
 
 /** An aircraft's fixed data. Weight is what ICAO calls mass. Arms are positive aft of the datum. */
 export const aircraftProfileSchema = z.strictObject({
+  aircraftCategory: aircraftCategorySchema.optional(),
   weightUnit: weightUnitSchema,
   lengthUnit: lengthUnitSchema,
   basicEmptyWeight: weightSchema,

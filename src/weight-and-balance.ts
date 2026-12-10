@@ -5,6 +5,7 @@ export * from './schemas/optional-equipment.js';
 export * from './schemas/fuel-tank.js';
 export * from './schemas/cg-envelope.js';
 export * from './schemas/empty-weight-cg-range.js';
+export * from './schemas/aircraft-category.js';
 export * from './schemas/aircraft-profile.js';
 export * from './schemas/load.js';
 export * from './schemas/fuel-load.js';
