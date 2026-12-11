@@ -38,6 +38,9 @@ In this package, `findMomentIndex` divides a full moment by a `ReductionFactor` 
 **CG arm** (GAMA, p. G‑2). "The arm obtained by adding the airplane's individual moments and dividing the sum by the total weight."
 In this package: `findLoadingAtFuelUsed` gives it after any amount of fuel used from ramp to landing, and `findCgPath` gives it at each point where the way fuel comes out changes, with weight and moment changing in a straight line between them. `checkCgPath` gives the stretches of fuel used over which it is outside each envelope.
 
+**Delta (Δ)** (p. G‑2). "The Greek symbol “Δ” means a change in something. ΔCG means a change in the center of gravity location."
+In this package, `findCgShift` gives ΔCG when weight is shifted with the total weight unchanged, and `findWeightToShift`, `findShiftDistance` and `findTotalWeightFromShift` solve the same equation for the other three values. Distances and changes are positive aft. `findPercentMacShift` gives ΔCG in percent MAC, and `findCgAfterWeightChange` gives the weight and CG after weight is added or removed.
+
 **Butt (or buttock) line zero** (p. G‑2). "A line through the symmetrical center of an aircraft from nose to tail. It serves as the datum for measuring the arms used to determine the lateral CG. Lateral moments that cause the aircraft to rotate clockwise are positive (+), and those that cause it to rotate counterclockwise are negative (–)."
 
 **Lateral offset moment** (p. G‑3). "The moment, in pound inches, of a force that tends to rotate a helicopter about its longitudinal axis. The lateral offset moment is the product of the weight of the object and its distance from butt line zero. Lateral offset moments that tend to rotate the aircraft clockwise are positive, and those that tend to rotate it counterclockwise are negative."
