@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { reductionFactorSchema } from '@/schemas/reduction-factor.js';
+
 /** A row of a fuel moment table: the full moment of a usable fuel weight. */
 export const fuelMomentRowSchema = z.strictObject({
   weight: z.number().nonnegative(),
@@ -18,3 +20,10 @@ export const fuelMomentTableSchema = z
     rows.every(({ weight, moment }) => weight !== 0 || moment === 0),
   );
 export type FuelMomentTable = z.infer<typeof fuelMomentTableSchema>;
+
+/** A fuel moment table printed as moment indexes: each row's moment is divided by `reductionFactor`. */
+export const fuelMomentIndexTableSchema = z.strictObject({
+  reductionFactor: reductionFactorSchema,
+  rows: fuelMomentTableSchema,
+});
+export type FuelMomentIndexTable = z.infer<typeof fuelMomentIndexTableSchema>;

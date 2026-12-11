@@ -29,6 +29,7 @@ export * from '@/fuel.js';
 export * from '@/fuel-density.js';
 export * from '@/oil-density.js';
 export * from '@/unit-conversion.js';
+export * from '@/moment-index.js';
 export * from '@/fuel-plan.js';
 export * from '@/loading-phases.js';
 export * from '@/loading-breakdown.js';

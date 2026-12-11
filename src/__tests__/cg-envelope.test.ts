@@ -661,6 +661,88 @@ describe('findMomentEnvelope', () => {
     expect(() => findMomentEnvelope(exact, -1)).toThrow(RangeError);
     expect(() => findMomentEnvelope(exact, Number.NaN)).toThrow(RangeError);
   });
+
+  it('gives Fig. 5-1’s envelope in moment/1,000, as Figs. 5-7 and 5-8 do', () => {
+    const points = findMomentEnvelope(fig51, 1874, 1000);
+
+    expect(points.map(({ weight }) => weight)).toEqual([
+      1874, 2250, 3100, 3100, 2250, 1874,
+    ]);
+    const moments = [61.842, 74.25, 126.79, 142.6, 103.5, 86.204];
+    points.forEach(({ moment }, index) => {
+      expect(moment).toBeCloseTo(moments[index] ?? Number.NaN, 10);
+    });
+    expect(points[2]?.control?.weight).toBe(2675);
+    expect(points[2]?.control?.moment).toBeCloseTo(97.1625, 10);
+
+    // Fig. 5-7's loading, 3,027 lb at 131.8, lies between the edges there:
+    // the forward limit is 33.0 + 7.9 × 777 ÷ 850 and the aft limit 46.0.
+    const forward = (3027 * (33 + (7.9 * 777) / 850)) / 1000;
+    expect(131.8).toBeGreaterThan(forward);
+    expect(131.8).toBeLessThan((3027 * 46) / 1000);
+  });
+
+  it('gives Fig. 6-10’s envelope in moment/100, around Fig. 6-6’s loadings', () => {
+    const points = findMomentEnvelope(fig610, undefined, 100);
+    const moments = [3464.5, 4313.4, 4582.5, 3818.75];
+    points.forEach(({ moment }, index) => {
+      expect(moment).toBeCloseTo(moments[index] ?? Number.NaN, 10);
+    });
+
+    // Takeoff 3,781 lb at 4,296 and landing 3,571 lb at 4,050 (p. 6-3).
+    for (const [weight, momentIndex] of [
+      [3781, 4296],
+      [3571, 4050],
+    ] as const) {
+      const limits = findCgLimits(fig610, weight);
+      if (limits === undefined) {
+        throw new Error(`no limits at ${weight}`);
+      }
+      expect(momentIndex).toBeGreaterThan((weight * limits.forwardArm) / 100);
+      expect(momentIndex).toBeLessThan((weight * limits.aftArm) / 100);
+    }
+  });
+
+  it.each([100, 1000] as const)(
+    'divides every corner and control point by %s',
+    (factor) => {
+      for (const envelope of [fig51, fig610, sr20, exact]) {
+        const full = findMomentEnvelope(envelope, 1500);
+        const divided = findMomentEnvelope(envelope, 1500, factor);
+
+        expect(divided).toEqual(
+          full.map(({ weight, moment, control }) => ({
+            weight,
+            moment: moment / factor,
+            ...(control === undefined
+              ? {}
+              : {
+                  control: {
+                    weight: control.weight,
+                    moment: control.moment / factor,
+                  },
+                }),
+          })),
+        );
+      }
+    },
+  );
+
+  it('gives full moments with a factor of 1', () => {
+    expect(findMomentEnvelope(sr20, 1500, 1)).toEqual(
+      findMomentEnvelope(sr20, 1500),
+    );
+  });
+
+  it('keeps a moment-mode envelope straight when divided', () => {
+    const envelope = convertMomentLimitsToArms(fig610Moments(100));
+
+    expect(
+      findMomentEnvelope(envelope, undefined, 100).every(
+        ({ control }) => control === undefined,
+      ),
+    ).toBe(true);
+  });
 });
 
 describe('findMomentEnvelopes', () => {
@@ -696,6 +778,16 @@ describe('findMomentEnvelopes', () => {
           { weight: 2500, moment: 2500 * 42 },
           { weight: 1874, moment: 1874 * 42 },
         ],
+      },
+    ]);
+  });
+
+  it('divides every envelope by the reduction factor', () => {
+    expect(findMomentEnvelopes(profile, 1000)).toEqual([
+      { category: 'normal', points: findMomentEnvelope(fig51, 1874, 1000) },
+      {
+        category: 'utility',
+        points: findMomentEnvelope(profile.cgEnvelopes[1] ?? fig51, 1874, 1000),
       },
     ]);
   });

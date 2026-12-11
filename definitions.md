@@ -28,9 +28,10 @@ In this package, a moment is converted to other units by both the weight and the
 
 **Reduction factor** (p. G‑4). "A number, usually 100 or 1,000, by which a moment is divided to produce a smaller number that is less likely to cause mathematical errors when computing the center of gravity."
 
-In this package, `ReductionFactor` (`reductionFactorSchema`) is 1, 100 or 1,000, where 1 is a full moment. An `envelopeOutOfReach` problem names the factor when the envelope's arms read as moments divided by it, and `CgMomentLimits` takes the factor its moments are printed with.
+In this package, `ReductionFactor` (`reductionFactorSchema`) is 1, 100 or 1,000, where 1 is a full moment. An `envelopeOutOfReach` problem names the factor when the envelope's arms read as moments divided by it, `CgMomentLimits` and `FuelMomentIndexTable` take the factor their moments are printed with, and `findMomentEnvelope` and `findMomentEnvelopes` divide their moments by the factor passed to them.
 
 **Moment index** (p. G‑4). "The moment (weight times arm) divided by a reduction factor."
+In this package, `findMomentIndex` divides a full moment by a `ReductionFactor` and `findMomentFromIndex` multiplies it back. `findArmFromMomentIndex` gives the CG of a weight and its moment index: the index times the factor, divided by the weight. `convertMomentIndexTable` turns a fuel table printed as moment indexes into a `FuelMomentTable` of full moments. Inside the package every moment is full.
 
 **Center of gravity (CG)** (GAMA, p. G‑2). "The point at which an airplane would balance if suspended. Its distance from the reference datum is determined by dividing the total moment by the total weight of the airplane. It is the mass center of the aircraft, or the theoretical point at which the entire weight of the aircraft is assumed to be concentrated. It may be expressed in percent of MAC (mean aerodynamic cord [sic]) or in inches from the reference datum."
 

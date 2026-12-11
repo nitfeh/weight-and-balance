@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  type FuelMomentIndexTable,
   type FuelMomentTable,
+  fuelMomentIndexTableSchema,
   fuelMomentTableSchema,
 } from '@/weight-and-balance.js';
 
@@ -46,5 +48,45 @@ describe('fuelMomentTableSchema', () => {
     ['a misspelled key', [...table, { weight: 10_000, momnet: 9_947_000 }]],
   ])('rejects %s', (_, rows) => {
     expect(fuelMomentTableSchema.safeParse(rows).success).toBe(false);
+  });
+});
+
+// FAA-H-8083-1B, Fig. 6-9 (p. 6-5): the first rows of the usable fuel table,
+// moment/100. The zero row is ours.
+const indexTable: FuelMomentIndexTable = {
+  reductionFactor: 100,
+  rows: [
+    { weight: 0, moment: 0 },
+    { weight: 60, moment: 70 },
+    { weight: 120, moment: 140 },
+  ],
+};
+
+describe('fuelMomentIndexTableSchema', () => {
+  it.each([
+    ['a table divided by 100', indexTable],
+    ['a table divided by 1,000', { ...indexTable, reductionFactor: 1000 }],
+    ['full moments', { ...indexTable, reductionFactor: 1 }],
+  ])('accepts %s', (_, input) => {
+    expect(fuelMomentIndexTableSchema.parse(input)).toEqual(input);
+  });
+
+  it.each([
+    ['no reduction factor', { rows: indexTable.rows }],
+    ['a factor of 10', { ...indexTable, reductionFactor: 10 }],
+    ['a misspelled key', { ...indexTable, reductionFacter: 100 }],
+    ['one row', { ...indexTable, rows: [{ weight: 60, moment: 70 }] }],
+    [
+      'a moment at zero weight',
+      {
+        ...indexTable,
+        rows: [
+          { weight: 0, moment: 1 },
+          { weight: 60, moment: 70 },
+        ],
+      },
+    ],
+  ])('rejects %s', (_, input) => {
+    expect(fuelMomentIndexTableSchema.safeParse(input).success).toBe(false);
   });
 });

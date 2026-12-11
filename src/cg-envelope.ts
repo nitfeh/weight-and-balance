@@ -1,4 +1,5 @@
 import { assertAmount } from '@/assertions.js';
+import { findMomentIndex } from '@/moment-index.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type {
   CgEnvelope,
@@ -7,6 +8,7 @@ import type {
   CgMomentLimits,
   MomentLimitPoint,
 } from '@/schemas/cg-envelope.js';
+import type { ReductionFactor } from '@/schemas/reduction-factor.js';
 
 /** The forward and aft CG limits at one weight. */
 export interface CgLimits {
@@ -236,15 +238,19 @@ export interface MomentEnvelope {
   points: MomentEnvelopeCorner[];
 }
 
-/** Returns an envelope's corners as weight and moment, in the order and down to the floor of findEnvelopePolygon. A limit line that is straight in arm and slopes curves in moment, so each such edge carries the control point that makes it a quadratic Bézier curve, which is exact. A line straight in moment has no curved edges. */
+/** Returns an envelope's corners as weight and moment, in the order and down to the floor of findEnvelopePolygon. A limit line that is straight in arm and slopes curves in moment, so each such edge carries the control point that makes it a quadratic Bézier curve, which is exact. A line straight in moment has no curved edges. Moments are divided by `reductionFactor`, 1 when it is left out. */
 export function findMomentEnvelope(
   envelope: CgEnvelope,
   floorWeight?: number,
+  reductionFactor: ReductionFactor = 1,
 ): MomentEnvelopeCorner[] {
   const polygon = findEnvelopePolygon(envelope, floorWeight);
 
   return polygon.map(({ weight, arm }, index) => {
-    const corner: MomentEnvelopeCorner = { weight, moment: weight * arm };
+    const corner: MomentEnvelopeCorner = {
+      weight,
+      moment: findMomentIndex(weight * arm, reductionFactor),
+    };
     const previous = polygon[index - 1];
     if (
       envelope.interpolation !== 'moment' &&
@@ -254,20 +260,28 @@ export function findMomentEnvelope(
     ) {
       corner.control = {
         weight: (previous.weight + weight) / 2,
-        moment: (previous.weight * arm + weight * previous.arm) / 2,
+        moment: findMomentIndex(
+          (previous.weight * arm + weight * previous.arm) / 2,
+          reductionFactor,
+        ),
       };
     }
     return corner;
   });
 }
 
-/** Returns each envelope's moment envelope in profile order, down to basic empty weight. */
+/** Returns each envelope's moment envelope in profile order, down to basic empty weight, with moments divided by `reductionFactor`, 1 when it is left out. */
 export function findMomentEnvelopes(
   profile: AircraftProfile,
+  reductionFactor: ReductionFactor = 1,
 ): MomentEnvelope[] {
   return profile.cgEnvelopes.map((envelope) => ({
     category: envelope.category,
-    points: findMomentEnvelope(envelope, profile.basicEmptyWeight),
+    points: findMomentEnvelope(
+      envelope,
+      profile.basicEmptyWeight,
+      reductionFactor,
+    ),
   }));
 }
 
