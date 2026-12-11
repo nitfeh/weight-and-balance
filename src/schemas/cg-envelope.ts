@@ -63,3 +63,18 @@ export const cgMomentLimitsSchema = z.strictObject({
   reductionFactor: reductionFactorSchema.optional(),
 });
 export type CgMomentLimits = z.infer<typeof cgMomentLimitsSchema>;
+
+/** A point on a CG limit line given as the limiting CG in percent MAC at a weight. */
+export const percentMacLimitPointSchema = z.strictObject({
+  weight: weightSchema,
+  percentMac: z.number(),
+});
+export type PercentMacLimitPoint = z.infer<typeof percentMacLimitPointSchema>;
+
+/** CG limits for one category given in percent MAC, with a straight line between neighbouring points. */
+export const cgPercentMacLimitsSchema = z.strictObject({
+  category: envelopeCategorySchema,
+  forwardLimits: makeLimitLineSchema(percentMacLimitPointSchema),
+  aftLimits: makeLimitLineSchema(percentMacLimitPointSchema),
+});
+export type CgPercentMacLimits = z.infer<typeof cgPercentMacLimitsSchema>;

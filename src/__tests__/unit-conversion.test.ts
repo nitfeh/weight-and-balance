@@ -20,6 +20,7 @@ import {
   findCgLimits,
   findFuelProblems,
   findLoadingPhases,
+  findPercentMac,
   findProfileProblems,
   findViolations,
   fuelDensityPresets,
@@ -187,6 +188,7 @@ const everyPart: AircraftProfile = {
       aftLimits: [{ weight: 2200, arm: 40.5 }],
     },
   ],
+  meanAerodynamicChord: { leadingEdgeArm: 20.1, length: 61.6 },
   combinedLimits: [
     { id: 'baggage', stationIds: ['baggageA', 'baggageB'], maxWeight: 160 },
   ],
@@ -316,6 +318,7 @@ describe('convertProfile', () => {
           aftLimits: [{ weight: 2200, arm: l(40.5) }],
         },
       ],
+      meanAerodynamicChord: { leadingEdgeArm: l(20.1), length: l(61.6) },
       optionalEquipment: [
         { id: 'radio', weight: 2.42, arm: l(-79.65), inBasicEmptyWeight: true },
       ],
@@ -353,6 +356,7 @@ describe('convertProfile', () => {
       oilInEmptyWeight: _oil,
       maxZeroFuelWeight: _zeroFuel,
       burnSequence: _sequence,
+      meanAerodynamicChord: _mac,
       combinedLimits: _limits,
       optionalEquipment: _equipment,
       ...bare
@@ -390,6 +394,19 @@ describe('convertProfile', () => {
     expect(findCgLimits(converted, 2000 * lb)?.forwardArm).toBeCloseTo(
       (findCgLimits(normal, 2000)?.forwardArm ?? 0) * 25.4,
       9,
+    );
+  });
+
+  it('keeps a CG at the same percent MAC', () => {
+    // FAA-H-8083-1B, Figs. 6-2 and 6-3: CG 42.47 with LEMAC 20.1 and MAC 61.6.
+    const converted = convertProfile(everyPart, kgMm).meanAerodynamicChord;
+    if (everyPart.meanAerodynamicChord === undefined || !converted) {
+      throw new Error('no mean aerodynamic chord');
+    }
+
+    expect(findPercentMac(42.47 * 25.4, converted)).toBeCloseTo(
+      findPercentMac(42.47, everyPart.meanAerodynamicChord),
+      10,
     );
   });
 

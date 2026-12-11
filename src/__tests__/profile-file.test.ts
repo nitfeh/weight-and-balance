@@ -229,6 +229,24 @@ describe('findProfileFileProblems', () => {
     expect(findProfileFileProblems(file)).toEqual([uncited('emptyWeight')]);
   });
 
+  it('finds an uncited mean aerodynamic chord', () => {
+    // Ours: A-675 given FAA Fig. 7-6's LEMAC and MAC.
+    const profile: AircraftProfile = {
+      ...a675,
+      meanAerodynamicChord: { leadingEdgeArm: 25.98, length: 58 },
+    };
+    const file: ProfileFile = { ...a675File, profile };
+    expect(findProfileFileProblems(file)).toEqual([
+      uncited('meanAerodynamicChord'),
+    ]);
+
+    const cited: ProfileFile = {
+      ...file,
+      sources: [...file.sources, { ...tcds, covers: ['meanAerodynamicChord'] }],
+    };
+    expect(findProfileFileProblems(cited)).toEqual([]);
+  });
+
   it('finds uncited combined limits and optional equipment', () => {
     // TCDS A-675, p. 4: Item 106(a), an oil filter, 4 lb at -19. The 400 lb
     // cabin limit across the seats and baggage is ours.

@@ -163,10 +163,12 @@ In this package, a profile's optional `aircraftCategory` is the first sense, one
 **Mean aerodynamic chord (MAC)** (p. G‑4). "The average distance from the leading edge to the trailing edge of the wing."
 
 **LEMAC** (p. G‑3). "Leading edge of the mean aerodynamic chord. A reference point for measurements, and specified in inches from the datum to allow computations to relate percent MAC to the datum."
+In this package, a profile's optional `meanAerodynamicChord` gives LEMAC as `leadingEdgeArm`, an arm in the profile's length unit, with the chord's `length`.
 
 **TEMAC** (p. G‑5). "Trailing edge of the mean aerodynamic chord."
 
 **Percent MAC** (p. G‑4). "The distance in inches of the CG from LEMAC divided by the MAC. It is a good standard for CG location in airplanes because it permits a standard weight and balance program for different types of airplanes."
+In this package, `findPercentMac` and `findArmFromPercentMac` convert an arm to percent MAC and back, `convertPercentMacLimitsToArms` turns CG limits given in percent MAC into an envelope of arms, and `findPercentMacEnvelope` and `findPercentMacEnvelopes` give envelopes' corners in percent MAC for drawing.
 
 ## Ballast
 

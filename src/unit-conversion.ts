@@ -102,6 +102,7 @@ export function convertProfile(
     emptyWeightCgRange,
     maxZeroFuelWeight,
     burnSequence,
+    meanAerodynamicChord,
     combinedLimits,
     optionalEquipment,
   } = profile;
@@ -136,6 +137,12 @@ export function convertProfile(
       forwardLimits: envelope.forwardLimits.map(point),
       aftLimits: envelope.aftLimits.map(point),
     })),
+    ...(meanAerodynamicChord && {
+      meanAerodynamicChord: {
+        leadingEdgeArm: length(meanAerodynamicChord.leadingEdgeArm),
+        length: length(meanAerodynamicChord.length),
+      },
+    }),
     ...(combinedLimits && {
       combinedLimits: combinedLimits.map((limit) => ({
         ...limit,

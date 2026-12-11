@@ -48,6 +48,7 @@ describe('sourceCitationSchema', () => {
         'combinedLimits',
         'fuelTanks',
         'cgEnvelopes',
+        'meanAerodynamicChord',
         'optionalEquipment',
       ],
     };

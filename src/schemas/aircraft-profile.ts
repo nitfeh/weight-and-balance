@@ -6,6 +6,7 @@ import { cgEnvelopeSchema } from '@/schemas/cg-envelope.js';
 import { combinedLimitSchema } from '@/schemas/combined-limit.js';
 import { emptyWeightCgRangeSchema } from '@/schemas/empty-weight-cg-range.js';
 import { fuelTankSchema } from '@/schemas/fuel-tank.js';
+import { meanAerodynamicChordSchema } from '@/schemas/mean-aerodynamic-chord.js';
 import { optionalEquipmentSchema } from '@/schemas/optional-equipment.js';
 import { stationSchema } from '@/schemas/station.js';
 import { lengthUnitSchema, weightUnitSchema } from '@/schemas/units.js';
@@ -32,6 +33,7 @@ export const aircraftProfileSchema = z.strictObject({
   fuelTanks: z.array(fuelTankSchema),
   burnSequence: burnSequenceSchema.optional(),
   cgEnvelopes: z.array(cgEnvelopeSchema).min(1),
+  meanAerodynamicChord: meanAerodynamicChordSchema.optional(),
   combinedLimits: z.array(combinedLimitSchema).optional(),
   optionalEquipment: z.array(optionalEquipmentSchema).optional(),
 });

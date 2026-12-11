@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   type CgEnvelope,
   type CgMomentLimits,
+  type CgPercentMacLimits,
   cgEnvelopeSchema,
   cgMomentLimitsSchema,
+  cgPercentMacLimitsSchema,
   standardEnvelopeCategorySchema,
 } from '@/weight-and-balance.js';
 
@@ -133,6 +135,59 @@ describe('cgMomentLimitsSchema', () => {
   ])('rejects %s', (_, change) => {
     const limits = { ...ffMoments, ...change };
     expect(cgMomentLimitsSchema.safeParse(limits).success).toBe(false);
+  });
+});
+
+// Ours: FAA-H-8083-1B, Fig. 7-6's limits (p. 7-6) in percent MAC, with
+// LEMAC 25.98 and MAC 58.00.
+const fig76PercentMac: CgPercentMacLimits = {
+  category: 'normal',
+  forwardLimits: [
+    { weight: 3100, percentMac: (14.92 * 100) / 58 },
+    { weight: 2250, percentMac: (7.02 * 100) / 58 },
+  ],
+  aftLimits: [
+    { weight: 3100, percentMac: (20.02 * 100) / 58 },
+    { weight: 2250, percentMac: (20.02 * 100) / 58 },
+  ],
+};
+
+describe('cgPercentMacLimitsSchema', () => {
+  it('accepts percent MAC limits', () => {
+    expect(cgPercentMacLimitsSchema.parse(fig76PercentMac)).toEqual(
+      fig76PercentMac,
+    );
+  });
+
+  it('accepts a negative percent MAC and one above 100', () => {
+    const limits = {
+      ...fig76PercentMac,
+      forwardLimits: [{ weight: 3100, percentMac: -2 }],
+      aftLimits: [{ weight: 3100, percentMac: 104 }],
+    };
+    expect(cgPercentMacLimitsSchema.parse(limits)).toEqual(limits);
+  });
+
+  it.each([
+    ['no aft points', { aftLimits: [] }],
+    [
+      'a weight listed twice on a line',
+      {
+        forwardLimits: [
+          { weight: 3100, percentMac: 25 },
+          { weight: 3100, percentMac: 26 },
+        ],
+      },
+    ],
+    ['a zero weight', { forwardLimits: [{ weight: 0, percentMac: 25 }] }],
+    [
+      'an arm for a percentage',
+      { forwardLimits: [{ weight: 3100, arm: 40.9 }] },
+    ],
+    ['an interpolation', { interpolation: 'arm' }],
+  ])('rejects %s', (_, change) => {
+    const limits = { ...fig76PercentMac, ...change };
+    expect(cgPercentMacLimitsSchema.safeParse(limits).success).toBe(false);
   });
 });
 

@@ -128,6 +128,15 @@ describe('aircraftProfileSchema', () => {
     },
   );
 
+  it('accepts a profile with a mean aerodynamic chord', () => {
+    // FAA-H-8083-1B, Fig. 7-6 (p. 7-6): datum to LEMAC 25.98, MAC 58.00.
+    const profile: AircraftProfile = {
+      ...c172s,
+      meanAerodynamicChord: { leadingEdgeArm: 25.98, length: 58 },
+    };
+    expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+  });
+
   it('accepts a profile with an aircraft category', () => {
     const profile: AircraftProfile = { ...c172s, aircraftCategory: 'airplane' };
     expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
