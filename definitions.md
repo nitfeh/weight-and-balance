@@ -16,7 +16,7 @@ This package says "weight" throughout. ICAO calls the same thing "mass".
 In this package: `arm`, `basicEmptyArm`.
 
 **Station** (GAMA, p. G‑5). "A location along the airplane fuselage usually given in terms of distance from the reference datum."
-In this package, a `Station` is a place a load goes: a seat, a row of seats, a cargo area or an aircraft item, each at an arm. A seat, cargo area or aircraft item with a `fixedWeight` has that weight on board on every flight and takes no load. Each station's `id` is its own: two stations with one id are a profile problem, and so is a combined limit naming an id no station has.
+In this package, a `Station` is a place a load goes: a seat, a row of seats, a cargo area or an aircraft item, each at an arm. A seat, cargo area or aircraft item with a `fixedWeight` has that weight on board on every flight and takes no load. Each station's `id` is its own: two stations with one id are a profile problem, and so is a combined limit naming an id no station has. `findLoadingBreakdown` gives every station's weight, arm and moment for a loading, and every tank's fuel at ramp, takeoff and landing.
 
 **Structural station** (p. G‑5). "A location in the aircraft, such as a bulkhead, that is identified by a number designating its distance in inches or percent MAC from the datum. The datum is, therefore, identified as station zero. The stations and arms are identical. An item located at station +50 would have an arm of 50 inches."
 
@@ -52,7 +52,7 @@ In this package, a profile's `oilInEmptyWeight` says which: `full` or `undrainab
 In this package: `basicEmptyWeight`. `findEmptyWeight` returns the empty weight with a chosen set of optional equipment installed.
 
 **Equipment list** (p. G‑3). "A list of items approved by the FAA for installation in a particular aircraft. The list includes the name, part number, weight, and arm of the component. Installation or removal of an item in the equipment list is considered to be a minor alteration."
-In this package: `optionalEquipment`, each item with a weight, an arm and whether basic empty weight includes it. A source citation for the list is `equipmentList`.
+In this package: `optionalEquipment`, each item with a weight, an arm and whether basic empty weight includes it. A source citation for the list is `equipmentList`. `findLoadingBreakdown` gives each item installed or removed against basic empty weight, a removed one with a negative weight and moment.
 
 **Basic operating weight (BOW)** (p. G‑2). "The empty weight of the aircraft plus the weight of the required crew, their baggage, and other standard items, such as meals and potable water."
 In this package: basic empty weight plus every station's `fixedWeight`. `findBasicOperatingWeight` returns it with a chosen set of optional equipment installed.
@@ -122,6 +122,7 @@ In this package, a `CgEnvelope` gives `forwardLimits` and `aftLimits`, each a li
 In this package: each of the profile's `cgEnvelopes`. A point on a limit is within; a weight above the envelope's highest weight is outside. `checkLoadingPhases` checks zero fuel, ramp, takeoff and landing against every envelope, and a ramp weight above an envelope is checked against the limits at its highest weight. `findEnvelopePolygon` gives an envelope's corners for drawing, cut at its highest weight and held straight down to a floor weight; `findEnvelopePolygons` gives every envelope's, down to basic empty weight.
 
 **CG moment envelope** (p. G‑2). "An enclosed area on a graph of the airplane loaded weight and loaded moment. If lines drawn from the weight and loaded moment cross within this envelope, the airplane is properly loaded."
+In this package, `findMomentEnvelope` gives an envelope's corners as weight and moment, in the same order and down to the same floor as `findEnvelopePolygon`, and `findMomentEnvelopes` gives every envelope's, down to basic empty weight. A limit line that slopes in arm curves in moment, so each such edge carries a `control` point: the edge is the quadratic Bézier curve through it, which matches the limit exactly.
 
 **Empty weight center of gravity (EWCG)** (p. G‑3). "This is the center of gravity of the aircraft in the empty condition, containing only the items specified in the aircraft empty weight. This CG is an essential part of the weight and balance record of the aircraft."
 

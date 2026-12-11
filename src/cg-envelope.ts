@@ -158,6 +158,57 @@ export function findEnvelopePolygons(
   }));
 }
 
+/** A point on a weight-against-moment chart. */
+export interface MomentPoint {
+  weight: number;
+  moment: number;
+}
+
+/** A corner of a moment envelope. `control` is the quadratic Bézier control point of the edge from the previous corner, present when that edge curves. */
+export interface MomentEnvelopeCorner extends MomentPoint {
+  control?: MomentPoint;
+}
+
+/** One envelope's moment envelope, named by its category. */
+export interface MomentEnvelope {
+  category: string;
+  points: MomentEnvelopeCorner[];
+}
+
+/** Returns an envelope's corners as weight and moment, in the order and down to the floor of findEnvelopePolygon. A limit line that slopes in arm curves in moment, so each such edge carries the control point that makes it a quadratic Bézier curve, which is exact. */
+export function findMomentEnvelope(
+  envelope: CgEnvelope,
+  floorWeight?: number,
+): MomentEnvelopeCorner[] {
+  const polygon = findEnvelopePolygon(envelope, floorWeight);
+
+  return polygon.map(({ weight, arm }, index) => {
+    const corner: MomentEnvelopeCorner = { weight, moment: weight * arm };
+    const previous = polygon[index - 1];
+    if (
+      previous !== undefined &&
+      previous.weight !== weight &&
+      previous.arm !== arm
+    ) {
+      corner.control = {
+        weight: (previous.weight + weight) / 2,
+        moment: (previous.weight * arm + weight * previous.arm) / 2,
+      };
+    }
+    return corner;
+  });
+}
+
+/** Returns each envelope's moment envelope in profile order, down to basic empty weight. */
+export function findMomentEnvelopes(
+  profile: AircraftProfile,
+): MomentEnvelope[] {
+  return profile.cgEnvelopes.map((envelope) => ({
+    category: envelope.category,
+    points: findMomentEnvelope(envelope, profile.basicEmptyWeight),
+  }));
+}
+
 function findPolygonSide(
   points: readonly CgLimitPoint[],
   bottom: number,

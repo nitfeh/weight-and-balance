@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type AircraftProfile,
   type CgEnvelope,
+  type MomentEnvelopeCorner,
   checkCgEnvelope,
   checkCgEnvelopes,
   findCgLimits,
@@ -11,6 +12,8 @@ import {
   findEnvelopePolygon,
   findEnvelopePolygons,
   findEnvelopeStatus,
+  findMomentEnvelope,
+  findMomentEnvelopes,
 } from '@/weight-and-balance.js';
 
 // FAA-H-8083-1B, Fig. 5-1 (p. 5-2): CG range (+40.9) to (+46.0) at 3,100 lb,
@@ -481,6 +484,214 @@ describe('findEnvelopePolygons', () => {
           { weight: 2500, arm: 35 },
           { weight: 2500, arm: 42 },
           { weight: 1874, arm: 42 },
+        ],
+      },
+    ]);
+  });
+});
+
+// FAA-H-8083-1B, Fig. 6-10 (p. 6-6): forward 110.6 and aft 117.5 at 3,900 lb,
+// forward 106.6 and aft 117.5 at 3,250 lb or less.
+const fig610: CgEnvelope = {
+  category: 'normal',
+  forwardLimits: [
+    { weight: 3250, arm: 106.6 },
+    { weight: 3900, arm: 110.6 },
+  ],
+  aftLimits: [
+    { weight: 3250, arm: 117.5 },
+    { weight: 3900, arm: 117.5 },
+  ],
+};
+
+// The point at t on the edge from one corner to the next: a quadratic Bézier
+// through the corner's control, or a straight line without one.
+function findEdgePoint(
+  from: MomentEnvelopeCorner,
+  to: MomentEnvelopeCorner,
+  t: number,
+): { weight: number; moment: number } {
+  const control = to.control ?? {
+    weight: (from.weight + to.weight) / 2,
+    moment: (from.moment + to.moment) / 2,
+  };
+  const along = (a: number, c: number, b: number): number =>
+    (1 - t) ** 2 * a + 2 * t * (1 - t) * c + t ** 2 * b;
+  return {
+    weight: along(from.weight, control.weight, to.weight),
+    moment: along(from.moment, control.moment, to.moment),
+  };
+}
+
+describe('findMomentEnvelope', () => {
+  it('gives FAA Fig. 6-10’s envelope as weight and moment', () => {
+    const points = findMomentEnvelope(fig610);
+
+    expect(points).toEqual([
+      { weight: 3250, moment: 3250 * 106.6 },
+      {
+        weight: 3900,
+        moment: 3900 * 110.6,
+        control: { weight: 3575, moment: (3250 * 110.6 + 3900 * 106.6) / 2 },
+      },
+      { weight: 3900, moment: 3900 * 117.5 },
+      { weight: 3250, moment: 3250 * 117.5 },
+    ]);
+    expect(points[0]?.moment).toBeCloseTo(346450, 8);
+    expect(points[1]?.moment).toBeCloseTo(431340, 8);
+    expect(points[1]?.control?.moment).toBeCloseTo(387595, 8);
+    expect(points[2]?.moment).toBeCloseTo(458250, 8);
+    expect(points[3]?.moment).toBeCloseTo(381875, 8);
+  });
+
+  it('curves Fig. 6-10’s forward edge through the limit, not the chord', () => {
+    const [from, to] = findMomentEnvelope(fig610);
+    if (from === undefined || to === undefined) {
+      throw new Error('missing corners');
+    }
+    const middle = findEdgePoint(from, to, 0.5);
+
+    // At 3,575 lb the forward limit is 108.6, so the moment is 388,245. A
+    // straight chord would put it at 388,895.
+    expect(middle.weight).toBe(3575);
+    expect(middle.moment).toBeCloseTo(388245, 8);
+  });
+
+  it('holds Fig. 6-10’s lines down to a floor', () => {
+    // The chart's weight axis starts at 2,400 lb.
+    expect(findMomentEnvelope(fig610, 2400)).toEqual([
+      { weight: 2400, moment: 2400 * 106.6 },
+      { weight: 3250, moment: 3250 * 106.6 },
+      {
+        weight: 3900,
+        moment: 3900 * 110.6,
+        control: { weight: 3575, moment: (3250 * 110.6 + 3900 * 106.6) / 2 },
+      },
+      { weight: 3900, moment: 3900 * 117.5 },
+      { weight: 3250, moment: 3250 * 117.5 },
+      { weight: 2400, moment: 2400 * 117.5 },
+    ]);
+  });
+
+  it('gives Fig. 5-1’s envelope down to its basic empty weight', () => {
+    const points = findMomentEnvelope(fig51, 1874);
+
+    expect(points.map(({ weight }) => weight)).toEqual([
+      1874, 2250, 3100, 3100, 2250, 1874,
+    ]);
+    const moments = [61842, 74250, 126790, 142600, 103500, 86204];
+    points.forEach(({ moment }, index) => {
+      expect(moment).toBeCloseTo(moments[index] ?? Number.NaN, 8);
+    });
+    expect(points[2]?.control?.weight).toBe(2675);
+    expect(points[2]?.control?.moment).toBeCloseTo(97162.5, 8);
+    expect(points.filter(({ control }) => control !== undefined)).toHaveLength(
+      1,
+    );
+  });
+
+  it('puts every edge on the limits the checks use', () => {
+    for (const envelope of [fig51, fig610, sr20, exact]) {
+      const points = findMomentEnvelope(envelope, 1500);
+      const edges = points.map((to, index) => ({
+        from: points.at(index - 1),
+        to,
+      }));
+
+      for (const { from, to } of edges) {
+        if (from === undefined || from.weight === to.weight) {
+          continue;
+        }
+        for (let step = 0; step <= 10; step += 1) {
+          const { weight, moment } = findEdgePoint(from, to, step / 10);
+          const limits = findCgLimits(envelope, weight);
+          if (limits === undefined) {
+            throw new Error(`no limits at ${weight}`);
+          }
+          const isForward = to.weight > from.weight;
+          const arm = isForward ? limits.forwardArm : limits.aftArm;
+          expect(moment).toBeCloseTo(weight * arm, 6);
+        }
+      }
+    }
+  });
+
+  it('draws constant-arm envelopes with straight edges only', () => {
+    // FF §2.5.3.2 (p. 30): forward 78.3 in, aft 108.5 in, 3,200 lb maximum,
+    // 1,785.2 lb basic empty weight.
+    const envelope: CgEnvelope = {
+      category: 'normal',
+      forwardLimits: [{ weight: 3200, arm: 78.3 }],
+      aftLimits: [{ weight: 3200, arm: 108.5 }],
+    };
+
+    expect(findMomentEnvelope(envelope, 1785.2)).toEqual([
+      { weight: 1785.2, moment: 1785.2 * 78.3 },
+      { weight: 3200, moment: 3200 * 78.3 },
+      { weight: 3200, moment: 3200 * 108.5 },
+      { weight: 1785.2, moment: 1785.2 * 108.5 },
+    ]);
+  });
+
+  it('curves an edge cut at the envelope’s maximum weight', () => {
+    const envelope: CgEnvelope = {
+      ...exact,
+      aftLimits: [
+        { weight: 1500, arm: 92.5 },
+        { weight: 2000, arm: 92.5 },
+      ],
+    };
+
+    expect(findMomentEnvelope(envelope)).toEqual([
+      { weight: 1500, moment: 120000 },
+      {
+        weight: 2000,
+        moment: 170000,
+        control: { weight: 1750, moment: 143750 },
+      },
+      { weight: 2000, moment: 185000 },
+      { weight: 1500, moment: 138750 },
+    ]);
+  });
+
+  it('rejects a negative or non-finite floor', () => {
+    expect(() => findMomentEnvelope(exact, -1)).toThrow(RangeError);
+    expect(() => findMomentEnvelope(exact, Number.NaN)).toThrow(RangeError);
+  });
+});
+
+describe('findMomentEnvelopes', () => {
+  // Fig. 5-1's aircraft, with a utility envelope of our own.
+  const profile: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1874,
+    basicEmptyArm: 36.1,
+    maxRampWeight: 3100,
+    maxTakeoffWeight: 3100,
+    maxLandingWeight: 2950,
+    stations: [],
+    fuelTanks: [],
+    cgEnvelopes: [
+      fig51,
+      {
+        category: 'utility',
+        forwardLimits: [{ weight: 2500, arm: 35 }],
+        aftLimits: [{ weight: 2500, arm: 42 }],
+      },
+    ],
+  };
+
+  it('gives each envelope’s moment envelope down to basic empty weight, in profile order', () => {
+    expect(findMomentEnvelopes(profile)).toEqual([
+      { category: 'normal', points: findMomentEnvelope(fig51, 1874) },
+      {
+        category: 'utility',
+        points: [
+          { weight: 1874, moment: 1874 * 35 },
+          { weight: 2500, moment: 2500 * 35 },
+          { weight: 2500, moment: 2500 * 42 },
+          { weight: 1874, moment: 1874 * 42 },
         ],
       },
     ]);

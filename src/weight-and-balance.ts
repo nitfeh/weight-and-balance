@@ -30,6 +30,7 @@ export * from '@/oil-density.js';
 export * from '@/unit-conversion.js';
 export * from '@/fuel-plan.js';
 export * from '@/loading-phases.js';
+export * from '@/loading-breakdown.js';
 export * from '@/phase-checks.js';
 export * from '@/cg-path.js';
 export * from '@/station-checks.js';
