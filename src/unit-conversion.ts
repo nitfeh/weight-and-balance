@@ -1,0 +1,320 @@
+import { hasMomentTable } from '@/fuel.js';
+import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
+import type { BurnSequence } from '@/schemas/burn-sequence.js';
+import type { CgLimitPoint } from '@/schemas/cg-envelope.js';
+import type { FuelDensity } from '@/schemas/fuel-density.js';
+import type { FuelLoad } from '@/schemas/fuel-load.js';
+import type { FuelTank } from '@/schemas/fuel-tank.js';
+import type { Loading } from '@/schemas/loading.js';
+import type { OilDensity } from '@/schemas/oil-density.js';
+import type { ProfileFile } from '@/schemas/profile-file.js';
+import type { Station } from '@/schemas/station.js';
+import type {
+  LengthUnit,
+  ProfileUnits,
+  VolumeUnit,
+  WeightUnit,
+} from '@/schemas/units.js';
+
+// Exact equivalents from NIST Handbook 44 (2027), Appendix C: 1 pound is
+// 453.592 37 grams (p. C-27); 1 inch is 2.54 centimeters and 1 foot 0.3048
+// meter (p. C-21); 1 US gallon is 231 cubic inches (p. C-25), which is
+// 3.785 411 784 liters (p. C-16), and 1 liquid quart is 57.75 cubic inches
+// (p. C-26), a quarter of that.
+const kilogramsPer: Record<WeightUnit, number> = {
+  lb: 0.45359237,
+  kg: 1,
+};
+
+const millimetersPer: Record<LengthUnit, number> = {
+  in: 25.4,
+  ft: 304.8,
+  m: 1000,
+  cm: 10,
+  mm: 1,
+};
+
+const litersPer: Record<VolumeUnit, number> = {
+  usGallon: 3.785411784,
+  usQuart: 0.946352946,
+  liter: 1,
+};
+
+/** Returns a weight in another weight unit. Throws a RangeError when the weight isn't finite. */
+export function convertWeight(
+  weight: number,
+  fromUnit: WeightUnit,
+  toUnit: WeightUnit,
+): number {
+  return convertValue('Weight', weight, kilogramsPer, fromUnit, toUnit);
+}
+
+/** Returns a length, such as an arm, in another length unit. Throws a RangeError when the length isn't finite. */
+export function convertLength(
+  length: number,
+  fromUnit: LengthUnit,
+  toUnit: LengthUnit,
+): number {
+  return convertValue('Length', length, millimetersPer, fromUnit, toUnit);
+}
+
+/** Returns a volume in another volume unit. Throws a RangeError when the volume isn't finite. */
+export function convertVolume(
+  volume: number,
+  fromUnit: VolumeUnit,
+  toUnit: VolumeUnit,
+): number {
+  return convertValue('Volume', volume, litersPer, fromUnit, toUnit);
+}
+
+/** Returns a full moment in another weight and length unit. Throws a RangeError when the moment isn't finite. */
+export function convertMoment(
+  moment: number,
+  from: ProfileUnits,
+  to: ProfileUnits,
+): number {
+  return convertLength(
+    convertWeight(moment, from.weightUnit, to.weightUnit),
+    from.lengthUnit,
+    to.lengthUnit,
+  );
+}
+
+/** Returns the profile with every weight, arm and moment in `units`. */
+export function convertProfile(
+  profile: AircraftProfile,
+  units: ProfileUnits,
+): AircraftProfile {
+  const from: ProfileUnits = {
+    weightUnit: profile.weightUnit,
+    lengthUnit: profile.lengthUnit,
+  };
+  const weight = (value: number): number =>
+    convertWeight(value, from.weightUnit, units.weightUnit);
+  const length = (value: number): number =>
+    convertLength(value, from.lengthUnit, units.lengthUnit);
+  const point = (limit: CgLimitPoint): CgLimitPoint => ({
+    weight: weight(limit.weight),
+    arm: length(limit.arm),
+  });
+
+  const {
+    emptyWeightCgRange,
+    maxZeroFuelWeight,
+    burnSequence,
+    combinedLimits,
+    optionalEquipment,
+  } = profile;
+
+  return {
+    ...profile,
+    weightUnit: units.weightUnit,
+    lengthUnit: units.lengthUnit,
+    basicEmptyWeight: weight(profile.basicEmptyWeight),
+    basicEmptyArm: length(profile.basicEmptyArm),
+    ...(emptyWeightCgRange && {
+      emptyWeightCgRange: {
+        forwardArm: length(emptyWeightCgRange.forwardArm),
+        aftArm: length(emptyWeightCgRange.aftArm),
+      },
+    }),
+    maxRampWeight: weight(profile.maxRampWeight),
+    maxTakeoffWeight: weight(profile.maxTakeoffWeight),
+    maxLandingWeight: weight(profile.maxLandingWeight),
+    ...(maxZeroFuelWeight !== undefined && {
+      maxZeroFuelWeight: weight(maxZeroFuelWeight),
+    }),
+    stations: profile.stations.map((station) =>
+      convertStation(station, weight, length),
+    ),
+    fuelTanks: profile.fuelTanks.map((tank) => convertTank(tank, from, units)),
+    ...(burnSequence && {
+      burnSequence: convertBurnSequence(burnSequence, weight),
+    }),
+    cgEnvelopes: profile.cgEnvelopes.map((envelope) => ({
+      ...envelope,
+      forwardLimits: envelope.forwardLimits.map(point),
+      aftLimits: envelope.aftLimits.map(point),
+    })),
+    ...(combinedLimits && {
+      combinedLimits: combinedLimits.map((limit) => ({
+        ...limit,
+        stationIds: [...limit.stationIds],
+        maxWeight: weight(limit.maxWeight),
+      })),
+    }),
+    ...(optionalEquipment && {
+      optionalEquipment: optionalEquipment.map((item) => ({
+        ...item,
+        weight: weight(item.weight),
+        arm: length(item.arm),
+      })),
+    }),
+  };
+}
+
+/** Returns the profile file with its profile in `units`. */
+export function convertProfileFile(
+  file: ProfileFile,
+  units: ProfileUnits,
+): ProfileFile {
+  return { ...file, profile: convertProfile(file.profile, units) };
+}
+
+/** Returns a loading for `profile` with every weight in `units`. A fuel load that fills its tank, as usable or total fuel, fills the converted tank exactly. */
+export function convertLoading(
+  profile: AircraftProfile,
+  loading: Loading,
+  units: ProfileUnits,
+): Loading {
+  const weight = (value: number): number =>
+    convertWeight(value, profile.weightUnit, units.weightUnit);
+  const tanks = new Map(profile.fuelTanks.map((tank) => [tank.id, tank]));
+  const convertFuelLoad = (fuelLoad: FuelLoad): FuelLoad => {
+    const tank = tanks.get(fuelLoad.tankId);
+    if (tank === undefined) {
+      return { ...fuelLoad, weight: weight(fuelLoad.weight) };
+    }
+
+    const capacity = weight(tank.capacity);
+    if (fuelLoad.basis === 'total') {
+      return {
+        ...fuelLoad,
+        weight:
+          fuelLoad.weight === tank.capacity
+            ? capacity
+            : weight(fuelLoad.weight),
+      };
+    }
+
+    return {
+      ...fuelLoad,
+      weight:
+        fuelLoad.weight === tank.capacity - tank.unusableFuel
+          ? capacity - weight(tank.unusableFuel)
+          : weight(fuelLoad.weight),
+    };
+  };
+
+  const { burnSequence } = loading;
+
+  return {
+    ...loading,
+    installedEquipmentIds: [...loading.installedEquipmentIds],
+    loads: loading.loads.map((load) => ({
+      ...load,
+      weight: weight(load.weight),
+    })),
+    fuelLoads: loading.fuelLoads.map(convertFuelLoad),
+    startAndTaxiFuel: weight(loading.startAndTaxiFuel),
+    fuelBurned: weight(loading.fuelBurned),
+    ...(burnSequence && {
+      burnSequence: convertBurnSequence(burnSequence, weight),
+    }),
+  };
+}
+
+/** Returns a fuel density in another weight and volume unit. */
+export function convertFuelDensity(
+  density: FuelDensity,
+  weightUnit: WeightUnit,
+  volumeUnit: VolumeUnit,
+): FuelDensity {
+  return convertDensity(density, weightUnit, volumeUnit);
+}
+
+/** Returns an oil density in another weight and volume unit. */
+export function convertOilDensity(
+  density: OilDensity,
+  weightUnit: WeightUnit,
+  volumeUnit: VolumeUnit,
+): OilDensity {
+  return convertDensity(density, weightUnit, volumeUnit);
+}
+
+function convertDensity(
+  density: FuelDensity | OilDensity,
+  weightUnit: WeightUnit,
+  volumeUnit: VolumeUnit,
+): FuelDensity {
+  // A target volume unit holds this many source volume units.
+  return {
+    weight: convertVolume(
+      convertWeight(density.weight, density.weightUnit, weightUnit),
+      volumeUnit,
+      density.volumeUnit,
+    ),
+    weightUnit,
+    volumeUnit,
+  };
+}
+
+function convertStation(
+  station: Station,
+  weight: (value: number) => number,
+  length: (value: number) => number,
+): Station {
+  const converted = { ...station, arm: length(station.arm) };
+  if (station.maxWeight !== undefined) {
+    converted.maxWeight = weight(station.maxWeight);
+  }
+  if ('fixedWeight' in converted && converted.fixedWeight !== undefined) {
+    converted.fixedWeight = weight(converted.fixedWeight);
+  }
+  return converted;
+}
+
+function convertTank(
+  tank: FuelTank,
+  from: ProfileUnits,
+  to: ProfileUnits,
+): FuelTank {
+  const weight = (value: number): number =>
+    convertWeight(value, from.weightUnit, to.weightUnit);
+  const fields = {
+    id: tank.id,
+    capacity: weight(tank.capacity),
+    unusableFuel: weight(tank.unusableFuel),
+  };
+
+  if (hasMomentTable(tank)) {
+    return {
+      ...fields,
+      momentTable: tank.momentTable.map((row) => ({
+        weight: weight(row.weight),
+        moment: convertMoment(row.moment, from, to),
+      })),
+    };
+  }
+
+  return {
+    ...fields,
+    arm: convertLength(tank.arm, from.lengthUnit, to.lengthUnit),
+  };
+}
+
+function convertBurnSequence(
+  burnSequence: BurnSequence,
+  weight: (value: number) => number,
+): BurnSequence {
+  return burnSequence.map((step) => ({
+    tankIds: [...step.tankIds],
+    ...(step.weight !== undefined && { weight: weight(step.weight) }),
+  }));
+}
+
+function convertValue<Unit extends string>(
+  name: string,
+  value: number,
+  factors: Record<Unit, number>,
+  fromUnit: Unit,
+  toUnit: Unit,
+): number {
+  if (!Number.isFinite(value)) {
+    throw new RangeError(`${name} ${value} is not a finite number`);
+  }
+
+  return fromUnit === toUnit
+    ? value
+    : (value * factors[fromUnit]) / factors[toUnit];
+}

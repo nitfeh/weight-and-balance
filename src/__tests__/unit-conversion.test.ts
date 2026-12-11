@@ -1,0 +1,683 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  type AircraftProfile,
+  type FuelTank,
+  type Loading,
+  type LoadingPhase,
+  type ProfileFile,
+  type ProfileUnits,
+  aircraftProfileSchema,
+  convertFuelDensity,
+  convertLength,
+  convertLoading,
+  convertMoment,
+  convertOilDensity,
+  convertProfile,
+  convertProfileFile,
+  convertVolume,
+  convertWeight,
+  findFuelProblems,
+  findLoadingPhases,
+  findProfileProblems,
+  findViolations,
+  fuelDensityPresets,
+  oilDensityPresets,
+  profileFileSchema,
+} from '@/weight-and-balance.js';
+
+const lbIn: ProfileUnits = { weightUnit: 'lb', lengthUnit: 'in' };
+const kgMm: ProfileUnits = { weightUnit: 'kg', lengthUnit: 'mm' };
+const lb = 0.45359237;
+
+describe('convertWeight', () => {
+  it('converts pounds at 0.453 592 37 kg, exactly (NIST HB 44, p. C-27)', () => {
+    expect(convertWeight(1, 'lb', 'kg')).toBe(0.45359237);
+    expect(convertWeight(1, 'kg', 'lb')).toBe(1 / 0.45359237);
+  });
+
+  it('converts FAA Fig. 5-3 weight', () => {
+    expect(convertWeight(3027, 'lb', 'kg')).toBeCloseTo(1373.02410399, 8);
+  });
+
+  it('gives the weight back unchanged in the same unit', () => {
+    expect(convertWeight(3027, 'lb', 'lb')).toBe(3027);
+  });
+
+  it.each([Number.NaN, Infinity, -Infinity])('refuses %s', (value) => {
+    expect(() => convertWeight(value, 'lb', 'kg')).toThrow(
+      new RangeError(`Weight ${value} is not a finite number`),
+    );
+  });
+});
+
+describe('convertLength', () => {
+  it.each([
+    // NIST HB 44, p. C-21: "1 inch (in) 2.54 centimeters (exactly)".
+    ['in', 'cm', 2.54],
+    ['in', 'mm', 25.4],
+    // NIST HB 44, p. C-21: "1 foot (ft) … 0.304 8 meter (exactly)".
+    ['ft', 'm', 0.3048],
+    ['ft', 'cm', 30.48],
+    ['m', 'mm', 1000],
+    ['cm', 'mm', 10],
+  ] as const)('converts 1 %s to %s', (fromUnit, toUnit, length) => {
+    expect(convertLength(1, fromUnit, toUnit)).toBe(length);
+  });
+
+  it('converts feet to inches within float error', () => {
+    expect(convertLength(1, 'ft', 'in')).toBeCloseTo(12, 12);
+  });
+
+  it('converts a negative arm', () => {
+    // Fig. 5-1's oil at −15 in.
+    expect(convertLength(-15, 'in', 'mm')).toBe(-381);
+  });
+
+  it('refuses NaN', () => {
+    expect(() => convertLength(Number.NaN, 'in', 'mm')).toThrow(
+      new RangeError('Length NaN is not a finite number'),
+    );
+  });
+});
+
+describe('convertVolume', () => {
+  it('converts US gallons at 3.785 411 784 l (NIST HB 44, pp. C-16, C-25)', () => {
+    expect(convertVolume(1, 'usGallon', 'liter')).toBe(3.785411784);
+  });
+
+  it('counts four quarts to the gallon (NIST HB 44, p. C-26)', () => {
+    expect(convertVolume(1, 'usGallon', 'usQuart')).toBe(4);
+    expect(convertVolume(1, 'usQuart', 'liter')).toBe(0.946352946);
+  });
+
+  it.each([
+    [10, 37.9],
+    [20, 75.7],
+    [30, 113.6],
+    [40, 151.4],
+    [50, 189.3],
+    [60, 227.1],
+    [70, 265.0],
+    [80, 302.8],
+    [88, 333.1],
+  ])('matches FAA Fig. 5-6: %s gal is %s l', (gallons, liters) => {
+    expect(Number(convertVolume(gallons, 'usGallon', 'liter').toFixed(1))).toBe(
+      liters,
+    );
+  });
+
+  it('refuses Infinity', () => {
+    expect(() => convertVolume(Infinity, 'liter', 'usGallon')).toThrow(
+      new RangeError('Volume Infinity is not a finite number'),
+    );
+  });
+});
+
+describe('convertMoment', () => {
+  it('converts FAA Fig. 5-3 moment by the weight and the length factor', () => {
+    const moment = convertMoment(131806.2, lbIn, kgMm);
+    const weight = convertWeight(3027, 'lb', 'kg');
+
+    expect(moment).toBeCloseTo(1518571.6806228, 6);
+    expect(moment / weight).toBeCloseTo((131806.2 / 3027) * 25.4, 9);
+  });
+
+  it('gives the moment back unchanged in the same units', () => {
+    expect(convertMoment(131806.2, lbIn, lbIn)).toBe(131806.2);
+  });
+});
+
+// A profile that uses every optional part. The numbers only exercise the
+// conversion.
+const everyPart: AircraftProfile = {
+  aircraftCategory: 'airplane',
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1874,
+  basicEmptyArm: 36.1,
+  emptyWeightCgRange: { forwardArm: 35, aftArm: 38 },
+  oilInEmptyWeight: 'undrainable',
+  maxRampWeight: 2958,
+  maxTakeoffWeight: 2950,
+  maxLandingWeight: 2950,
+  maxZeroFuelWeight: 2800,
+  stations: [
+    { type: 'seat', id: 'pilot', arm: 37, maxWeight: 300 },
+    { type: 'seatRow', id: 'rear', arm: 73, seats: 2, maxWeight: 400 },
+    { type: 'cargo', id: 'baggageA', arm: 97, maxWeight: 100 },
+    { type: 'cargo', id: 'baggageB', arm: 116, maxWeight: 60 },
+    {
+      type: 'aircraftItem',
+      id: 'oil',
+      arm: -15,
+      fixedWeight: 22.5,
+      contents: 'oil',
+    },
+  ],
+  fuelTanks: [
+    { id: 'main', arm: 48, capacity: 276, unusableFuel: 12 },
+    {
+      id: 'aux',
+      capacity: 60,
+      unusableFuel: 0,
+      momentTable: [
+        { weight: 0, moment: 0 },
+        { weight: 60, moment: 3000 },
+      ],
+    },
+  ],
+  burnSequence: [
+    { tankIds: ['aux'], weight: 30 },
+    { tankIds: ['main', 'aux'] },
+  ],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 2950, arm: 35 },
+        { weight: 1500, arm: 33 },
+      ],
+      aftLimits: [{ weight: 2950, arm: 47.3 }],
+    },
+    {
+      category: 'utility',
+      forwardLimits: [{ weight: 2200, arm: 35 }],
+      aftLimits: [{ weight: 2200, arm: 40.5 }],
+    },
+  ],
+  combinedLimits: [
+    { id: 'baggage', stationIds: ['baggageA', 'baggageB'], maxWeight: 160 },
+  ],
+  optionalEquipment: [
+    { id: 'radio', weight: 2.42, arm: -79.65, inBasicEmptyWeight: true },
+  ],
+};
+
+describe('convertProfile', () => {
+  it('converts every weight and leaves arms alone in a new weight unit', () => {
+    const w = (value: number): number => value * lb;
+
+    expect(
+      convertProfile(everyPart, { weightUnit: 'kg', lengthUnit: 'in' }),
+    ).toEqual({
+      ...everyPart,
+      weightUnit: 'kg',
+      basicEmptyWeight: w(1874),
+      maxRampWeight: w(2958),
+      maxTakeoffWeight: w(2950),
+      maxLandingWeight: w(2950),
+      maxZeroFuelWeight: w(2800),
+      stations: [
+        { type: 'seat', id: 'pilot', arm: 37, maxWeight: w(300) },
+        { type: 'seatRow', id: 'rear', arm: 73, seats: 2, maxWeight: w(400) },
+        { type: 'cargo', id: 'baggageA', arm: 97, maxWeight: w(100) },
+        { type: 'cargo', id: 'baggageB', arm: 116, maxWeight: w(60) },
+        {
+          type: 'aircraftItem',
+          id: 'oil',
+          arm: -15,
+          fixedWeight: w(22.5),
+          contents: 'oil',
+        },
+      ],
+      fuelTanks: [
+        { id: 'main', arm: 48, capacity: w(276), unusableFuel: w(12) },
+        {
+          id: 'aux',
+          capacity: w(60),
+          unusableFuel: 0,
+          momentTable: [
+            { weight: 0, moment: 0 },
+            { weight: w(60), moment: w(3000) },
+          ],
+        },
+      ],
+      burnSequence: [
+        { tankIds: ['aux'], weight: w(30) },
+        { tankIds: ['main', 'aux'] },
+      ],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: w(2950), arm: 35 },
+            { weight: w(1500), arm: 33 },
+          ],
+          aftLimits: [{ weight: w(2950), arm: 47.3 }],
+        },
+        {
+          category: 'utility',
+          forwardLimits: [{ weight: w(2200), arm: 35 }],
+          aftLimits: [{ weight: w(2200), arm: 40.5 }],
+        },
+      ],
+      combinedLimits: [
+        {
+          id: 'baggage',
+          stationIds: ['baggageA', 'baggageB'],
+          maxWeight: w(160),
+        },
+      ],
+      optionalEquipment: [
+        { id: 'radio', weight: w(2.42), arm: -79.65, inBasicEmptyWeight: true },
+      ],
+    });
+  });
+
+  it('converts every arm and leaves weights alone in a new length unit', () => {
+    const l = (value: number): number => value * 25.4;
+
+    expect(
+      convertProfile(everyPart, { weightUnit: 'lb', lengthUnit: 'mm' }),
+    ).toEqual({
+      ...everyPart,
+      lengthUnit: 'mm',
+      basicEmptyArm: l(36.1),
+      emptyWeightCgRange: { forwardArm: l(35), aftArm: l(38) },
+      stations: [
+        { type: 'seat', id: 'pilot', arm: l(37), maxWeight: 300 },
+        { type: 'seatRow', id: 'rear', arm: l(73), seats: 2, maxWeight: 400 },
+        { type: 'cargo', id: 'baggageA', arm: l(97), maxWeight: 100 },
+        { type: 'cargo', id: 'baggageB', arm: l(116), maxWeight: 60 },
+        {
+          type: 'aircraftItem',
+          id: 'oil',
+          arm: l(-15),
+          fixedWeight: 22.5,
+          contents: 'oil',
+        },
+      ],
+      fuelTanks: [
+        { id: 'main', arm: l(48), capacity: 276, unusableFuel: 12 },
+        {
+          id: 'aux',
+          capacity: 60,
+          unusableFuel: 0,
+          momentTable: [
+            { weight: 0, moment: 0 },
+            { weight: 60, moment: l(3000) },
+          ],
+        },
+      ],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 2950, arm: l(35) },
+            { weight: 1500, arm: l(33) },
+          ],
+          aftLimits: [{ weight: 2950, arm: l(47.3) }],
+        },
+        {
+          category: 'utility',
+          forwardLimits: [{ weight: 2200, arm: l(35) }],
+          aftLimits: [{ weight: 2200, arm: l(40.5) }],
+        },
+      ],
+      optionalEquipment: [
+        { id: 'radio', weight: 2.42, arm: l(-79.65), inBasicEmptyWeight: true },
+      ],
+    });
+  });
+
+  it('converts a moment table by both factors', () => {
+    const [, aux] = convertProfile(everyPart, kgMm).fuelTanks;
+
+    expect(aux).toEqual({
+      id: 'aux',
+      capacity: 60 * lb,
+      unusableFuel: 0,
+      momentTable: [
+        { weight: 0, moment: 0 },
+        { weight: 60 * lb, moment: 3000 * lb * 25.4 },
+      ],
+    });
+  });
+
+  it('gives a profile that parses', () => {
+    const converted = convertProfile(everyPart, kgMm);
+
+    expect(aircraftProfileSchema.parse(converted)).toEqual(converted);
+  });
+
+  it('gives the same profile in its own units', () => {
+    expect(convertProfile(everyPart, lbIn)).toEqual(everyPart);
+  });
+
+  it('leaves optional parts out when the profile has none', () => {
+    const {
+      aircraftCategory: _category,
+      emptyWeightCgRange: _range,
+      oilInEmptyWeight: _oil,
+      maxZeroFuelWeight: _zeroFuel,
+      burnSequence: _sequence,
+      combinedLimits: _limits,
+      optionalEquipment: _equipment,
+      ...bare
+    } = everyPart;
+
+    expect(Object.keys(convertProfile(bare, kgMm)).sort()).toEqual(
+      Object.keys(bare).sort(),
+    );
+  });
+
+  it('comes back from kg and mm within float error', () => {
+    const back = convertProfile(convertProfile(everyPart, kgMm), lbIn);
+
+    expect(back.basicEmptyWeight).toBeCloseTo(1874, 10);
+    expect(back.basicEmptyArm).toBeCloseTo(36.1, 10);
+    expect(back.cgEnvelopes[0]?.aftLimits[0]?.arm).toBeCloseTo(47.3, 10);
+    expect(back.fuelTanks[0]?.capacity).toBeCloseTo(276, 10);
+  });
+
+  it('leaves the profile it was given unchanged', () => {
+    const copy = structuredClone(everyPart);
+    convertProfile(everyPart, kgMm);
+
+    expect(everyPart).toEqual(copy);
+  });
+});
+
+describe('convertProfileFile', () => {
+  const file: ProfileFile = {
+    formatVersion: 1,
+    sources: [{ document: 'poh', title: 'Ours', covers: ['emptyWeight'] }],
+    profile: everyPart,
+  };
+
+  it('converts the profile and keeps the version and sources', () => {
+    const converted = convertProfileFile(file, kgMm);
+
+    expect(converted).toEqual({
+      ...file,
+      profile: convertProfile(everyPart, kgMm),
+    });
+    expect(profileFileSchema.parse(converted)).toEqual(converted);
+  });
+});
+
+// FAA-H-8083-1B, Fig. 6-6 (p. 6-4), as in the loading-phase tests: arms from
+// the index tables, basic empty weight 2,625 lb at an index of 2,864. The ramp
+// limit, the tank's capacity and the envelope are ours.
+const twin: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 2625,
+  basicEmptyArm: 286400 / 2625,
+  maxRampWeight: 3900,
+  maxTakeoffWeight: 3900,
+  maxLandingWeight: 3900,
+  maxZeroFuelWeight: 3500,
+  stations: [
+    { type: 'seatRow', id: 'front', arm: 105, seats: 2 },
+    { type: 'seatRow', id: 'row2', arm: 142, seats: 2 },
+    { type: 'cargo', id: 'baggage', arm: 167, maxWeight: 200 },
+  ],
+  fuelTanks: [{ id: 'main', arm: 117, capacity: 600, unusableFuel: 0 }],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [{ weight: 3900, arm: 100 }],
+      aftLimits: [{ weight: 3900, arm: 120 }],
+    },
+  ],
+};
+
+// Fig. 6-6's loading with 160 lb more baggage than the figure, so the
+// zero-fuel and ramp weights and the baggage station are over their limits.
+const fig66: Loading = {
+  installedEquipmentIds: [],
+  loads: [
+    { stationId: 'front', kind: 'person', weight: 320 },
+    { stationId: 'row2', kind: 'person', weight: 290 },
+    { stationId: 'baggage', kind: 'object', weight: 250 },
+  ],
+  fuelLoads: [{ tankId: 'main', weight: 480, basis: 'usable' }],
+  startAndTaxiFuel: 24,
+  fuelBurned: 210,
+};
+
+describe('a converted profile and loading', () => {
+  const profile = convertProfile(twin, kgMm);
+  const loading = convertLoading(twin, fig66, kgMm);
+
+  it('gives every phase the converted weight, moment and CG', () => {
+    const phases = findLoadingPhases(twin, fig66);
+    const converted = findLoadingPhases(profile, loading);
+    const expectPhase = (actual: LoadingPhase, phase: LoadingPhase): void => {
+      expect(actual.weight).toBeCloseTo(phase.weight * lb, 9);
+      expect(actual.moment).toBeCloseTo(phase.moment * lb * 25.4, 6);
+      expect(actual.arm).toBeCloseTo(phase.arm * 25.4, 9);
+    };
+
+    expectPhase(converted.zeroFuel, phases.zeroFuel);
+    expectPhase(converted.ramp, phases.ramp);
+    expectPhase(converted.takeoff, phases.takeoff);
+    expectPhase(converted.landing, phases.landing);
+  });
+
+  it('breaks the same limits by the converted amounts', () => {
+    const violations = findViolations(
+      twin,
+      findLoadingPhases(twin, fig66),
+      fig66.loads,
+    );
+    const converted = findViolations(
+      profile,
+      findLoadingPhases(profile, loading),
+      loading.loads,
+    );
+
+    expect(violations.map(({ code }) => code)).toEqual([
+      'overMaxWeight',
+      'overMaxWeight',
+      'aboveEnvelope',
+      'overStationMaxWeight',
+    ]);
+    expect(converted.map(({ code }) => code)).toEqual(
+      violations.map(({ code }) => code),
+    );
+    converted.forEach((violation, index) => {
+      const original = violations[index];
+      expect(violation.excess).toBeCloseTo((original?.excess ?? 0) * lb, 9);
+    });
+  });
+
+  it('has the same profile problems', () => {
+    const codes = (value: AircraftProfile): string[] =>
+      findProfileProblems(value).map(({ code }) => code);
+
+    expect(codes(convertProfile(everyPart, kgMm))).toEqual(codes(everyPart));
+  });
+});
+
+describe('convertLoading', () => {
+  const loading: Loading = {
+    installedEquipmentIds: ['radio'],
+    loads: [
+      { stationId: 'pilot', kind: 'person', weight: 170 },
+      { stationId: 'baggageA', kind: 'object', weight: 0 },
+    ],
+    fuelLoads: [
+      { tankId: 'main', weight: 200, basis: 'total' },
+      { tankId: 'aux', weight: 30, basis: 'usable' },
+    ],
+    startAndTaxiFuel: 8,
+    fuelBurned: 90,
+    burnSequence: [{ tankIds: ['aux'], weight: 30 }, { tankIds: ['main'] }],
+  };
+
+  it('converts every weight', () => {
+    expect(convertLoading(everyPart, loading, kgMm)).toEqual({
+      installedEquipmentIds: ['radio'],
+      loads: [
+        { stationId: 'pilot', kind: 'person', weight: 170 * lb },
+        { stationId: 'baggageA', kind: 'object', weight: 0 },
+      ],
+      fuelLoads: [
+        { tankId: 'main', weight: 200 * lb, basis: 'total' },
+        { tankId: 'aux', weight: 30 * lb, basis: 'usable' },
+      ],
+      startAndTaxiFuel: 8 * lb,
+      fuelBurned: 90 * lb,
+      burnSequence: [
+        { tankIds: ['aux'], weight: 30 * lb },
+        { tankIds: ['main'] },
+      ],
+    });
+  });
+
+  it('gives the same loading in the same weight unit', () => {
+    expect(
+      convertLoading(everyPart, loading, {
+        weightUnit: 'lb',
+        lengthUnit: 'mm',
+      }),
+    ).toEqual(loading);
+  });
+
+  // FAA Fig. 6-1 (p. 6-2): 105 gal with 103 usable at 6 lb/gal is 630 lb,
+  // 12 lb of it unusable.
+  const fig61: AircraftProfile = {
+    ...twin,
+    fuelTanks: [{ id: 'left', arm: 61, capacity: 630, unusableFuel: 12 }],
+  };
+
+  it('fills a full tank of usable fuel exactly', () => {
+    const full: Loading = {
+      ...fig66,
+      fuelLoads: [{ tankId: 'left', weight: 618, basis: 'usable' }],
+    };
+    const converted = convertLoading(fig61, full, kgMm);
+
+    expect(converted.fuelLoads).toEqual([
+      { tankId: 'left', weight: 630 * lb - 12 * lb, basis: 'usable' },
+    ]);
+    expect(
+      findFuelProblems(convertProfile(fig61, kgMm), converted.fuelLoads),
+    ).toEqual([]);
+  });
+
+  it('fills a full tank of total fuel exactly', () => {
+    const full: Loading = {
+      ...fig66,
+      fuelLoads: [{ tankId: 'left', weight: 630, basis: 'total' }],
+    };
+
+    expect(convertLoading(fig61, full, kgMm).fuelLoads).toEqual([
+      { tankId: 'left', weight: 630 * lb, basis: 'total' },
+    ]);
+  });
+
+  it.each([
+    ['lb', 'kg'],
+    ['kg', 'lb'],
+  ] as const)('never overfills a full tank from %s to %s', (from, to) => {
+    const units: ProfileUnits = { weightUnit: to, lengthUnit: 'in' };
+    const overfilled: string[] = [];
+
+    for (let capacity = 10; capacity <= 2000; capacity += 1) {
+      const fuelTanks: FuelTank[] = [];
+      for (
+        let unusable = 0;
+        unusable <= 40 && unusable < capacity;
+        unusable += 1
+      ) {
+        fuelTanks.push({
+          id: `${unusable}`,
+          arm: 48,
+          capacity,
+          unusableFuel: unusable,
+        });
+      }
+      const profile: AircraftProfile = { ...twin, weightUnit: from, fuelTanks };
+      const full: Loading = {
+        ...fig66,
+        fuelLoads: fuelTanks.flatMap((tank) => [
+          {
+            tankId: tank.id,
+            weight: tank.capacity - tank.unusableFuel,
+            basis: 'usable' as const,
+          },
+        ]),
+      };
+      const converted = convertLoading(profile, full, units);
+      findFuelProblems(convertProfile(profile, units), converted.fuelLoads)
+        .filter(({ code }) => code === 'overCapacity')
+        .forEach(({ tankId }) => overfilled.push(`${capacity}/${tankId}`));
+    }
+
+    expect(overfilled).toEqual([]);
+  });
+
+  it('converts a part-full tank raw', () => {
+    const part: Loading = {
+      ...fig66,
+      fuelLoads: [{ tankId: 'left', weight: 300, basis: 'usable' }],
+    };
+
+    expect(convertLoading(fig61, part, kgMm).fuelLoads).toEqual([
+      { tankId: 'left', weight: 300 * lb, basis: 'usable' },
+    ]);
+  });
+
+  it('converts a load on an unknown tank raw', () => {
+    const unknown: Loading = {
+      ...fig66,
+      fuelLoads: [{ tankId: 'right', weight: 618, basis: 'usable' }],
+    };
+
+    expect(convertLoading(fig61, unknown, kgMm).fuelLoads).toEqual([
+      { tankId: 'right', weight: 618 * lb, basis: 'usable' },
+    ]);
+  });
+});
+
+describe('convertFuelDensity', () => {
+  it('converts the standard AVGAS and Jet A densities to kg per liter', () => {
+    expect(convertFuelDensity(fuelDensityPresets.avgas, 'kg', 'liter')).toEqual(
+      {
+        weight: (6 * lb) / 3.785411784,
+        weightUnit: 'kg',
+        volumeUnit: 'liter',
+      },
+    );
+    expect(
+      convertFuelDensity(fuelDensityPresets.jetA, 'kg', 'liter').weight,
+    ).toBeCloseTo(0.8088283843890522, 15);
+  });
+
+  it('comes back to 6 lb per US gallon', () => {
+    const perLiter = convertFuelDensity(
+      fuelDensityPresets.avgas,
+      'kg',
+      'liter',
+    );
+
+    expect(convertFuelDensity(perLiter, 'lb', 'usGallon').weight).toBeCloseTo(
+      6,
+      12,
+    );
+  });
+
+  it('gives the same density in its own units', () => {
+    expect(
+      convertFuelDensity(fuelDensityPresets.avgas, 'lb', 'usGallon'),
+    ).toEqual(fuelDensityPresets.avgas);
+  });
+});
+
+describe('convertOilDensity', () => {
+  it('gives the FAA 7.5 lb per gallon from 1.875 lb per quart (FAA p. 3-4)', () => {
+    expect(
+      convertOilDensity(oilDensityPresets.perUsQuart, 'lb', 'usGallon'),
+    ).toEqual(oilDensityPresets.perUsGallon);
+  });
+
+  it('converts to kg per liter', () => {
+    expect(
+      convertOilDensity(oilDensityPresets.perUsQuart, 'kg', 'liter').weight,
+    ).toBeCloseTo(0.8986982048767248, 15);
+  });
+});
