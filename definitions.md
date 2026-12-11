@@ -119,7 +119,7 @@ Oil is entered as weight. `findOilWeight` turns a volume of oil into weight with
 In this package, a `CgEnvelope` gives `forwardLimits` and `aftLimits`, each a list of weight and arm points with a straight line between them. Below a line's lowest point, that point's arm applies. `findCgLimits` returns both limits at a weight.
 
 **CG limits envelope** (p. G‑2). "An enclosed area on a graph of the airplane loaded weight and the CG location. If lines drawn from the weight and CG cross within this envelope, the airplane is properly loaded."
-In this package: each of the profile's `cgEnvelopes`. A point on a limit is within; a weight above the envelope's highest weight is outside. `checkLoadingPhases` checks zero fuel, ramp, takeoff and landing against every envelope, and a ramp weight above an envelope is checked against the limits at its highest weight.
+In this package: each of the profile's `cgEnvelopes`. A point on a limit is within; a weight above the envelope's highest weight is outside. `checkLoadingPhases` checks zero fuel, ramp, takeoff and landing against every envelope, and a ramp weight above an envelope is checked against the limits at its highest weight. `findEnvelopePolygon` gives an envelope's corners for drawing, cut at its highest weight and held straight down to a floor weight; `findEnvelopePolygons` gives every envelope's, down to basic empty weight.
 
 **CG moment envelope** (p. G‑2). "An enclosed area on a graph of the airplane loaded weight and loaded moment. If lines drawn from the weight and loaded moment cross within this envelope, the airplane is properly loaded."
 

@@ -1,3 +1,4 @@
+import { assertAmount } from '@/assertions.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type { CgEnvelope, CgLimitPoint } from '@/schemas/cg-envelope.js';
 
@@ -111,6 +112,73 @@ export function checkCgEnvelopes(
   return profile.cgEnvelopes.map((envelope) =>
     checkCgEnvelope(envelope, weight, arm),
   );
+}
+
+/** A corner of an envelope polygon. */
+export interface EnvelopePolygonPoint {
+  weight: number;
+  arm: number;
+}
+
+/** One envelope's polygon, named by its category. */
+export interface EnvelopePolygon {
+  category: string;
+  points: EnvelopePolygonPoint[];
+}
+
+/** Returns an envelope's corners: up the forward line from the bottom, then down the aft line from the top. The top is the envelope's maximum weight. The bottom is the lowest point of either line, or the floor weight when that is lower; below a line's lowest point its arm holds. */
+export function findEnvelopePolygon(
+  envelope: CgEnvelope,
+  floorWeight?: number,
+): EnvelopePolygonPoint[] {
+  if (floorWeight !== undefined) {
+    assertAmount('Floor weight', floorWeight);
+  }
+
+  const top = findEnvelopeMaxWeight(envelope);
+  const lowest = Math.min(
+    findLowestWeight(envelope.forwardLimits),
+    findLowestWeight(envelope.aftLimits),
+  );
+  const bottom =
+    floorWeight === undefined ? lowest : Math.min(lowest, floorWeight);
+
+  const forward = findPolygonSide(envelope.forwardLimits, bottom, top);
+  const aft = findPolygonSide(envelope.aftLimits, bottom, top).reverse();
+  return [...forward, ...aft];
+}
+
+/** Returns each envelope's polygon in profile order, down to basic empty weight. */
+export function findEnvelopePolygons(
+  profile: AircraftProfile,
+): EnvelopePolygon[] {
+  return profile.cgEnvelopes.map((envelope) => ({
+    category: envelope.category,
+    points: findEnvelopePolygon(envelope, profile.basicEmptyWeight),
+  }));
+}
+
+function findPolygonSide(
+  points: readonly CgLimitPoint[],
+  bottom: number,
+  top: number,
+): EnvelopePolygonPoint[] {
+  const weights = [
+    bottom,
+    ...points
+      .map(({ weight }) => weight)
+      .filter((weight) => weight > bottom && weight < top),
+    top,
+  ].sort((a, b) => a - b);
+
+  return [...new Set(weights)].map((weight) => ({
+    weight,
+    arm: findLimitArm(points, weight),
+  }));
+}
+
+function findLowestWeight(points: readonly CgLimitPoint[]): number {
+  return Math.min(...points.map(({ weight }) => weight));
 }
 
 function findHighestWeight(points: readonly CgLimitPoint[]): number {

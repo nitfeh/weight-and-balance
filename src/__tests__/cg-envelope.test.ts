@@ -8,6 +8,8 @@ import {
   findCgLimits,
   findCgMargins,
   findEnvelopeMaxWeight,
+  findEnvelopePolygon,
+  findEnvelopePolygons,
   findEnvelopeStatus,
 } from '@/weight-and-balance.js';
 
@@ -286,5 +288,201 @@ describe('checkCgEnvelopes', () => {
       status: 'aboveEnvelope',
       weightMargin: -527,
     });
+  });
+});
+
+describe('findEnvelopePolygon', () => {
+  it('draws single limits entered at maximum weight and BEW as a rectangle', () => {
+    // FF §2.5.3.2 (p. 30): forward 78.3 in, aft 108.5 in, 3,200 lb maximum,
+    // 1,785.2 lb basic empty weight.
+    const envelope: CgEnvelope = {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 3200, arm: 78.3 },
+        { weight: 1785.2, arm: 78.3 },
+      ],
+      aftLimits: [
+        { weight: 3200, arm: 108.5 },
+        { weight: 1785.2, arm: 108.5 },
+      ],
+    };
+
+    expect(findEnvelopePolygon(envelope)).toEqual([
+      { weight: 1785.2, arm: 78.3 },
+      { weight: 3200, arm: 78.3 },
+      { weight: 3200, arm: 108.5 },
+      { weight: 1785.2, arm: 108.5 },
+    ]);
+  });
+
+  it('goes up the forward line, then down the aft line', () => {
+    expect(findEnvelopePolygon(fig51)).toEqual([
+      { weight: 2250, arm: 33 },
+      { weight: 3100, arm: 40.9 },
+      { weight: 3100, arm: 46 },
+      { weight: 2250, arm: 46 },
+    ]);
+    expect(findEnvelopePolygon(sr20)).toEqual([
+      { weight: 2110, arm: 138.7 },
+      { weight: 2694, arm: 141.0 },
+      { weight: 3000, arm: 144.1 },
+      { weight: 3000, arm: 148.0 },
+      { weight: 2900, arm: 148.1 },
+      { weight: 2570, arm: 147.4 },
+      { weight: 2110, arm: 144.6 },
+    ]);
+  });
+
+  it('draws a bend in the forward line', () => {
+    // FF15 §2.5.3: forward 89 in at 2,400 lb and 81 in at 1,920 and 1,500 lb,
+    // aft 92.5 in at 2,400 and 1,500 lb.
+    const envelope: CgEnvelope = {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 2400, arm: 89 },
+        { weight: 1920, arm: 81 },
+        { weight: 1500, arm: 81 },
+      ],
+      aftLimits: [
+        { weight: 2400, arm: 92.5 },
+        { weight: 1500, arm: 92.5 },
+      ],
+    };
+
+    expect(findEnvelopePolygon(envelope)).toEqual([
+      { weight: 1500, arm: 81 },
+      { weight: 1920, arm: 81 },
+      { weight: 2400, arm: 89 },
+      { weight: 2400, arm: 92.5 },
+      { weight: 1500, arm: 92.5 },
+    ]);
+  });
+
+  it('holds each line’s lowest arm down to a lower floor', () => {
+    // Fig. 5-1's aircraft weighs 1,874 lb empty (FAA Fig. 5-3).
+    expect(findEnvelopePolygon(fig51, 1874)).toEqual([
+      { weight: 1874, arm: 33 },
+      { weight: 2250, arm: 33 },
+      { weight: 3100, arm: 40.9 },
+      { weight: 3100, arm: 46 },
+      { weight: 2250, arm: 46 },
+      { weight: 1874, arm: 46 },
+    ]);
+  });
+
+  it('never cuts the envelope at a floor above its lowest point', () => {
+    expect(findEnvelopePolygon(fig51, 2500)).toEqual(
+      findEnvelopePolygon(fig51),
+    );
+    expect(findEnvelopePolygon(fig51, 2250)).toEqual(
+      findEnvelopePolygon(fig51),
+    );
+  });
+
+  it('cuts the longer line at the envelope’s maximum weight', () => {
+    const envelope: CgEnvelope = {
+      ...exact,
+      aftLimits: [
+        { weight: 1500, arm: 92.5 },
+        { weight: 2000, arm: 92.5 },
+      ],
+    };
+
+    expect(findEnvelopePolygon(envelope)).toEqual([
+      { weight: 1500, arm: 80 },
+      { weight: 2000, arm: 85 },
+      { weight: 2000, arm: 92.5 },
+      { weight: 1500, arm: 92.5 },
+    ]);
+  });
+
+  it('holds a line that starts higher down to the other line’s bottom', () => {
+    const envelope: CgEnvelope = {
+      ...exact,
+      aftLimits: [
+        { weight: 1800, arm: 92.5 },
+        { weight: 2400, arm: 92.5 },
+      ],
+    };
+
+    expect(findEnvelopePolygon(envelope)).toEqual([
+      { weight: 1500, arm: 80 },
+      { weight: 2400, arm: 89 },
+      { weight: 2400, arm: 92.5 },
+      { weight: 1800, arm: 92.5 },
+      { weight: 1500, arm: 92.5 },
+    ]);
+  });
+
+  it('draws one point per line as a line, or a rectangle with a floor', () => {
+    const envelope: CgEnvelope = {
+      category: 'normal',
+      forwardLimits: [{ weight: 2400, arm: 89 }],
+      aftLimits: [{ weight: 2400, arm: 92.5 }],
+    };
+
+    expect(findEnvelopePolygon(envelope)).toEqual([
+      { weight: 2400, arm: 89 },
+      { weight: 2400, arm: 92.5 },
+    ]);
+    expect(findEnvelopePolygon(envelope, 1500)).toEqual([
+      { weight: 1500, arm: 89 },
+      { weight: 2400, arm: 89 },
+      { weight: 2400, arm: 92.5 },
+      { weight: 1500, arm: 92.5 },
+    ]);
+  });
+
+  it('puts every point on the limits the checks use', () => {
+    for (const envelope of [fig51, sr20, exact]) {
+      for (const { weight, arm } of findEnvelopePolygon(envelope, 1500)) {
+        const limits = findCgLimits(envelope, weight);
+        expect([limits?.forwardArm, limits?.aftArm]).toContain(arm);
+      }
+    }
+  });
+
+  it('rejects a negative or non-finite floor', () => {
+    expect(() => findEnvelopePolygon(exact, -1)).toThrow(RangeError);
+    expect(() => findEnvelopePolygon(exact, Number.NaN)).toThrow(RangeError);
+    expect(() => findEnvelopePolygon(exact, Infinity)).toThrow(RangeError);
+  });
+});
+
+describe('findEnvelopePolygons', () => {
+  // Fig. 5-1's aircraft, with a utility envelope of our own.
+  const profile: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1874,
+    basicEmptyArm: 36.1,
+    maxRampWeight: 3100,
+    maxTakeoffWeight: 3100,
+    maxLandingWeight: 2950,
+    stations: [],
+    fuelTanks: [],
+    cgEnvelopes: [
+      fig51,
+      {
+        category: 'utility',
+        forwardLimits: [{ weight: 2500, arm: 35 }],
+        aftLimits: [{ weight: 2500, arm: 42 }],
+      },
+    ],
+  };
+
+  it('gives each envelope’s polygon down to basic empty weight, in profile order', () => {
+    expect(findEnvelopePolygons(profile)).toEqual([
+      { category: 'normal', points: findEnvelopePolygon(fig51, 1874) },
+      {
+        category: 'utility',
+        points: [
+          { weight: 1874, arm: 35 },
+          { weight: 2500, arm: 35 },
+          { weight: 2500, arm: 42 },
+          { weight: 1874, arm: 42 },
+        ],
+      },
+    ]);
   });
 });
