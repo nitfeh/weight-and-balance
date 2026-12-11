@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
   type CgEnvelope,
+  type CgMomentLimits,
   cgEnvelopeSchema,
+  cgMomentLimitsSchema,
   standardEnvelopeCategorySchema,
 } from '@/weight-and-balance.js';
 
@@ -76,9 +78,61 @@ describe('cgEnvelopeSchema', () => {
       { forwardLimits: [{ weight: 3000, amr: 144.1 }] },
     ],
     ['a misspelled key', { aftLimit: sr20.aftLimits }],
+    ['an unknown interpolation', { interpolation: 'index' }],
   ])('rejects %s', (_, change) => {
     const envelope = { ...sr20, ...change };
     expect(cgEnvelopeSchema.safeParse(envelope).success).toBe(false);
+  });
+
+  it.each(['arm', 'moment'])(
+    'accepts lines straight in %s',
+    (interpolation) => {
+      const envelope = { ...sr20, interpolation };
+      expect(cgEnvelopeSchema.parse(envelope)).toEqual(envelope);
+    },
+  );
+});
+
+// FF §2.5.3.4 (p. 32): 88.2 (moment/1,000) at 2,300 lb. The aft point is ours.
+const ffMoments: CgMomentLimits = {
+  category: 'normal',
+  reductionFactor: 1000,
+  forwardLimits: [{ weight: 2300, moment: 88.2 }],
+  aftLimits: [{ weight: 2300, moment: 108.1 }],
+};
+
+describe('cgMomentLimitsSchema', () => {
+  it('accepts moment limits', () => {
+    expect(cgMomentLimitsSchema.parse(ffMoments)).toEqual(ffMoments);
+  });
+
+  it('accepts full moments with no reduction factor, and a negative moment', () => {
+    const { reductionFactor: _factor, ...full } = ffMoments;
+    const limits = {
+      ...full,
+      forwardLimits: [{ weight: 2300, moment: -4600 }],
+    };
+    expect(cgMomentLimitsSchema.parse(limits)).toEqual(limits);
+  });
+
+  it.each([
+    ['no forward points', { forwardLimits: [] }],
+    [
+      'a weight listed twice on a line',
+      {
+        aftLimits: [
+          { weight: 2300, moment: 108.1 },
+          { weight: 2300, moment: 108.2 },
+        ],
+      },
+    ],
+    ['a zero weight', { forwardLimits: [{ weight: 0, moment: 88.2 }] }],
+    ['an arm for a moment', { forwardLimits: [{ weight: 2300, arm: 38.35 }] }],
+    ['a reduction factor of 10', { reductionFactor: 10 }],
+    ['an interpolation', { interpolation: 'moment' }],
+  ])('rejects %s', (_, change) => {
+    const limits = { ...ffMoments, ...change };
+    expect(cgMomentLimitsSchema.safeParse(limits).success).toBe(false);
   });
 });
 

@@ -28,7 +28,7 @@ In this package, a moment is converted to other units by both the weight and the
 
 **Reduction factor** (p. G‑4). "A number, usually 100 or 1,000, by which a moment is divided to produce a smaller number that is less likely to cause mathematical errors when computing the center of gravity."
 
-In this package, `ReductionFactor` is 1, 100 or 1,000, where 1 is a full moment. An `envelopeOutOfReach` problem names the factor when the envelope's arms read as moments divided by it.
+In this package, `ReductionFactor` (`reductionFactorSchema`) is 1, 100 or 1,000, where 1 is a full moment. An `envelopeOutOfReach` problem names the factor when the envelope's arms read as moments divided by it, and `CgMomentLimits` takes the factor its moments are printed with.
 
 **Moment index** (p. G‑4). "The moment (weight times arm) divided by a reduction factor."
 
@@ -116,13 +116,13 @@ Oil is entered as weight. `findOilWeight` turns a volume of oil into weight with
 ## CG limits and envelopes
 
 **CG limits** (GAMA, p. G‑2). "The extreme CG locations within which the aircraft must be operated at a given weight. These limits are indicated on pertinent FAA aircraft type certificate data sheets, specifications, or weight and balance records."
-In this package, a `CgEnvelope` gives `forwardLimits` and `aftLimits`, each a list of weight and arm points with a straight line between them. Below a line's lowest point, that point's arm applies. `findCgLimits` returns both limits at a weight.
+In this package, a `CgEnvelope` gives `forwardLimits` and `aftLimits`, each a list of weight and arm points with a straight line between them. The line is straight in arm, or straight in moment when the envelope's `interpolation` is `moment`. Below a line's lowest point, that point's arm applies. `findCgLimits` returns both limits at a weight. Limits a manual gives as weight against moment are `CgMomentLimits`, and `convertMomentLimitsToArms` turns them into a `CgEnvelope` straight in moment, with each point's arm its full moment divided by its weight.
 
 **CG limits envelope** (p. G‑2). "An enclosed area on a graph of the airplane loaded weight and the CG location. If lines drawn from the weight and CG cross within this envelope, the airplane is properly loaded."
 In this package: each of the profile's `cgEnvelopes`. A point on a limit is within; a weight above the envelope's highest weight is outside. `checkLoadingPhases` checks zero fuel, ramp, takeoff and landing against every envelope, and a ramp weight above an envelope is checked against the limits at its highest weight. `findEnvelopePolygon` gives an envelope's corners for drawing, cut at its highest weight and held straight down to a floor weight; `findEnvelopePolygons` gives every envelope's, down to basic empty weight.
 
 **CG moment envelope** (p. G‑2). "An enclosed area on a graph of the airplane loaded weight and loaded moment. If lines drawn from the weight and loaded moment cross within this envelope, the airplane is properly loaded."
-In this package, `findMomentEnvelope` gives an envelope's corners as weight and moment, in the same order and down to the same floor as `findEnvelopePolygon`, and `findMomentEnvelopes` gives every envelope's, down to basic empty weight. A limit line that slopes in arm curves in moment, so each such edge carries a `control` point: the edge is the quadratic Bézier curve through it, which matches the limit exactly.
+In this package, `findMomentEnvelope` gives an envelope's corners as weight and moment, in the same order and down to the same floor as `findEnvelopePolygon`, and `findMomentEnvelopes` gives every envelope's, down to basic empty weight. A limit line that is straight in arm and slopes curves in moment, so each such edge carries a `control` point: the edge is the quadratic Bézier curve through it, which matches the limit exactly. An envelope straight in moment has straight edges here, and its `findEnvelopePolygon` edges curve instead: each sloping one carries a `control` point for a quadratic Bézier curve that meets the limit at both corners with the same slope. That curve is close to the limit, not exact.
 
 **Empty weight center of gravity (EWCG)** (p. G‑3). "This is the center of gravity of the aircraft in the empty condition, containing only the items specified in the aircraft empty weight. This CG is an essential part of the weight and balance record of the aircraft."
 

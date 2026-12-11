@@ -17,6 +17,7 @@ import {
   convertProfileFile,
   convertVolume,
   convertWeight,
+  findCgLimits,
   findFuelProblems,
   findLoadingPhases,
   findProfileProblems,
@@ -369,6 +370,27 @@ describe('convertProfile', () => {
     expect(back.basicEmptyArm).toBeCloseTo(36.1, 10);
     expect(back.cgEnvelopes[0]?.aftLimits[0]?.arm).toBeCloseTo(47.3, 10);
     expect(back.fuelTanks[0]?.capacity).toBeCloseTo(276, 10);
+  });
+
+  it('keeps lines straight in moment', () => {
+    const inMoment: AircraftProfile = {
+      ...everyPart,
+      cgEnvelopes: everyPart.cgEnvelopes.map((envelope) => ({
+        ...envelope,
+        interpolation: 'moment',
+      })),
+    };
+    const [normal] = inMoment.cgEnvelopes;
+    const [converted] = convertProfile(inMoment, kgMm).cgEnvelopes;
+    if (normal === undefined || converted === undefined) {
+      throw new Error('no envelope');
+    }
+
+    expect(converted.interpolation).toBe('moment');
+    expect(findCgLimits(converted, 2000 * lb)?.forwardArm).toBeCloseTo(
+      (findCgLimits(normal, 2000)?.forwardArm ?? 0) * 25.4,
+      9,
+    );
   });
 
   it('leaves the profile it was given unchanged', () => {

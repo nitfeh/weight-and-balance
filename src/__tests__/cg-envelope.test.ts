@@ -3,9 +3,12 @@ import { describe, expect, it } from 'vitest';
 import {
   type AircraftProfile,
   type CgEnvelope,
+  type CgMomentLimits,
+  type EnvelopePolygonPoint,
   type MomentEnvelopeCorner,
   checkCgEnvelope,
   checkCgEnvelopes,
+  convertMomentLimitsToArms,
   findCgLimits,
   findCgMargins,
   findEnvelopeMaxWeight,
@@ -694,6 +697,261 @@ describe('findMomentEnvelopes', () => {
           { weight: 1874, moment: 1874 * 42 },
         ],
       },
+    ]);
+  });
+});
+
+describe('convertMomentLimitsToArms', () => {
+  // FF §2.5.3.4 (p. 32): 88.2 (moment/1,000) at 2,300 lb is 38.35 in. The aft
+  // point is ours.
+  it('converts ForeFlight’s worked point', () => {
+    expect(
+      convertMomentLimitsToArms({
+        category: 'normal',
+        reductionFactor: 1000,
+        forwardLimits: [{ weight: 2300, moment: 88.2 }],
+        aftLimits: [{ weight: 2300, moment: 108.1 }],
+      }),
+    ).toEqual({
+      category: 'normal',
+      forwardLimits: [{ weight: 2300, arm: (88.2 * 1000) / 2300 }],
+      aftLimits: [{ weight: 2300, arm: 47 }],
+      interpolation: 'moment',
+    });
+    expect((88.2 * 1000) / 2300).toBeCloseTo(38.35, 2);
+  });
+
+  it('gives the same arms from full moments and from moments ÷ 100', () => {
+    const full = convertMomentLimitsToArms(fig610Moments(1));
+    const divided = convertMomentLimitsToArms(fig610Moments(100));
+
+    expect(full.forwardLimits).toEqual([
+      { weight: 3250, arm: 106.6 },
+      { weight: 3900, arm: 110.6 },
+    ]);
+    expect(full.aftLimits).toEqual([
+      { weight: 3250, arm: 117.5 },
+      { weight: 3900, arm: 117.5 },
+    ]);
+    const lines = [
+      [divided.forwardLimits, full.forwardLimits],
+      [divided.aftLimits, full.aftLimits],
+    ] as const;
+    for (const [dividedLine, fullLine] of lines) {
+      for (const [index, point] of dividedLine.entries()) {
+        expect(point.weight).toBe(fullLine[index]?.weight);
+        expect(point.arm).toBeCloseTo(fullLine[index]?.arm ?? 0, 12);
+      }
+    }
+  });
+
+  it('gives a negative arm for a negative moment', () => {
+    const envelope = convertMomentLimitsToArms({
+      category: 'normal',
+      forwardLimits: [{ weight: 2000, moment: -4000 }],
+      aftLimits: [{ weight: 2000, moment: 8000 }],
+    });
+
+    expect(envelope.forwardLimits).toEqual([{ weight: 2000, arm: -2 }]);
+    expect(envelope.aftLimits).toEqual([{ weight: 2000, arm: 4 }]);
+  });
+});
+
+// Fig. 6-10's corners as weight and moment: our own moment limits, since no
+// source prints a table of them. 106.6 × 3,250 = 346,450; 110.6 × 3,900 =
+// 431,340; 117.5 × 3,250 = 381,875; 117.5 × 3,900 = 458,250.
+function fig610Moments(reductionFactor: 1 | 100): CgMomentLimits {
+  return {
+    category: 'normal',
+    reductionFactor,
+    forwardLimits: [
+      { weight: 3250, moment: 346450 / reductionFactor },
+      { weight: 3900, moment: 431340 / reductionFactor },
+    ],
+    aftLimits: [
+      { weight: 3250, moment: 381875 / reductionFactor },
+      { weight: 3900, moment: 458250 / reductionFactor },
+    ],
+  };
+}
+
+describe('an envelope straight in moment', () => {
+  const envelope = convertMomentLimitsToArms(fig610Moments(100));
+  const asArms: CgEnvelope = { ...envelope, interpolation: 'arm' };
+
+  // (346,450 + 431,340) ÷ 2 ÷ 3,575 = 108.7818…, where the arm line gives 108.6.
+  it('reads its limits straight in moment', () => {
+    expect(findCgLimits(envelope, 3575)).toEqual({
+      forwardArm: 777790 / 2 / 3575,
+      aftArm: 117.5,
+    });
+    expect(findCgLimits(asArms, 3575)?.forwardArm).toBeCloseTo(108.6, 12);
+    expect(findEnvelopeStatus(envelope, 3575, 108.7)).toBe('forwardOfLimit');
+    expect(findEnvelopeStatus(asArms, 3575, 108.7)).toBe('within');
+  });
+
+  it('puts every limit on the straight moment line between its points', () => {
+    for (let weight = 3250; weight <= 3900; weight += 13) {
+      const limits = findCgLimits(envelope, weight);
+      const fraction = (weight - 3250) / 650;
+      expect((limits?.forwardArm ?? 0) * weight).toBeCloseTo(
+        346450 + (431340 - 346450) * fraction,
+        6,
+      );
+      expect((limits?.aftArm ?? 0) * weight).toBeCloseTo(117.5 * weight, 6);
+    }
+  });
+
+  it('gives each point its own arm and holds the lowest below it', () => {
+    const [low, high] = envelope.forwardLimits;
+    const [aftLow, aftHigh] = envelope.aftLimits;
+
+    expect(findCgLimits(envelope, 3250)).toEqual({
+      forwardArm: low?.arm,
+      aftArm: aftLow?.arm,
+    });
+    expect(findCgLimits(envelope, 3900)).toEqual({
+      forwardArm: high?.arm,
+      aftArm: aftHigh?.arm,
+    });
+    expect(findCgLimits(envelope, 2400)).toEqual({
+      forwardArm: low?.arm,
+      aftArm: aftLow?.arm,
+    });
+    expect(findCgLimits(envelope, 3901)).toBeUndefined();
+  });
+
+  // FAA Fig. 6-6 (p. 6-4): takeoff 3,781 lb and 4,296 (moment ÷ 100), landing
+  // 3,571 lb and 4,050.
+  it('checks Fig. 6-6’s takeoff and landing', () => {
+    const takeoff = checkCgEnvelope(envelope, 3781, 429600 / 3781);
+    expect(takeoff.status).toBe('within');
+    expect(takeoff.weightMargin).toBe(119);
+    expect(takeoff.cgMargins?.forward).toBeCloseTo(3.650198, 6);
+    expect(takeoff.cgMargins?.aft).toBeCloseTo(3.879265, 6);
+    expect(
+      checkCgEnvelope(asArms, 3781, 429600 / 3781).cgMargins?.forward,
+    ).toBeCloseTo(3.753043, 6);
+
+    const landing = checkCgEnvelope(envelope, 3571, 405000 / 3571);
+    expect(landing.status).toBe('within');
+    expect(landing.cgMargins?.forward).toBeCloseTo(4.656231, 6);
+    expect(landing.cgMargins?.aft).toBeCloseTo(4.08639, 6);
+    expect(
+      checkCgEnvelope(asArms, 3571, 405000 / 3571).cgMargins?.forward,
+    ).toBeCloseTo(4.838225, 6);
+  });
+
+  it('agrees with arm lines when every line is a constant arm', () => {
+    // FF §2.5.3.2 (p. 30): forward 78.3 in, aft 108.5 in, 3,200 lb maximum.
+    const rectangle: CgEnvelope = {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 1500, arm: 78.3 },
+        { weight: 3200, arm: 78.3 },
+      ],
+      aftLimits: [
+        { weight: 1500, arm: 108.5 },
+        { weight: 3200, arm: 108.5 },
+      ],
+    };
+    const inMoment: CgEnvelope = { ...rectangle, interpolation: 'moment' };
+
+    for (const weight of [1000, 1500, 2345.6, 3200, 3300]) {
+      expect(findCgLimits(inMoment, weight)).toEqual(
+        findCgLimits(rectangle, weight),
+      );
+      expect(checkCgEnvelope(inMoment, weight, 90)).toEqual(
+        checkCgEnvelope(rectangle, weight, 90),
+      );
+    }
+    expect(findEnvelopePolygon(inMoment, 1200)).toEqual(
+      findEnvelopePolygon(rectangle, 1200),
+    );
+    expect(findMomentEnvelope(inMoment, 1200)).toEqual(
+      findMomentEnvelope(rectangle, 1200),
+    );
+  });
+});
+
+// The point at t on a polygon edge: a quadratic Bézier through the corner's
+// control, or a straight line without one.
+function findPolygonEdgePoint(
+  from: EnvelopePolygonPoint,
+  to: EnvelopePolygonPoint,
+  t: number,
+): { weight: number; arm: number } {
+  const control = to.control ?? {
+    weight: (from.weight + to.weight) / 2,
+    arm: (from.arm + to.arm) / 2,
+  };
+  const along = (a: number, c: number, b: number): number =>
+    (1 - t) ** 2 * a + 2 * t * (1 - t) * c + t ** 2 * b;
+  return {
+    weight: along(from.weight, control.weight, to.weight),
+    arm: along(from.arm, control.arm, to.arm),
+  };
+}
+
+describe('findEnvelopePolygon of an envelope straight in moment', () => {
+  const envelope = convertMomentLimitsToArms(fig610Moments(1));
+
+  it('curves each sloping edge', () => {
+    expect(findEnvelopePolygon(envelope, 2400)).toEqual([
+      { weight: 2400, arm: 106.6 },
+      { weight: 3250, arm: 106.6 },
+      {
+        weight: 3900,
+        arm: 110.6,
+        control: {
+          weight: (2 * 3250 * 3900) / 7150,
+          arm: (3250 * 106.6 + 3900 * 110.6) / 7150,
+        },
+      },
+      { weight: 3900, arm: 117.5 },
+      { weight: 3250, arm: 117.5 },
+      { weight: 2400, arm: 117.5 },
+    ]);
+  });
+
+  it.each([
+    ['Fig. 6-10’s forward edge', envelope, 0.001],
+    [
+      'a wide edge from 81 in at 1,500 lb to 89 in at 2,400 lb',
+      convertMomentLimitsToArms({
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1500, moment: 1500 * 81 },
+          { weight: 2400, moment: 2400 * 89 },
+        ],
+        aftLimits: [{ weight: 2400, moment: 2400 * 92.5 }],
+      }),
+      0.02,
+    ],
+  ])('draws %s close to the limit', (_name, limits, tolerance) => {
+    const points = findEnvelopePolygon(limits);
+    const index = points.findIndex(({ control }) => control !== undefined);
+    const from = points[index - 1];
+    const to = points[index];
+    if (from === undefined || to === undefined) {
+      throw new Error('no curved edge');
+    }
+
+    for (let step = 0; step <= 10; step += 1) {
+      const { weight, arm } = findPolygonEdgePoint(from, to, step / 10);
+      const forwardArm = findCgLimits(limits, weight)?.forwardArm ?? 0;
+      expect(Math.abs(arm - forwardArm)).toBeLessThan(tolerance);
+    }
+  });
+
+  it('gives a moment envelope with straight edges only', () => {
+    expect(findMomentEnvelope(envelope, 2400)).toEqual([
+      { weight: 2400, moment: 2400 * 106.6 },
+      { weight: 3250, moment: 3250 * 106.6 },
+      { weight: 3900, moment: 3900 * 110.6 },
+      { weight: 3900, moment: 3900 * 117.5 },
+      { weight: 3250, moment: 3250 * 117.5 },
+      { weight: 2400, moment: 2400 * 117.5 },
     ]);
   });
 });

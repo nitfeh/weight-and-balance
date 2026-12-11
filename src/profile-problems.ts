@@ -1,5 +1,9 @@
 import { findBasicOperatingWeight } from '@/aircraft-profile.js';
-import { findCgLimits, findEnvelopeMaxWeight } from '@/cg-envelope.js';
+import {
+  convertMomentLimitsToArms,
+  findCgLimits,
+  findEnvelopeMaxWeight,
+} from '@/cg-envelope.js';
 import {
   type BurnSequenceTankLeftOutProblem,
   type BurnSequenceUnknownTankProblem,
@@ -10,8 +14,13 @@ import {
 import type { LoadingPhaseName } from '@/loading-phases.js';
 import type { AircraftCategory } from '@/schemas/aircraft-category.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
-import type { CgEnvelope, CgLimitPoint } from '@/schemas/cg-envelope.js';
+import type {
+  CgEnvelope,
+  CgLimitPoint,
+  MomentLimitPoint,
+} from '@/schemas/cg-envelope.js';
 import type { FuelTank } from '@/schemas/fuel-tank.js';
+import type { ReductionFactor } from '@/schemas/reduction-factor.js';
 import type { StationContents } from '@/schemas/station.js';
 
 /** How serious a profile problem is. */
@@ -64,9 +73,6 @@ export interface NoLimitPointAtEmptyWeightProblem {
   basicEmptyWeight: number;
   lowestWeight: number;
 }
-
-/** A number by which a moment is divided: 1 for a full moment, or 100 or 1,000. */
-export type ReductionFactor = 1 | 100 | 1000;
 
 /** An envelope that no loading can be within at `weight`, above basic operating weight. Always a warning. `forwardArm` and `aftArm` are the envelope's limits there; `foremostArm` and `aftmostArm` bound every CG a loading can reach there. `reductionFactor`, when present, is the first factor that brings the envelope within reach when every arm is read as a moment divided by it. */
 export interface EnvelopeOutOfReachProblem {
@@ -468,17 +474,15 @@ function readAsMoments(
   envelope: CgEnvelope,
   reductionFactor: ReductionFactor,
 ): CgEnvelope {
-  const readLine = (points: readonly CgLimitPoint[]): CgLimitPoint[] =>
-    points.map(({ weight, arm }) => ({
-      weight,
-      arm: (arm * reductionFactor) / weight,
-    }));
+  const readLine = (points: readonly CgLimitPoint[]): MomentLimitPoint[] =>
+    points.map(({ weight, arm }) => ({ weight, moment: arm }));
 
-  return {
-    ...envelope,
+  return convertMomentLimitsToArms({
+    category: envelope.category,
     forwardLimits: readLine(envelope.forwardLimits),
     aftLimits: readLine(envelope.aftLimits),
-  };
+    reductionFactor,
+  });
 }
 
 function findCountedTwiceProblems(

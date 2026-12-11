@@ -1,6 +1,12 @@
 import { assertAmount } from '@/assertions.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
-import type { CgEnvelope, CgLimitPoint } from '@/schemas/cg-envelope.js';
+import type {
+  CgEnvelope,
+  CgLimitInterpolation,
+  CgLimitPoint,
+  CgMomentLimits,
+  MomentLimitPoint,
+} from '@/schemas/cg-envelope.js';
 
 /** The forward and aft CG limits at one weight. */
 export interface CgLimits {
@@ -16,7 +22,7 @@ export function findEnvelopeMaxWeight(envelope: CgEnvelope): number {
   );
 }
 
-/** Returns the forward and aft CG limits at a weight, interpolated along each line. Below a line's lowest point, that point's arm applies. Returns undefined above the envelope's maximum weight. */
+/** Returns the forward and aft CG limits at a weight, interpolated along each line in arm, or in moment when the envelope's `interpolation` is `moment`. Below a line's lowest point, that point's arm applies. Returns undefined above the envelope's maximum weight. */
 export function findCgLimits(
   envelope: CgEnvelope,
   weight: number,
@@ -25,8 +31,12 @@ export function findCgLimits(
     return undefined;
   }
   return {
-    forwardArm: findLimitArm(envelope.forwardLimits, weight),
-    aftArm: findLimitArm(envelope.aftLimits, weight),
+    forwardArm: findLimitArm(
+      envelope.forwardLimits,
+      weight,
+      envelope.interpolation,
+    ),
+    aftArm: findLimitArm(envelope.aftLimits, weight, envelope.interpolation),
   };
 }
 
@@ -114,10 +124,32 @@ export function checkCgEnvelopes(
   );
 }
 
-/** A corner of an envelope polygon. */
-export interface EnvelopePolygonPoint {
+/** Returns weight-against-moment limits as a CG envelope: each point's arm is its moment times the reduction factor, divided by its weight, and the envelope's lines stay straight in moment. */
+export function convertMomentLimitsToArms(limits: CgMomentLimits): CgEnvelope {
+  const reductionFactor = limits.reductionFactor ?? 1;
+  const convertLine = (points: readonly MomentLimitPoint[]): CgLimitPoint[] =>
+    points.map(({ weight, moment }) => ({
+      weight,
+      arm: (moment * reductionFactor) / weight,
+    }));
+
+  return {
+    category: limits.category,
+    forwardLimits: convertLine(limits.forwardLimits),
+    aftLimits: convertLine(limits.aftLimits),
+    interpolation: 'moment',
+  };
+}
+
+/** A point on a weight-against-arm chart. */
+export interface ArmPoint {
   weight: number;
   arm: number;
+}
+
+/** A corner of an envelope polygon. `control` is the quadratic Bézier control point of the edge from the previous corner, present when that edge curves. */
+export interface EnvelopePolygonPoint extends ArmPoint {
+  control?: ArmPoint;
 }
 
 /** One envelope's polygon, named by its category. */
@@ -126,7 +158,7 @@ export interface EnvelopePolygon {
   points: EnvelopePolygonPoint[];
 }
 
-/** Returns an envelope's corners: up the forward line from the bottom, then down the aft line from the top. The top is the envelope's maximum weight. The bottom is the lowest point of either line, or the floor weight when that is lower; below a line's lowest point its arm holds. */
+/** Returns an envelope's corners: up the forward line from the bottom, then down the aft line from the top. The top is the envelope's maximum weight. The bottom is the lowest point of either line, or the floor weight when that is lower; below a line's lowest point its arm holds. When the envelope's lines are straight in moment, a sloping edge curves in arm, and it carries the control point of a quadratic Bézier curve that meets the limit at both corners with the same slope. The limit itself is a hyperbola, so the curve is close to it, not exact. */
 export function findEnvelopePolygon(
   envelope: CgEnvelope,
   floorWeight?: number,
@@ -143,9 +175,38 @@ export function findEnvelopePolygon(
   const bottom =
     floorWeight === undefined ? lowest : Math.min(lowest, floorWeight);
 
-  const forward = findPolygonSide(envelope.forwardLimits, bottom, top);
-  const aft = findPolygonSide(envelope.aftLimits, bottom, top).reverse();
-  return [...forward, ...aft];
+  const forward = findPolygonSide(
+    envelope,
+    envelope.forwardLimits,
+    bottom,
+    top,
+  );
+  const aft = findPolygonSide(envelope, envelope.aftLimits, bottom, top);
+  const corners = [...forward, ...aft.reverse()];
+
+  if (envelope.interpolation !== 'moment') {
+    return corners;
+  }
+  return corners.map((corner, index): EnvelopePolygonPoint => {
+    const previous = corners[index - 1];
+    if (
+      previous === undefined ||
+      previous.weight === corner.weight ||
+      previous.arm === corner.arm
+    ) {
+      return corner;
+    }
+    const weightSum = previous.weight + corner.weight;
+    return {
+      ...corner,
+      control: {
+        weight: (2 * previous.weight * corner.weight) / weightSum,
+        arm:
+          (previous.weight * previous.arm + corner.weight * corner.arm) /
+          weightSum,
+      },
+    };
+  });
 }
 
 /** Returns each envelope's polygon in profile order, down to basic empty weight. */
@@ -175,7 +236,7 @@ export interface MomentEnvelope {
   points: MomentEnvelopeCorner[];
 }
 
-/** Returns an envelope's corners as weight and moment, in the order and down to the floor of findEnvelopePolygon. A limit line that slopes in arm curves in moment, so each such edge carries the control point that makes it a quadratic Bézier curve, which is exact. */
+/** Returns an envelope's corners as weight and moment, in the order and down to the floor of findEnvelopePolygon. A limit line that is straight in arm and slopes curves in moment, so each such edge carries the control point that makes it a quadratic Bézier curve, which is exact. A line straight in moment has no curved edges. */
 export function findMomentEnvelope(
   envelope: CgEnvelope,
   floorWeight?: number,
@@ -186,6 +247,7 @@ export function findMomentEnvelope(
     const corner: MomentEnvelopeCorner = { weight, moment: weight * arm };
     const previous = polygon[index - 1];
     if (
+      envelope.interpolation !== 'moment' &&
       previous !== undefined &&
       previous.weight !== weight &&
       previous.arm !== arm
@@ -210,10 +272,11 @@ export function findMomentEnvelopes(
 }
 
 function findPolygonSide(
+  envelope: CgEnvelope,
   points: readonly CgLimitPoint[],
   bottom: number,
   top: number,
-): EnvelopePolygonPoint[] {
+): ArmPoint[] {
   const weights = [
     bottom,
     ...points
@@ -224,7 +287,7 @@ function findPolygonSide(
 
   return [...new Set(weights)].map((weight) => ({
     weight,
-    arm: findLimitArm(points, weight),
+    arm: findLimitArm(points, weight, envelope.interpolation),
   }));
 }
 
@@ -236,7 +299,11 @@ function findHighestWeight(points: readonly CgLimitPoint[]): number {
   return Math.max(...points.map(({ weight }) => weight));
 }
 
-function findLimitArm(points: readonly CgLimitPoint[], weight: number): number {
+function findLimitArm(
+  points: readonly CgLimitPoint[],
+  weight: number,
+  interpolation: CgLimitInterpolation = 'arm',
+): number {
   const sorted = [...points].sort((a, b) => a.weight - b.weight);
   let lower: CgLimitPoint | undefined;
 
@@ -244,6 +311,16 @@ function findLimitArm(points: readonly CgLimitPoint[], weight: number): number {
     if (weight <= upper.weight) {
       if (weight === upper.weight || lower === undefined) {
         return upper.arm;
+      }
+      if (interpolation === 'moment') {
+        const lowerMoment = lower.weight * lower.arm;
+        const upperMoment = upper.weight * upper.arm;
+        return (
+          (lowerMoment +
+            ((upperMoment - lowerMoment) * (weight - lower.weight)) /
+              (upper.weight - lower.weight)) /
+          weight
+        );
       }
       return (
         lower.arm +

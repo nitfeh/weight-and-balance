@@ -334,3 +334,69 @@ describe('checkCgPath', () => {
     ]);
   });
 });
+
+describe('checkCgPath against lines straight in moment', () => {
+  // Every weight at 108.7 in: 3,250 lb empty and 650 lb of fuel, all burned.
+  // Fig. 6-10's corners: the forward limit reaches 108.7 at 3,591.25 lb when
+  // straight in arm, and at 78,000 ÷ 21.9 = 3,561.64 lb when straight in
+  // moment (346,450 + 130.6 (W − 3,250) = 108.7 W).
+  const profile = (interpolation: 'arm' | 'moment'): AircraftProfile => ({
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 3250,
+    basicEmptyArm: 108.7,
+    maxRampWeight: 3900,
+    maxTakeoffWeight: 3900,
+    maxLandingWeight: 3900,
+    stations: [],
+    fuelTanks: [{ id: 'main', arm: 108.7, capacity: 650, unusableFuel: 0 }],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 3250, arm: 106.6 },
+          { weight: 3900, arm: 110.6 },
+        ],
+        aftLimits: [
+          { weight: 3250, arm: 117.5 },
+          { weight: 3900, arm: 117.5 },
+        ],
+        interpolation,
+      },
+    ],
+  });
+  const loading: Loading = {
+    installedEquipmentIds: [],
+    loads: [],
+    fuelLoads: [{ tankId: 'main', weight: 650, basis: 'usable' }],
+    startAndTaxiFuel: 0,
+    fuelBurned: 650,
+  };
+
+  it.each([
+    ['arm', 3900 - 3591.25],
+    ['moment', 3900 - 78000 / 21.9],
+  ] as const)(
+    'finds where the CG passes a limit straight in %s',
+    (interpolation, toFuelUsed) => {
+      const [check] = checkCgPath(profile(interpolation), loading);
+      const [stretch] = check?.stretchesOutside ?? [];
+
+      expect(check?.stretchesOutside).toHaveLength(1);
+      expect(stretch?.status).toBe('forwardOfLimit');
+      expect(stretch?.fromFuelUsed).toBe(0);
+      expect(stretch?.toFuelUsed).toBeCloseTo(toFuelUsed, 9);
+    },
+  );
+
+  it('agrees with arm lines when every line is a constant arm', () => {
+    const envelope = constantEnvelope('normal', 40.5, 50);
+
+    expect(
+      checkCgPath(
+        withEnvelopes({ ...envelope, interpolation: 'moment' }),
+        auxFirst,
+      ),
+    ).toEqual(checkCgPath(withEnvelopes(envelope), auxFirst));
+  });
+});

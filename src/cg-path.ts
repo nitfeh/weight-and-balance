@@ -189,7 +189,7 @@ function findStretchesOutside(
   return stretches;
 }
 
-/** The fuel used strictly inside a piece at which the CG arm equals a limit. Within a piece, weight, moment and each limit arm are straight lines in fuel used, so moment − limit arm × weight is a quadratic. */
+/** The fuel used strictly inside a piece at which the CG arm equals a limit. Within a piece, weight and moment are straight lines in fuel used. A limit straight in arm makes moment − limit arm × weight a quadratic; a limit straight in moment makes it a straight line. */
 function findLimitCrossings(
   envelope: CgEnvelope,
   path: readonly CgPathPoint[],
@@ -216,6 +216,17 @@ function findLimitCrossings(
   ];
 
   return limitPairs.flatMap(([startArm, endArm]) => {
+    if (envelope.interpolation === 'moment') {
+      const startLimitMoment = startArm * start.weight;
+      const endLimitMoment = endArm * end.weight;
+      return findRoots(
+        0,
+        momentChange - (endLimitMoment - startLimitMoment),
+        start.moment - startLimitMoment,
+      )
+        .filter((t) => t > 0 && t < 1)
+        .map((t) => from + t * (to - from));
+    }
     const armChange = endArm - startArm;
     const roots = findRoots(
       -armChange * weightChange,
