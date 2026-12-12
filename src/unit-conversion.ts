@@ -103,6 +103,7 @@ export function convertProfile(
     maxZeroFuelWeight,
     burnSequence,
     meanAerodynamicChord,
+    gearRetractionMomentChange,
     combinedLimits,
     optionalEquipment,
   } = profile;
@@ -142,6 +143,13 @@ export function convertProfile(
         leadingEdgeArm: length(meanAerodynamicChord.leadingEdgeArm),
         length: length(meanAerodynamicChord.length),
       },
+    }),
+    ...(gearRetractionMomentChange !== undefined && {
+      gearRetractionMomentChange: convertMoment(
+        gearRetractionMomentChange,
+        from,
+        units,
+      ),
     }),
     ...(combinedLimits && {
       combinedLimits: combinedLimits.map((limit) => ({

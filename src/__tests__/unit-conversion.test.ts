@@ -189,6 +189,7 @@ const everyPart: AircraftProfile = {
     },
   ],
   meanAerodynamicChord: { leadingEdgeArm: 20.1, length: 61.6 },
+  gearRetractionMomentChange: 3052,
   combinedLimits: [
     { id: 'baggage', stationIds: ['baggageA', 'baggageB'], maxWeight: 160 },
   ],
@@ -255,6 +256,7 @@ describe('convertProfile', () => {
           aftLimits: [{ weight: w(2200), arm: 40.5 }],
         },
       ],
+      gearRetractionMomentChange: w(3052),
       combinedLimits: [
         {
           id: 'baggage',
@@ -319,6 +321,7 @@ describe('convertProfile', () => {
         },
       ],
       meanAerodynamicChord: { leadingEdgeArm: l(20.1), length: l(61.6) },
+      gearRetractionMomentChange: l(3052),
       optionalEquipment: [
         { id: 'radio', weight: 2.42, arm: l(-79.65), inBasicEmptyWeight: true },
       ],
@@ -339,6 +342,12 @@ describe('convertProfile', () => {
     });
   });
 
+  it('converts the gear retraction moment change by both factors', () => {
+    expect(convertProfile(everyPart, kgMm).gearRetractionMomentChange).toBe(
+      convertMoment(3052, lbIn, kgMm),
+    );
+  });
+
   it('gives a profile that parses', () => {
     const converted = convertProfile(everyPart, kgMm);
 
@@ -357,6 +366,7 @@ describe('convertProfile', () => {
       maxZeroFuelWeight: _zeroFuel,
       burnSequence: _sequence,
       meanAerodynamicChord: _mac,
+      gearRetractionMomentChange: _gear,
       combinedLimits: _limits,
       optionalEquipment: _equipment,
       ...bare
@@ -374,6 +384,7 @@ describe('convertProfile', () => {
     expect(back.basicEmptyArm).toBeCloseTo(36.1, 10);
     expect(back.cgEnvelopes[0]?.aftLimits[0]?.arm).toBeCloseTo(47.3, 10);
     expect(back.fuelTanks[0]?.capacity).toBeCloseTo(276, 10);
+    expect(back.gearRetractionMomentChange).toBeCloseTo(3052, 9);
   });
 
   it('keeps lines straight in moment', () => {

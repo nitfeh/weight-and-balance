@@ -22,6 +22,7 @@ export const profilePartSchema = z.enum([
   'fuelTanks',
   'cgEnvelopes',
   'meanAerodynamicChord',
+  'gearRetractionMomentChange',
   'optionalEquipment',
   'burnSequence',
 ]);

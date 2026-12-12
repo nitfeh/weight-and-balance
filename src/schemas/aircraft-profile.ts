@@ -16,7 +16,7 @@ import { weightSchema } from '@/schemas/weight.js';
 export const oilInEmptyWeightSchema = z.enum(['full', 'undrainable']);
 export type OilInEmptyWeight = z.infer<typeof oilInEmptyWeightSchema>;
 
-/** An aircraft's fixed data. Weight is what ICAO calls mass. Arms are positive aft of the datum. */
+/** An aircraft's fixed data. Weight is what ICAO calls mass. Arms are positive aft of the datum. `gearRetractionMomentChange` is the full moment the landing gear adds when it retracts, positive aft. */
 export const aircraftProfileSchema = z.strictObject({
   aircraftCategory: aircraftCategorySchema.optional(),
   weightUnit: weightUnitSchema,
@@ -34,6 +34,7 @@ export const aircraftProfileSchema = z.strictObject({
   burnSequence: burnSequenceSchema.optional(),
   cgEnvelopes: z.array(cgEnvelopeSchema).min(1),
   meanAerodynamicChord: meanAerodynamicChordSchema.optional(),
+  gearRetractionMomentChange: z.number().optional(),
   combinedLimits: z.array(combinedLimitSchema).optional(),
   optionalEquipment: z.array(optionalEquipmentSchema).optional(),
 });

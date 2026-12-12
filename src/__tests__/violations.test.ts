@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   type AircraftProfile,
   type Loading,
+  type LoadingPhase,
+  type LoadingPhases,
   findLoadingPhases,
   findViolations,
 } from '@/weight-and-balance.js';
@@ -453,6 +455,151 @@ describe('findViolations', () => {
           loading(108),
         ),
       ).toEqual([]);
+    });
+  });
+
+  describe('gear up', () => {
+    const phase = (weight: number, moment: number): LoadingPhase => ({
+      weight,
+      moment,
+      arm: moment / weight,
+    });
+
+    // Cessna 1978 Model R182 POH, p. 2-7: maximum takeoff and landing weight
+    // 3,100 lb; CG range forward 33.0 at 2,250 lb or less, 35.5 at 2,700 lb
+    // and 40.9 at 3,100 lb, aft 47.0 at all weights; "Moment Change Due To
+    // Retracting Landing Gear: +3052 lb.-ins." Fig. 6-5 (p. 6-10): empty
+    // weight 1,808 lb at 62.0 moment/1000, ramp 3,112 lb at 139.5.
+    const r182: AircraftProfile = {
+      weightUnit: 'lb',
+      lengthUnit: 'in',
+      basicEmptyWeight: 1808,
+      basicEmptyArm: 62000 / 1808,
+      maxRampWeight: 3112,
+      maxTakeoffWeight: 3100,
+      maxLandingWeight: 3100,
+      stations: [],
+      fuelTanks: [],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 2250, arm: 33.0 },
+            { weight: 2700, arm: 35.5 },
+            { weight: 3100, arm: 40.9 },
+          ],
+          aftLimits: [
+            { weight: 2250, arm: 47.0 },
+            { weight: 3100, arm: 47.0 },
+          ],
+        },
+      ],
+      gearRetractionMomentChange: 3052,
+    };
+
+    // Fig. 6-5: zero fuel is the ramp less 450 lb of fuel at 21.6
+    // moment/1000, and takeoff is 3,100 lb at 138.9. The landing, 300 lb of
+    // that fuel burned at its 48.0 in, is ours.
+    const fig65: LoadingPhases = {
+      zeroFuel: phase(2662, 117900),
+      ramp: phase(3112, 139500),
+      takeoff: phase(3100, 138900),
+      landing: phase(2800, 124500),
+    };
+
+    it('finds nothing in the Cessna R182 sample loading', () => {
+      expect(findViolations(r182, fig65, [])).toEqual([]);
+    });
+
+    // Ours from here: R182 limits, loadings near them.
+    it('finds a takeoff CG within gear down and aft of the limit gear up', () => {
+      const phases = { ...fig65, takeoff: phase(2800, 128800) };
+
+      expect(findViolations(r182, phases, [])).toEqual([
+        {
+          code: 'aftOfLimit',
+          severity: 'error',
+          phase: 'takeoff',
+          category: 'normal',
+          limit: 47,
+          actual: 131852 / 2800,
+          excess: 131852 / 2800 - 47,
+          isGearUp: true,
+        },
+      ]);
+      expect(131852 / 2800 - 47).toBeCloseTo(0.09, 10);
+    });
+
+    it('finds a landing CG forward of the limit gear up for a negative moment change', () => {
+      const profile = { ...r182, gearRetractionMomentChange: -3052 };
+      const phases = { ...fig65, landing: phase(3100, 128650) };
+
+      const violations = findViolations(profile, phases, []);
+
+      expect(violations).toHaveLength(1);
+      expect(violations[0]).toMatchObject({
+        code: 'forwardOfLimit',
+        severity: 'error',
+        phase: 'landing',
+        category: 'normal',
+        actual: 125598 / 3100,
+        isGearUp: true,
+      });
+      expect(violations[0]?.limit).toBeCloseTo(40.9, 10);
+      expect(violations[0]?.excess).toBeCloseTo(0.384516, 6);
+    });
+
+    it('finds a CG out of limits both gear down and gear up, gear down first', () => {
+      const phases = { ...fig65, takeoff: phase(3100, 146320) };
+
+      expect(findViolations(r182, phases, [])).toEqual([
+        {
+          code: 'aftOfLimit',
+          severity: 'error',
+          phase: 'takeoff',
+          category: 'normal',
+          limit: 47,
+          actual: 146320 / 3100,
+          excess: 146320 / 3100 - 47,
+        },
+        {
+          code: 'aftOfLimit',
+          severity: 'error',
+          phase: 'takeoff',
+          category: 'normal',
+          limit: 47,
+          actual: 149372 / 3100,
+          excess: 149372 / 3100 - 47,
+          isGearUp: true,
+        },
+      ]);
+    });
+
+    it('checks only takeoff and landing gear up', () => {
+      // 46.5 in at zero fuel and ramp would be aft of 47.0 gear up.
+      const phases = {
+        ...fig65,
+        zeroFuel: phase(2662, 2662 * 46.5),
+        ramp: phase(3100, 3100 * 46.5),
+      };
+
+      expect(findViolations(r182, phases, [])).toEqual([]);
+    });
+
+    it('adds nothing gear up above the envelope', () => {
+      const phases = { ...fig65, takeoff: phase(3150, 3150 * 44) };
+
+      expect(findViolations(r182, phases, []).map(({ code }) => code)).toEqual([
+        'overMaxWeight',
+        'aboveEnvelope',
+      ]);
+    });
+
+    it('checks nothing gear up when the profile has no moment change', () => {
+      const { gearRetractionMomentChange: _change, ...profile } = r182;
+      const phases = { ...fig65, takeoff: phase(2800, 128800) };
+
+      expect(findViolations(profile, phases, [])).toEqual([]);
     });
   });
 });

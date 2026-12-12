@@ -137,6 +137,28 @@ describe('aircraftProfileSchema', () => {
     expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
   });
 
+  it.each([
+    // Cessna R182 POH (1978), p. 2-7: +3052 lb-in.
+    ['a positive', 3052],
+    ['a negative', -3052],
+    ['a zero', 0],
+  ])('accepts %s gear retraction moment change', (_, change) => {
+    const profile: AircraftProfile = {
+      ...c172s,
+      gearRetractionMomentChange: change,
+    };
+    expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+  });
+
+  it.each([
+    ['a string', '3052'],
+    ['NaN', Number.NaN],
+    ['an infinite', Number.POSITIVE_INFINITY],
+  ])('rejects %s gear retraction moment change', (_, change) => {
+    const profile = { ...c172s, gearRetractionMomentChange: change };
+    expect(aircraftProfileSchema.safeParse(profile).success).toBe(false);
+  });
+
   it('accepts a profile with an aircraft category', () => {
     const profile: AircraftProfile = { ...c172s, aircraftCategory: 'airplane' };
     expect(aircraftProfileSchema.parse(profile)).toEqual(profile);

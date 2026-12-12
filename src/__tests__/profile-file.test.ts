@@ -247,6 +247,27 @@ describe('findProfileFileProblems', () => {
     expect(findProfileFileProblems(cited)).toEqual([]);
   });
 
+  it('finds an uncited gear retraction moment change', () => {
+    // Ours: A-675 given the Cessna R182 POH's +3,052 lb-in (p. 2-7).
+    const profile: AircraftProfile = {
+      ...a675,
+      gearRetractionMomentChange: 3052,
+    };
+    const file: ProfileFile = { ...a675File, profile };
+    expect(findProfileFileProblems(file)).toEqual([
+      uncited('gearRetractionMomentChange'),
+    ]);
+
+    const cited: ProfileFile = {
+      ...file,
+      sources: [
+        ...file.sources,
+        { ...tcds, covers: ['gearRetractionMomentChange'] },
+      ],
+    };
+    expect(findProfileFileProblems(cited)).toEqual([]);
+  });
+
   it('finds uncited combined limits and optional equipment', () => {
     // TCDS A-675, p. 4: Item 106(a), an oil filter, 4 lb at -19. The 400 lb
     // cabin limit across the seats and baggage is ours.

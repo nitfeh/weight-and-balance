@@ -77,7 +77,7 @@ export interface UncitedPartProblem {
 /** A problem with a profile file: one of its profile's problems, or a part of it no citation covers. */
 export type ProfileFileProblem = ProfileProblem | UncitedPartProblem;
 
-/** Returns every problem with a profile file: its profile's problems as `findProfileProblems` lists them, then each part of the profile that holds data and that no citation covers, in the order `profilePartSchema` lists parts. Empty weight, maximum weights and CG envelopes always hold data; stations, fuel tanks, combined limits and optional equipment when the list has an item; the empty-weight CG range, the mean aerodynamic chord and the burn sequence when there is one. An empty list means none was found. */
+/** Returns every problem with a profile file: its profile's problems as `findProfileProblems` lists them, then each part of the profile that holds data and that no citation covers, in the order `profilePartSchema` lists parts. Empty weight, maximum weights and CG envelopes always hold data; stations, fuel tanks, combined limits and optional equipment when the list has an item; the empty-weight CG range, the mean aerodynamic chord, the gear retraction moment change and the burn sequence when there is one. An empty list means none was found. */
 export function findProfileFileProblems(
   file: ProfileFile,
 ): ProfileFileProblem[] {
@@ -111,6 +111,8 @@ function hasData(profile: AircraftProfile, part: ProfilePart): boolean {
       return (profile.combinedLimits ?? []).length > 0;
     case 'meanAerodynamicChord':
       return profile.meanAerodynamicChord !== undefined;
+    case 'gearRetractionMomentChange':
+      return profile.gearRetractionMomentChange !== undefined;
     case 'optionalEquipment':
       return (profile.optionalEquipment ?? []).length > 0;
     case 'burnSequence':
