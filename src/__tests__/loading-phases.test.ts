@@ -669,3 +669,249 @@ describe('findLoadingAtFuelUsed', () => {
     );
   });
 });
+
+// FAA-H-8083-1B, Figs. 8-1 and 8-4 (pp. 8-2 to 8-4): a helicopter with lateral
+// arms from butt line zero, positive right. 50 gal of fuel, 48 gal usable, at
+// 6 lb/gal. Fig. 8-1 gives one CG range; its limits are used as they are.
+const helicopter: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1545,
+  basicEmptyArm: 101.4,
+  basicEmptyLateralArm: 0.2,
+  maxRampWeight: 2250,
+  maxTakeoffWeight: 2250,
+  maxLandingWeight: 2250,
+  stations: [
+    { type: 'seat', id: 'pilot', arm: 64, lateralArm: 13.5 },
+    { type: 'seat', id: 'passenger', arm: 64, lateralArm: -13.5 },
+    { type: 'cargo', id: 'baggage', arm: 105, lateralArm: 0, maxWeight: 100 },
+  ],
+  fuelTanks: [
+    { id: 'main', arm: 96, lateralArm: -8.4, capacity: 300, unusableFuel: 12 },
+  ],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 1600, arm: 92 },
+        { weight: 2250, arm: 92 },
+      ],
+      aftLimits: [
+        { weight: 1600, arm: 98 },
+        { weight: 2250, arm: 95 },
+      ],
+    },
+  ],
+};
+
+// Fig. 8-4, with the 26 gal of the first leg (p. 8-3) burned.
+const fig84: Loading = {
+  installedEquipmentIds: [],
+  loads: [
+    { stationId: 'pilot', kind: 'person', weight: 200 },
+    { stationId: 'passenger', kind: 'person', weight: 170 },
+  ],
+  fuelLoads: [{ tankId: 'main', weight: 288, basis: 'usable' }],
+  startAndTaxiFuel: 0,
+  fuelBurned: 156,
+};
+
+describe('lateral moments and CG', () => {
+  it('works FAA Fig. 8-4: 2,203 lb, 207,991 lb-in, lateral offset moment -1,705', () => {
+    const { zeroFuel, ramp, takeoff, landing } = findLoadingPhases(
+      helicopter,
+      fig84,
+    );
+
+    expect(ramp.weight).toBe(2203);
+    expect(ramp.moment).toBeCloseTo(207991, 8);
+    expect(ramp.arm).toBeCloseTo(207991 / 2203, 10);
+    expect(ramp.lateralMoment).toBeCloseTo(-1705.2, 8);
+    expect(ramp.lateralArm).toBeCloseTo(-1705.2 / 2203, 10);
+    expect(takeoff).toEqual(ramp);
+    // As printed: CG 94.4, lateral offset moment -1,705.
+    expect(ramp.arm).toBeCloseTo(94.4, 1);
+    expect(ramp.lateralMoment).toBeCloseTo(-1705, 0);
+
+    expect(zeroFuel.weight).toBe(1915);
+    expect(zeroFuel.lateralMoment).toBeCloseTo(714, 8);
+    expect(zeroFuel.lateralArm).toBeCloseTo(714 / 1915, 10);
+
+    expect(landing.weight).toBe(2047);
+    expect(landing.moment).toBeCloseTo(193015, 8);
+    expect(landing.arm).toBeCloseTo(193015 / 2047, 10);
+    expect(landing.lateralMoment).toBeCloseTo(-394.8, 8);
+    expect(landing.lateralArm).toBeCloseTo(-394.8 / 2047, 10);
+  });
+
+  // Figs. 8-5 and 8-6 print the moments of 156 lb of fuel (14,976 and -1,310)
+  // where 132 lb remain, so these come from the weights, not the totals.
+  it('works the second leg of FAA Fig. 8-5 from its weights', () => {
+    const secondLeg: Loading = {
+      ...fig84,
+      loads: [{ stationId: 'pilot', kind: 'person', weight: 200 }],
+      fuelLoads: [{ tankId: 'main', weight: 132, basis: 'usable' }],
+      fuelBurned: 0,
+    };
+    const { ramp } = findLoadingPhases(helicopter, secondLeg);
+
+    expect(ramp.weight).toBe(1877);
+    expect(ramp.moment).toBeCloseTo(182135, 8);
+    expect(ramp.arm).toBeCloseTo(182135 / 1877, 10);
+    expect(ramp.lateralMoment).toBeCloseTo(1900.2, 8);
+    expect(ramp.lateralArm).toBeCloseTo(1900.2 / 1877, 10);
+  });
+
+  it('works the 150 lb passenger of FAA Fig. 8-6 from its weights', () => {
+    const withPassenger: Loading = {
+      ...fig84,
+      loads: [
+        { stationId: 'pilot', kind: 'person', weight: 200 },
+        { stationId: 'passenger', kind: 'person', weight: 150 },
+      ],
+      fuelLoads: [{ tankId: 'main', weight: 132, basis: 'usable' }],
+      fuelBurned: 0,
+    };
+    const { ramp } = findLoadingPhases(helicopter, withPassenger);
+
+    expect(ramp.weight).toBe(2027);
+    expect(ramp.moment).toBeCloseTo(191735, 8);
+    expect(ramp.arm).toBeCloseTo(191735 / 2027, 10);
+    expect(ramp.lateralMoment).toBeCloseTo(-124.8, 8);
+    expect(ramp.lateralArm).toBeCloseTo(-124.8 / 2027, 10);
+  });
+
+  // MD 500 RFM, CSP-HE/HS-1, 369HE. Basic weight 1,138 lb at 125,965 lb-in
+  // (Example I, p. 6-13) and lateral -0.5 (Example III, p. 6-17). Pilot and
+  // forward passenger at station 73.5 (Table 6-2), lateral -13.0 and +18.1
+  // (Table 6-3). Cargo at 50,800 / 500 = 101.6 (Example II, p. 6-15). Fuel CG
+  // varies with quantity (Fig. 6-7): 340 lb at 32,912 lb-in (its example) and
+  // 400 lb at 39,100 lb-in (Example II), on the centreline (Example III).
+  // Capacity 435 lb, 422 lb usable (Fig. 6-7 notes); maximum 2,550 lb (p. 2-4).
+  const md500: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1138,
+    basicEmptyArm: 125965 / 1138,
+    basicEmptyLateralArm: -0.5,
+    maxRampWeight: 2550,
+    maxTakeoffWeight: 2550,
+    maxLandingWeight: 2550,
+    stations: [
+      { type: 'seat', id: 'pilot', arm: 73.5, lateralArm: -13 },
+      { type: 'seat', id: 'passengerFwdRh', arm: 73.5, lateralArm: 18.1 },
+      { type: 'cargo', id: 'cargo', arm: 101.6, lateralArm: 2 },
+    ],
+    fuelTanks: [
+      {
+        id: 'main',
+        lateralArm: 0,
+        capacity: 435,
+        unusableFuel: 13,
+        momentTable: [
+          { weight: 0, moment: 0 },
+          { weight: 340, moment: 32912 },
+          { weight: 400, moment: 39100 },
+        ],
+      },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [{ weight: 2550, arm: 99 }],
+        aftLimits: [{ weight: 2550, arm: 104 }],
+      },
+    ],
+  };
+
+  it('works MD 500 Example III: +0.58 in at zero fuel, +0.48 in at gross weight', () => {
+    const { zeroFuel, ramp } = findLoadingPhases(md500, {
+      installedEquipmentIds: [],
+      loads: [
+        { stationId: 'pilot', kind: 'person', weight: 170 },
+        { stationId: 'passengerFwdRh', kind: 'person', weight: 170 },
+        { stationId: 'cargo', kind: 'object', weight: 400 },
+      ],
+      fuelLoads: [{ tankId: 'main', weight: 400, basis: 'usable' }],
+      startAndTaxiFuel: 0,
+      fuelBurned: 0,
+    });
+
+    expect(zeroFuel.weight).toBe(1878);
+    expect(zeroFuel.lateralMoment).toBeCloseTo(1098, 8);
+    expect(zeroFuel.lateralArm).toBeCloseTo(1098 / 1878, 10);
+    expect(ramp.weight).toBe(2278);
+    expect(ramp.moment).toBeCloseTo(191595 + 39100, 8);
+    expect(ramp.lateralMoment).toBeCloseTo(1098, 8);
+    expect(ramp.lateralArm).toBeCloseTo(1098 / 2278, 10);
+    // As printed: +0.58 in and +0.48 in.
+    expect(zeroFuel.lateralArm).toBeCloseTo(0.58, 2);
+    expect(ramp.lateralArm).toBeCloseTo(0.48, 2);
+  });
+
+  it('moves the lateral CG right as a left tank burns first', () => {
+    const twoSides: AircraftProfile = {
+      ...helicopter,
+      fuelTanks: [
+        {
+          id: 'left',
+          arm: 96,
+          lateralArm: -10,
+          capacity: 100,
+          unusableFuel: 0,
+        },
+        {
+          id: 'right',
+          arm: 96,
+          lateralArm: 10,
+          capacity: 100,
+          unusableFuel: 0,
+        },
+      ],
+      burnSequence: [{ tankIds: ['left'] }, { tankIds: ['right'] }],
+    };
+    const loading: Loading = {
+      installedEquipmentIds: [],
+      loads: [{ stationId: 'baggage', kind: 'object', weight: 0 }],
+      fuelLoads: [
+        { tankId: 'left', weight: 100, basis: 'usable' },
+        { tankId: 'right', weight: 100, basis: 'usable' },
+      ],
+      startAndTaxiFuel: 0,
+      fuelBurned: 150,
+    };
+
+    const lateralMoments = [0, 50, 100, 150].map(
+      (fuelUsed) =>
+        findLoadingAtFuelUsed(twoSides, loading, fuelUsed).lateralMoment,
+    );
+    // 309 empty; 100 lb at -10 and 100 at +10, then the left tank burns.
+    expect(lateralMoments).toEqual([309, 809, 1309, 809]);
+    expect(findLoadingPhases(twoSides, loading).landing.lateralMoment).toBe(
+      809,
+    );
+  });
+
+  it('gives no lateral fields on a profile without lateral data', () => {
+    const phases = findLoadingPhases(twin, fig66);
+    for (const phase of Object.values(phases)) {
+      expect(phase).not.toHaveProperty('lateralMoment');
+      expect(phase).not.toHaveProperty('lateralArm');
+    }
+  });
+
+  it('throws for a part with no lateral arm on a profile with lateral data', () => {
+    const profile: AircraftProfile = {
+      ...helicopter,
+      stations: [
+        { type: 'seat', id: 'pilot', arm: 64, lateralArm: 13.5 },
+        { type: 'seat', id: 'passenger', arm: 64 },
+      ],
+    };
+    expect(() => findLoadingPhases(profile, fig84)).toThrow(
+      'The profile has lateral data, but "passenger" in stations has no lateral arm',
+    );
+    expect(() => findLoadingAtFuelUsed(profile, fig84, 0)).toThrow(RangeError);
+  });
+});

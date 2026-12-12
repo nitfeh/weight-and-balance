@@ -450,3 +450,143 @@ describe('findLoadingBreakdown', () => {
     });
   });
 });
+
+// FAA-H-8083-1B, Figs. 8-1 and 8-4 (pp. 8-2 to 8-4): lateral arms from butt
+// line zero, positive right; 50 gal of fuel, 48 gal usable, at 6 lb/gal.
+const helicopter: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1545,
+  basicEmptyArm: 101.4,
+  basicEmptyLateralArm: 0.2,
+  maxRampWeight: 2250,
+  maxTakeoffWeight: 2250,
+  maxLandingWeight: 2250,
+  stations: [
+    { type: 'seat', id: 'pilot', arm: 64, lateralArm: 13.5 },
+    { type: 'seat', id: 'passenger', arm: 64, lateralArm: -13.5 },
+  ],
+  fuelTanks: [
+    { id: 'main', arm: 96, lateralArm: -8.4, capacity: 300, unusableFuel: 12 },
+  ],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 1600, arm: 92 },
+        { weight: 2250, arm: 92 },
+      ],
+      aftLimits: [
+        { weight: 1600, arm: 98 },
+        { weight: 2250, arm: 95 },
+      ],
+    },
+  ],
+};
+
+// Fig. 8-4, with the 26 gal of the first leg (p. 8-3) burned.
+const fig84: Loading = {
+  installedEquipmentIds: [],
+  loads: [
+    { stationId: 'pilot', kind: 'person', weight: 200 },
+    { stationId: 'passenger', kind: 'person', weight: 170 },
+  ],
+  fuelLoads: [{ tankId: 'main', weight: 288, basis: 'usable' }],
+  startAndTaxiFuel: 0,
+  fuelBurned: 156,
+};
+
+describe('findLoadingBreakdown with lateral data', () => {
+  const breakdown = findLoadingBreakdown(helicopter, fig84);
+
+  it('gives the lateral arm and moment of every row', () => {
+    expect(breakdown.basicEmptyWeight.lateralArm).toBe(0.2);
+    expect(breakdown.basicEmptyWeight.lateralMoment).toBeCloseTo(309, 10);
+    expect(breakdown.stations).toEqual([
+      {
+        stationId: 'pilot',
+        weight: 200,
+        arm: 64,
+        moment: 12800,
+        lateralArm: 13.5,
+        lateralMoment: 2700,
+      },
+      {
+        stationId: 'passenger',
+        weight: 170,
+        arm: 64,
+        moment: 10880,
+        lateralArm: -13.5,
+        lateralMoment: -2295,
+      },
+    ]);
+    const [tank] = breakdown.fuelTanks;
+    expect(tank?.ramp.lateralArm).toBe(-8.4);
+    expect(tank?.ramp.lateralMoment).toBeCloseTo(-2419.2, 10);
+    expect(tank?.landing.lateralMoment).toBeCloseTo(-1108.8, 10);
+  });
+
+  it("adds up to each phase's lateral moment", () => {
+    for (const phase of ['zeroFuel', 'ramp', 'takeoff', 'landing'] as const) {
+      const rows = [
+        breakdown.emptyWeight,
+        ...breakdown.stations,
+        ...(phase === 'zeroFuel'
+          ? []
+          : breakdown.fuelTanks.map((tank) => tank[phase])),
+      ];
+      const sum = rows.reduce(
+        (total, row) => total + (row.lateralMoment ?? 0),
+        0,
+      );
+      expect(sum).toBeCloseTo(breakdown.phases[phase].lateralMoment ?? 0, 8);
+    }
+  });
+
+  it("gives an installed item's lateral moment", () => {
+    const profile: AircraftProfile = {
+      ...helicopter,
+      optionalEquipment: [
+        {
+          id: 'dualControls',
+          weight: 10,
+          arm: 64,
+          lateralArm: -10,
+          inBasicEmptyWeight: false,
+        },
+      ],
+    };
+    const { equipmentChanges } = findLoadingBreakdown(profile, {
+      ...fig84,
+      installedEquipmentIds: ['dualControls'],
+    });
+    expect(equipmentChanges).toEqual([
+      {
+        equipmentId: 'dualControls',
+        weight: 10,
+        arm: 64,
+        moment: 640,
+        lateralArm: -10,
+        lateralMoment: -100,
+      },
+    ]);
+  });
+
+  it('gives no lateral fields without lateral data', () => {
+    const { basicEmptyLateralArm: _lateral, ...profile } = helicopter;
+    const plain = findLoadingBreakdown(
+      {
+        ...profile,
+        stations: [
+          { type: 'seat', id: 'pilot', arm: 64 },
+          { type: 'seat', id: 'passenger', arm: 64 },
+        ],
+        fuelTanks: [{ id: 'main', arm: 96, capacity: 300, unusableFuel: 12 }],
+      },
+      fig84,
+    );
+    expect(plain.basicEmptyWeight).not.toHaveProperty('lateralArm');
+    expect(plain.stations[0]).not.toHaveProperty('lateralMoment');
+    expect(plain.fuelTanks[0]?.ramp).not.toHaveProperty('lateralMoment');
+  });
+});

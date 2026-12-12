@@ -1759,3 +1759,104 @@ describe('findProfileProblems: moment tables', () => {
     ]);
   });
 });
+
+describe('findProfileProblems: lateral arms', () => {
+  // FAA-H-8083-1B, Fig. 8-1 (p. 8-2).
+  const helicopter: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    maxRampWeight: 2250,
+    maxTakeoffWeight: 2250,
+    maxLandingWeight: 2250,
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1600, arm: 92 },
+          { weight: 2250, arm: 92 },
+        ],
+        aftLimits: [
+          { weight: 1600, arm: 98 },
+          { weight: 2250, arm: 95 },
+        ],
+      },
+    ],
+    basicEmptyWeight: 1545,
+    basicEmptyArm: 101.4,
+    basicEmptyLateralArm: 0.2,
+    stations: [
+      { type: 'seat', id: 'pilot', arm: 64, lateralArm: 13.5 },
+      { type: 'seat', id: 'passenger', arm: 64, lateralArm: -13.5 },
+    ],
+    fuelTanks: [
+      {
+        id: 'main',
+        arm: 96,
+        lateralArm: -8.4,
+        capacity: 300,
+        unusableFuel: 12,
+      },
+    ],
+  };
+  const lateralProblems = (profile: AircraftProfile) =>
+    findProfileProblems(profile).filter(({ code }) =>
+      ['missingLateralArm', 'missingEmptyLateralArm'].includes(code),
+    );
+
+  it('finds none when every part has a lateral arm', () => {
+    expect(lateralProblems(helicopter)).toEqual([]);
+  });
+
+  it('finds none without any lateral data', () => {
+    expect(lateralProblems(withEnvelopes([fig51Normal]))).toEqual([]);
+  });
+
+  it('flags each part with no lateral arm on a profile with lateral data', () => {
+    const profile: AircraftProfile = {
+      ...helicopter,
+      stations: [
+        { type: 'seat', id: 'pilot', arm: 64, lateralArm: 13.5 },
+        { type: 'seat', id: 'passenger', arm: 64 },
+      ],
+      fuelTanks: [{ id: 'main', arm: 96, capacity: 300, unusableFuel: 12 }],
+      optionalEquipment: [
+        { id: 'hoist', weight: 50, arm: 90, inBasicEmptyWeight: false },
+      ],
+    };
+    expect(lateralProblems(profile)).toEqual([
+      {
+        code: 'missingLateralArm',
+        severity: 'error',
+        list: 'stations',
+        id: 'passenger',
+      },
+      {
+        code: 'missingLateralArm',
+        severity: 'error',
+        list: 'fuelTanks',
+        id: 'main',
+      },
+      {
+        code: 'missingLateralArm',
+        severity: 'error',
+        list: 'optionalEquipment',
+        id: 'hoist',
+      },
+    ]);
+  });
+
+  it('flags lateral arms with no basic empty lateral arm, once', () => {
+    const { basicEmptyLateralArm: _lateral, ...profile } = helicopter;
+    expect(lateralProblems(profile)).toEqual([
+      { code: 'missingEmptyLateralArm', severity: 'error' },
+    ]);
+  });
+
+  it('still checks the envelopes when a lateral arm is missing', () => {
+    const profile: AircraftProfile = {
+      ...helicopter,
+      stations: [{ type: 'seat', id: 'pilot', arm: 64 }],
+    };
+    expect(() => findProfileProblems(profile)).not.toThrow();
+  });
+});

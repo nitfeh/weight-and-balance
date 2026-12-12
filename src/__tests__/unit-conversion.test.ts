@@ -731,3 +731,140 @@ describe('convertOilDensity', () => {
     ).toBeCloseTo(0.8986982048767248, 15);
   });
 });
+
+// FAA-H-8083-1B, Figs. 8-1 and 8-4 (pp. 8-2 to 8-4): lateral arms from butt
+// line zero, positive right; 50 gal of fuel, 48 gal usable, at 6 lb/gal.
+const helicopter: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1545,
+  basicEmptyArm: 101.4,
+  basicEmptyLateralArm: 0.2,
+  maxRampWeight: 2250,
+  maxTakeoffWeight: 2250,
+  maxLandingWeight: 2250,
+  stations: [
+    { type: 'seat', id: 'pilot', arm: 64, lateralArm: 13.5 },
+    { type: 'seat', id: 'passenger', arm: 64, lateralArm: -13.5 },
+  ],
+  fuelTanks: [
+    { id: 'main', arm: 96, lateralArm: -8.4, capacity: 300, unusableFuel: 12 },
+  ],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 1600, arm: 92 },
+        { weight: 2250, arm: 92 },
+      ],
+      aftLimits: [
+        { weight: 1600, arm: 98 },
+        { weight: 2250, arm: 95 },
+      ],
+    },
+  ],
+};
+
+// Fig. 8-4, with the 26 gal of the first leg (p. 8-3) burned.
+const fig84: Loading = {
+  installedEquipmentIds: [],
+  loads: [
+    { stationId: 'pilot', kind: 'person', weight: 200 },
+    { stationId: 'passenger', kind: 'person', weight: 170 },
+  ],
+  fuelLoads: [{ tankId: 'main', weight: 288, basis: 'usable' }],
+  startAndTaxiFuel: 0,
+  fuelBurned: 156,
+};
+
+describe('convertProfile with lateral data', () => {
+  // An item of ours, so every kind of part carries a lateral arm.
+  const withEquipment: AircraftProfile = {
+    ...helicopter,
+    optionalEquipment: [
+      {
+        id: 'dualControls',
+        weight: 10,
+        arm: 64,
+        lateralArm: -10,
+        inBasicEmptyWeight: false,
+      },
+    ],
+  };
+
+  it('converts every lateral arm as a length', () => {
+    const converted = convertProfile(withEquipment, {
+      weightUnit: 'lb',
+      lengthUnit: 'mm',
+    });
+    expect(converted.basicEmptyLateralArm).toBeCloseTo(0.2 * 25.4, 10);
+    expect(converted.stations.map(({ lateralArm }) => lateralArm)).toEqual([
+      13.5 * 25.4,
+      -13.5 * 25.4,
+    ]);
+    expect(converted.fuelTanks[0]?.lateralArm).toBeCloseTo(-8.4 * 25.4, 10);
+    expect(converted.optionalEquipment?.[0]?.lateralArm).toBe(-10 * 25.4);
+  });
+
+  it("converts a moment table tank's lateral arm", () => {
+    const profile: AircraftProfile = {
+      ...helicopter,
+      fuelTanks: [
+        {
+          id: 'main',
+          lateralArm: -8.4,
+          capacity: 300,
+          unusableFuel: 12,
+          momentTable: [
+            { weight: 0, moment: 0 },
+            { weight: 288, moment: 27648 },
+          ],
+        },
+      ],
+    };
+    const [tank] = convertProfile(profile, kgMm).fuelTanks;
+    expect(tank?.lateralArm).toBeCloseTo(-8.4 * 25.4, 10);
+  });
+
+  it('leaves lateral arms alone in a new weight unit', () => {
+    const converted = convertProfile(withEquipment, {
+      weightUnit: 'kg',
+      lengthUnit: 'in',
+    });
+    expect(converted.basicEmptyLateralArm).toBe(0.2);
+    expect(converted.fuelTanks[0]?.lateralArm).toBe(-8.4);
+  });
+
+  it('leaves lateral arms out when the profile has none', () => {
+    const { basicEmptyLateralArm: _lateral, ...profile } = helicopter;
+    const converted = convertProfile(
+      {
+        ...profile,
+        stations: [{ type: 'seat', id: 'pilot', arm: 64 }],
+        fuelTanks: [{ id: 'main', arm: 96, capacity: 300, unusableFuel: 12 }],
+      },
+      kgMm,
+    );
+    expect(converted).not.toHaveProperty('basicEmptyLateralArm');
+    expect(converted.stations[0]).not.toHaveProperty('lateralArm');
+    expect(converted.fuelTanks[0]).not.toHaveProperty('lateralArm');
+  });
+
+  it('gives the converted lateral moment and CG at every phase', () => {
+    const phases = findLoadingPhases(helicopter, fig84);
+    const converted = findLoadingPhases(
+      convertProfile(helicopter, kgMm),
+      convertLoading(helicopter, fig84, kgMm),
+    );
+    for (const name of ['zeroFuel', 'ramp', 'takeoff', 'landing'] as const) {
+      expect(converted[name].lateralMoment).toBeCloseTo(
+        convertMoment(phases[name].lateralMoment ?? Number.NaN, lbIn, kgMm),
+        8,
+      );
+      expect(converted[name].lateralArm).toBeCloseTo(
+        convertLength(phases[name].lateralArm ?? Number.NaN, 'in', 'mm'),
+        8,
+      );
+    }
+  });
+});

@@ -5,6 +5,7 @@ import { weightSchema } from '@/schemas/weight.js';
 const stationFields = {
   id: z.string().min(1),
   arm: z.number(),
+  lateralArm: z.number().optional(),
   maxWeight: weightSchema.optional(),
 };
 
@@ -50,7 +51,7 @@ export const aircraftItemStationSchema = z.strictObject({
 });
 export type AircraftItemStation = z.infer<typeof aircraftItemStationSchema>;
 
-/** A place a load goes, at an arm from the datum, positive aft. */
+/** A place a load goes, at an arm from the datum, positive aft, and on a profile with lateral data a lateral arm from butt line zero, positive right. */
 export const stationSchema = z.discriminatedUnion('type', [
   seatStationSchema,
   seatRowStationSchema,

@@ -37,6 +37,16 @@ describe('stationSchema', () => {
     expect(stationSchema.safeParse({ ...seat, arm: -14 }).success).toBe(true);
   });
 
+  // FAA-H-8083-1B, Fig. 8-1 (p. 8-2): seats at (L-13.5) and (R+13.5).
+  it.each([
+    ['a single seat', { ...seat, lateralArm: -13.5 }],
+    ['a row of seats', { ...seatRow, lateralArm: 0 }],
+    ['a cargo area', { ...cargo, lateralArm: 13.5 }],
+    ['an aircraft item', { ...aircraftItem, lateralArm: 0 }],
+  ])('accepts a lateral arm on %s', (_, station) => {
+    expect(stationSchema.parse(station)).toEqual(station);
+  });
+
   it.each([
     ['a single seat', { ...seat, fixedWeight: 170 }],
     ['a cargo area', { ...cargo, fixedWeight: 25 }],
@@ -91,6 +101,11 @@ describe('stationSchema', () => {
       'an infinite fixed weight',
       { ...cargo, fixedWeight: Number.POSITIVE_INFINITY },
     ],
+    [
+      'an infinite lateral arm',
+      { ...seat, lateralArm: Number.NEGATIVE_INFINITY },
+    ],
+    ['a lateral arm as text', { ...seat, lateralArm: '13.5' }],
   ])('rejects %s', (_, station) => {
     expect(stationSchema.safeParse(station).success).toBe(false);
   });

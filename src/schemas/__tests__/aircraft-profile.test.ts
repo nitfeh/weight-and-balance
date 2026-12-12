@@ -178,11 +178,21 @@ describe('aircraftProfileSchema', () => {
     expect(aircraftProfileSchema.safeParse(profile).success).toBe(true);
   });
 
+  // FAA-H-8083-1B, Fig. 8-1 (p. 8-2): +0.2 lateral offset.
+  it.each([
+    ['right', 0.2],
+    ['left', -0.2],
+  ])('accepts a basic empty lateral arm to the %s', (_, lateralArm) => {
+    const profile = { ...c172s, basicEmptyLateralArm: lateralArm };
+    expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+  });
+
   it.each([
     ['a zero weight', { basicEmptyWeight: 0 }],
     ['a negative weight', { maxTakeoffWeight: -2550 }],
     ['a zero-fuel limit of NaN', { maxZeroFuelWeight: Number.NaN }],
     ['an infinite arm', { basicEmptyArm: Number.POSITIVE_INFINITY }],
+    ['a lateral arm of NaN', { basicEmptyLateralArm: Number.NaN }],
     ['an unknown unit', { weightUnit: 'stone' }],
     ['unknown oil in empty weight', { oilInEmptyWeight: 'drained' }],
     ['an unknown aircraft category', { aircraftCategory: 'normal' }],

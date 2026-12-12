@@ -1,4 +1,8 @@
-import { type EmptyWeight, findEmptyWeight } from '@/aircraft-profile.js';
+import {
+  type EmptyWeight,
+  findEmptyWeight,
+  hasLateralData,
+} from '@/aircraft-profile.js';
 import {
   findFuelMoment,
   findRemainingFuel,
@@ -10,27 +14,33 @@ import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type { FuelTank } from '@/schemas/fuel-tank.js';
 import type { Loading } from '@/schemas/loading.js';
 
-/** An optional equipment item installed or removed against basic empty weight. A removed item's weight and moment are negative. */
+/** An optional equipment item installed or removed against basic empty weight. A removed item's weight and moments are negative. The lateral arm and moment are there on a profile with lateral data. */
 export interface EquipmentChange {
   equipmentId: string;
   weight: number;
   arm: number;
   moment: number;
+  lateralArm?: number;
+  lateralMoment?: number;
 }
 
-/** A station's weight, arm and moment: its fixed weight, or the sum of its loads. */
+/** A station's weight, arm and moment: its fixed weight, or the sum of its loads. The lateral arm and moment are there on a profile with lateral data. */
 export interface StationBreakdown {
   stationId: string;
   weight: number;
   arm: number;
   moment: number;
+  lateralArm?: number;
+  lateralMoment?: number;
 }
 
-/** Usable fuel in one tank at one phase. `arm` is absent when the tank is empty and has a moment table. */
+/** Usable fuel in one tank at one phase. `arm` is absent when the tank is empty and has a moment table. The lateral arm and moment are there on a profile with lateral data. */
 export interface TankFuel {
   weight: number;
   moment: number;
   arm?: number;
+  lateralArm?: number;
+  lateralMoment?: number;
 }
 
 /** One tank's usable fuel at ramp, takeoff and landing. */
@@ -51,12 +61,23 @@ export interface LoadingBreakdown {
   phases: LoadingPhases;
 }
 
-/** Returns the weight, arm and moment of each part of a loading: basic empty weight, each optional equipment item installed or removed against it, the empty weight they make, every station in profile order, and every tank's usable fuel at ramp, takeoff and landing, with the phase totals. Throws a RangeError for any problem findLoadingPhases throws for. */
+/** Returns the weight, arm and moment of each part of a loading, and on a profile with lateral data the lateral arm and moment: basic empty weight, each optional equipment item installed or removed against it, the empty weight they make, every station in profile order, and every tank's usable fuel at ramp, takeoff and landing, with the phase totals. Throws a RangeError for any problem findLoadingPhases throws for. */
 export function findLoadingBreakdown(
   profile: AircraftProfile,
   loading: Loading,
 ): LoadingBreakdown {
   const phases = findLoadingPhases(profile, loading);
+  const isLateral = hasLateralData(profile);
+  const lateral = (
+    weight: number,
+    lateralArm: number | undefined,
+  ): { lateralArm: number; lateralMoment: number } | undefined =>
+    isLateral
+      ? {
+          lateralArm: lateralArm ?? 0,
+          lateralMoment: weight * (lateralArm ?? 0),
+        }
+      : undefined;
 
   const installed = new Set(loading.installedEquipmentIds);
   const equipmentChanges: EquipmentChange[] = [];
@@ -69,6 +90,7 @@ export function findLoadingBreakdown(
         weight,
         arm: item.arm,
         moment: weight * item.arm,
+        ...lateral(weight, item.lateralArm),
       });
     }
   }
@@ -86,6 +108,7 @@ export function findLoadingBreakdown(
       weight,
       arm: station.arm,
       moment: weight * station.arm,
+      ...lateral(weight, station.lateralArm),
     };
   });
 
@@ -104,9 +127,9 @@ export function findLoadingBreakdown(
 
   const fuelTanks = profile.fuelTanks.map((tank): TankBreakdown => ({
     tankId: tank.id,
-    ramp: toTankFuel(tank, atRamp.get(tank.id) ?? 0),
-    takeoff: toTankFuel(tank, atTakeoff.get(tank.id) ?? 0),
-    landing: toTankFuel(tank, atLanding.get(tank.id) ?? 0),
+    ramp: toTankFuel(tank, atRamp.get(tank.id) ?? 0, isLateral),
+    takeoff: toTankFuel(tank, atTakeoff.get(tank.id) ?? 0, isLateral),
+    landing: toTankFuel(tank, atLanding.get(tank.id) ?? 0, isLateral),
   }));
 
   return {
@@ -114,6 +137,10 @@ export function findLoadingBreakdown(
       weight: profile.basicEmptyWeight,
       moment: profile.basicEmptyWeight * profile.basicEmptyArm,
       arm: profile.basicEmptyArm,
+      ...(profile.basicEmptyLateralArm !== undefined && {
+        lateralMoment: profile.basicEmptyWeight * profile.basicEmptyLateralArm,
+        lateralArm: profile.basicEmptyLateralArm,
+      }),
     },
     equipmentChanges,
     emptyWeight: findEmptyWeight(profile, loading.installedEquipmentIds),
@@ -123,12 +150,20 @@ export function findLoadingBreakdown(
   };
 }
 
-function toTankFuel(tank: FuelTank, weight: number): TankFuel {
+function toTankFuel(
+  tank: FuelTank,
+  weight: number,
+  isLateral: boolean,
+): TankFuel {
   const moment = findFuelMoment(tank, weight);
+  const lateralArm = tank.lateralArm ?? 0;
+  const lateral = isLateral
+    ? { lateralArm, lateralMoment: weight * lateralArm }
+    : undefined;
   if (!hasMomentTable(tank)) {
-    return { weight, moment, arm: tank.arm };
+    return { weight, moment, arm: tank.arm, ...lateral };
   }
   return weight === 0
-    ? { weight, moment }
-    : { weight, moment, arm: moment / weight };
+    ? { weight, moment, ...lateral }
+    : { weight, moment, arm: moment / weight, ...lateral };
 }

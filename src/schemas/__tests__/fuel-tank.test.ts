@@ -48,6 +48,14 @@ describe('fuelTankSchema', () => {
     expect(fuelTankSchema.parse(leftTank)).toEqual(leftTank);
   });
 
+  // FAA-H-8083-1B, Fig. 8-1 (p. 8-2): fuel at (-8.4 lateral offset).
+  it.each([
+    ['a fixed arm', { ...leftTank, lateralArm: -8.4 }],
+    ['a moment table', { ...tank1, lateralArm: 0 }],
+  ])('accepts a lateral arm on a tank with %s', (_, tank) => {
+    expect(fuelTankSchema.parse(tank)).toEqual(tank);
+  });
+
   it('accepts a negative arm', () => {
     expect(fuelTankSchema.safeParse({ ...leftTank, arm: -14 }).success).toBe(
       true,
@@ -73,6 +81,7 @@ describe('fuelTankSchema', () => {
     ['unusable fuel equal to capacity', { ...leftTank, unusableFuel: 630 }],
     ['unusable fuel above capacity', { ...leftTank, unusableFuel: 631 }],
     ['an infinite arm', { ...leftTank, arm: Number.POSITIVE_INFINITY }],
+    ['a lateral arm of NaN', { ...tank1, lateralArm: Number.NaN }],
     ['a missing unusable fuel', { id: 'left', arm: 61, capacity: 630 }],
     ['a misspelled key', { ...leftTank, capacty: 630 }],
   ])('rejects %s', (_, tank) => {

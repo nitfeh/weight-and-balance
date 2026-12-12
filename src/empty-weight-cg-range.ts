@@ -11,7 +11,7 @@ export interface EmptyWeightCgRangeCheck {
   isWithinRange: boolean;
 }
 
-/** Checks the empty-weight CG, with the given optional equipment installed and the rest removed, against the profile's empty-weight CG range, comparing exactly. Returns undefined when the profile has no range. Throws a RangeError for an id that names no item. */
+/** Checks the empty-weight CG, with the given optional equipment installed and the rest removed, against the profile's empty-weight CG range, comparing exactly. Returns undefined when the profile has no range. Throws a RangeError for an id that names no item, and for a part with no lateral arm on a profile with lateral data. */
 export function checkEmptyWeightCgRange(
   profile: AircraftProfile,
   installedEquipmentIds: readonly string[],

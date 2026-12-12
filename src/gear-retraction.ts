@@ -7,7 +7,7 @@ export interface GearUpPhases {
   landing: LoadingPhase;
 }
 
-/** Returns the takeoff and landing phases with the landing gear retracted: the same weight, the moment plus the profile's gear retraction moment change, and the CG arm from them. Throws a RangeError when the profile has no gear retraction moment change. */
+/** Returns the takeoff and landing phases with the landing gear retracted: the same weight, the moment plus the profile's gear retraction moment change, and the CG arm from them. A lateral moment and lateral arm stay as they are. Throws a RangeError when the profile has no gear retraction moment change. */
 export function findGearUpPhases(
   profile: AircraftProfile,
   phases: LoadingPhases,
@@ -22,10 +22,11 @@ export function findGearUpPhases(
   };
 }
 
-function retractGear(
-  { weight, moment }: LoadingPhase,
-  momentChange: number,
-): LoadingPhase {
-  const gearUpMoment = moment + momentChange;
-  return { weight, moment: gearUpMoment, arm: gearUpMoment / weight };
+function retractGear(phase: LoadingPhase, momentChange: number): LoadingPhase {
+  const gearUpMoment = phase.moment + momentChange;
+  return {
+    ...phase,
+    moment: gearUpMoment,
+    arm: gearUpMoment / phase.weight,
+  };
 }

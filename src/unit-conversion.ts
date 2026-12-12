@@ -80,7 +80,7 @@ export function convertMoment(
   );
 }
 
-/** Returns the profile with every weight, arm and moment in `units`. */
+/** Returns the profile with every weight, arm, lateral arm and moment in `units`. */
 export function convertProfile(
   profile: AircraftProfile,
   units: ProfileUnits,
@@ -99,6 +99,7 @@ export function convertProfile(
   });
 
   const {
+    basicEmptyLateralArm,
     emptyWeightCgRange,
     maxZeroFuelWeight,
     burnSequence,
@@ -114,6 +115,9 @@ export function convertProfile(
     lengthUnit: units.lengthUnit,
     basicEmptyWeight: weight(profile.basicEmptyWeight),
     basicEmptyArm: length(profile.basicEmptyArm),
+    ...(basicEmptyLateralArm !== undefined && {
+      basicEmptyLateralArm: length(basicEmptyLateralArm),
+    }),
     ...(emptyWeightCgRange && {
       emptyWeightCgRange: {
         forwardArm: length(emptyWeightCgRange.forwardArm),
@@ -163,6 +167,9 @@ export function convertProfile(
         ...item,
         weight: weight(item.weight),
         arm: length(item.arm),
+        ...(item.lateralArm !== undefined && {
+          lateralArm: length(item.lateralArm),
+        }),
       })),
     }),
   };
@@ -270,6 +277,9 @@ function convertStation(
   length: (value: number) => number,
 ): Station {
   const converted = { ...station, arm: length(station.arm) };
+  if (station.lateralArm !== undefined) {
+    converted.lateralArm = length(station.lateralArm);
+  }
   if (station.maxWeight !== undefined) {
     converted.maxWeight = weight(station.maxWeight);
   }
@@ -290,6 +300,13 @@ function convertTank(
     id: tank.id,
     capacity: weight(tank.capacity),
     unusableFuel: weight(tank.unusableFuel),
+    ...(tank.lateralArm !== undefined && {
+      lateralArm: convertLength(
+        tank.lateralArm,
+        from.lengthUnit,
+        to.lengthUnit,
+      ),
+    }),
   };
 
   if (hasMomentTable(tank)) {

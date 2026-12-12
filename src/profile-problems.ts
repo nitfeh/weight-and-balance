@@ -1,4 +1,8 @@
-import { findBasicOperatingWeight } from '@/aircraft-profile.js';
+import {
+  findBasicOperatingWeight,
+  findPartsMissingLateralArm,
+  hasLateralData,
+} from '@/aircraft-profile.js';
 import {
   convertMomentLimitsToArms,
   findCgLimits,
@@ -119,6 +123,20 @@ export interface DuplicateIdProblem {
   indexes: number[];
 }
 
+/** A station, fuel tank or optional equipment item with no lateral arm on a profile with lateral data. Always an error. */
+export interface MissingLateralArmProblem {
+  code: 'missingLateralArm';
+  severity: ProfileProblemSeverity;
+  list: 'stations' | 'fuelTanks' | 'optionalEquipment';
+  id: string;
+}
+
+/** Lateral arms on stations, fuel tanks or optional equipment, with no basic empty lateral arm on the profile. Always an error. */
+export interface MissingEmptyLateralArmProblem {
+  code: 'missingEmptyLateralArm';
+  severity: ProfileProblemSeverity;
+}
+
 /** A category given to more than one envelope. Always an error. */
 export interface DuplicateCategoryProblem {
   code: 'duplicateCategory';
@@ -172,6 +190,8 @@ export type ProfileProblem =
   | CountedTwiceProblem
   | EmptyWeightCgOutsideRangeProblem
   | DuplicateIdProblem
+  | MissingLateralArmProblem
+  | MissingEmptyLateralArmProblem
   | DuplicateCategoryProblem
   | UnknownStationProblem
   | UnknownTankProblem
@@ -191,7 +211,7 @@ const categoriesWithoutFuel: ReadonlySet<AircraftCategory> = new Set([
   'lighterThanAir',
 ]);
 
-/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then repeated envelope categories, then combined limits naming an unknown station, then burn sequence steps naming an unknown tank and tanks the burn sequence leaves out, then fuel tanks whose moment table stops below usable capacity, then empty station and fuel tank lists. Each check lists envelopes, stations and combined limits in profile order, the forward line before the aft line, the stations a limit names in the limit's order, burn sequence steps in order, and repeated values in order of first appearance. An empty list means none was found. */
+/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then on a profile with lateral data the stations, fuel tanks and optional equipment with no lateral arm, or without lateral data any lateral arm given, then repeated envelope categories, then combined limits naming an unknown station, then burn sequence steps naming an unknown tank and tanks the burn sequence leaves out, then fuel tanks whose moment table stops below usable capacity, then empty station and fuel tank lists. Each check lists envelopes, stations and combined limits in profile order, the forward line before the aft line, the stations a limit names in the limit's order, burn sequence steps in order, and repeated values in order of first appearance. An empty list means none was found. */
 export function findProfileProblems(
   profile: AircraftProfile,
 ): ProfileProblem[] {
@@ -210,6 +230,7 @@ export function findProfileProblems(
     ...findCountedTwiceProblems(profile),
     ...findEmptyWeightCgRangeProblems(profile),
     ...findDuplicateIdProblems(profile),
+    ...findLateralArmProblems(profile),
     ...findDuplicateCategoryProblems(profile),
     ...findUnknownStationProblems(profile),
     ...findBurnSequenceProblems(profile, profile.burnSequence).map(
@@ -395,7 +416,12 @@ function findEnvelopesOutOfReach(
     .filter(({ inBasicEmptyWeight }) => inBasicEmptyWeight)
     .map(({ id }) => id);
 
-  const base = findBasicOperatingWeight(profile, equipmentInBasicEmptyWeight);
+  // Only the longitudinal moment is needed, and a missing lateral arm is its own problem.
+  const { basicEmptyLateralArm: _lateral, ...longitudinal } = profile;
+  const base = findBasicOperatingWeight(
+    longitudinal,
+    equipmentInBasicEmptyWeight,
+  );
   const reach: Reach = {
     baseWeight: base.weight,
     baseMoment: base.moment,
@@ -600,6 +626,28 @@ function findDuplicateIdProblems(
       }),
     ),
   );
+}
+
+function findLateralArmProblems(
+  profile: AircraftProfile,
+): (MissingLateralArmProblem | MissingEmptyLateralArmProblem)[] {
+  const missing = findPartsMissingLateralArm(profile);
+  if (hasLateralData(profile)) {
+    return missing.map(({ list, id }): MissingLateralArmProblem => ({
+      code: 'missingLateralArm',
+      severity: 'error',
+      list,
+      id,
+    }));
+  }
+
+  const partCount =
+    profile.stations.length +
+    profile.fuelTanks.length +
+    (profile.optionalEquipment ?? []).length;
+  return missing.length < partCount
+    ? [{ code: 'missingEmptyLateralArm', severity: 'error' }]
+    : [];
 }
 
 function findDuplicateCategoryProblems(

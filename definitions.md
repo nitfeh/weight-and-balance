@@ -42,8 +42,10 @@ In this package: `findLoadingAtFuelUsed` gives it after any amount of fuel used 
 In this package, `findCgShift` gives ΔCG when weight is shifted with the total weight unchanged, and `findWeightToShift`, `findShiftDistance` and `findTotalWeightFromShift` solve the same equation for the other three values. Distances and changes are positive aft. `findPercentMacShift` gives ΔCG in percent MAC, and `findCgAfterWeightChange` gives the weight and CG after weight is added or removed.
 
 **Butt (or buttock) line zero** (p. G‑2). "A line through the symmetrical center of an aircraft from nose to tail. It serves as the datum for measuring the arms used to determine the lateral CG. Lateral moments that cause the aircraft to rotate clockwise are positive (+), and those that cause it to rotate counterclockwise are negative (–)."
+In this package, a lateral arm is measured from butt line zero, positive right: `basicEmptyLateralArm` on a profile, and `lateralArm` on each station, fuel tank and optional equipment item. A profile with `basicEmptyLateralArm` has lateral data and needs a `lateralArm` on every one of them; a missing one is a `missingLateralArm` profile problem, and lateral arms without `basicEmptyLateralArm` a `missingEmptyLateralArm` problem. A tank's lateral arm holds for any amount of its fuel, with a fixed arm or a moment table.
 
 **Lateral offset moment** (p. G‑3). "The moment, in pound inches, of a force that tends to rotate a helicopter about its longitudinal axis. The lateral offset moment is the product of the weight of the object and its distance from butt line zero. Lateral offset moments that tend to rotate the aircraft clockwise are positive, and those that tend to rotate it counterclockwise are negative."
+In this package, a profile with lateral data gives every loading phase, point of the CG path, gear-up phase and breakdown row a `lateralMoment`, a full lateral offset moment in the profile's units, and a `lateralArm`, the lateral CG.
 
 ## Weights
 

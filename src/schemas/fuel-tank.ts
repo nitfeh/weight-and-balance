@@ -7,6 +7,7 @@ const fuelTankFields = {
   id: z.string().min(1),
   capacity: weightSchema,
   unusableFuel: z.number().nonnegative(),
+  lateralArm: z.number().optional(),
 };
 
 /** A fuel tank whose fuel sits at one arm. */
@@ -23,7 +24,7 @@ export const variableArmFuelTankSchema = z.strictObject({
 });
 export type VariableArmFuelTank = z.infer<typeof variableArmFuelTankSchema>;
 
-/** A fuel tank with a fixed arm or a moment table. `capacity` is all the fuel it holds; `unusableFuel` is the part of it already in basic empty weight. */
+/** A fuel tank with a fixed arm or a moment table. `capacity` is all the fuel it holds; `unusableFuel` is the part of it already in basic empty weight. `lateralArm`, from butt line zero and positive right, holds for any amount of fuel, with a fixed arm or a moment table. */
 export const fuelTankSchema = z
   .union([fixedArmFuelTankSchema, variableArmFuelTankSchema])
   .refine(({ capacity, unusableFuel }) => unusableFuel < capacity);

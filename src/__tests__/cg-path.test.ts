@@ -400,3 +400,58 @@ describe('checkCgPath against lines straight in moment', () => {
     ).toEqual(checkCgPath(withEnvelopes(envelope), auxFirst));
   });
 });
+
+// FAA-H-8083-1B, Figs. 8-1 and 8-4 (pp. 8-2 to 8-4): lateral arms from butt
+// line zero, positive right; 50 gal of fuel, 48 gal usable, at 6 lb/gal.
+const helicopter: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1545,
+  basicEmptyArm: 101.4,
+  basicEmptyLateralArm: 0.2,
+  maxRampWeight: 2250,
+  maxTakeoffWeight: 2250,
+  maxLandingWeight: 2250,
+  stations: [
+    { type: 'seat', id: 'pilot', arm: 64, lateralArm: 13.5 },
+    { type: 'seat', id: 'passenger', arm: 64, lateralArm: -13.5 },
+  ],
+  fuelTanks: [
+    { id: 'main', arm: 96, lateralArm: -8.4, capacity: 300, unusableFuel: 12 },
+  ],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 1600, arm: 92 },
+        { weight: 2250, arm: 92 },
+      ],
+      aftLimits: [
+        { weight: 1600, arm: 98 },
+        { weight: 2250, arm: 95 },
+      ],
+    },
+  ],
+};
+
+// Fig. 8-4, with the 26 gal of the first leg (p. 8-3) burned.
+const fig84: Loading = {
+  installedEquipmentIds: [],
+  loads: [
+    { stationId: 'pilot', kind: 'person', weight: 200 },
+    { stationId: 'passenger', kind: 'person', weight: 170 },
+  ],
+  fuelLoads: [{ tankId: 'main', weight: 288, basis: 'usable' }],
+  startAndTaxiFuel: 0,
+  fuelBurned: 156,
+};
+
+describe('findCgPath with lateral data', () => {
+  it('carries the lateral moment and arm to every point', () => {
+    const path = findCgPath(helicopter, fig84);
+    const phases = findLoadingPhases(helicopter, fig84);
+    expect(path[0]?.lateralMoment).toBe(phases.ramp.lateralMoment);
+    expect(path.at(-1)?.lateralMoment).toBe(phases.landing.lateralMoment);
+    expect(path.at(-1)?.lateralArm).toBe(phases.landing.lateralArm);
+  });
+});

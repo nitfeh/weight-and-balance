@@ -1,4 +1,7 @@
-import { findBasicOperatingWeight } from '@/aircraft-profile.js';
+import {
+  findBasicOperatingWeight,
+  hasLateralData,
+} from '@/aircraft-profile.js';
 import {
   type FuelUsedProblem,
   findFuelMoment,
@@ -10,11 +13,13 @@ import { findLoadProblems } from '@/loads.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type { Loading } from '@/schemas/loading.js';
 
-/** The weight, moment and CG arm at one point of a flight. */
+/** The weight, moment and CG arm at one point of a flight. On a profile with lateral data, also the lateral moment and the lateral CG arm, positive right of butt line zero. */
 export interface LoadingPhase {
   weight: number;
   moment: number;
   arm: number;
+  lateralMoment?: number;
+  lateralArm?: number;
 }
 
 /** The loading at zero fuel, ramp, takeoff and landing. */
@@ -28,39 +33,42 @@ export interface LoadingPhases {
 /** The name of a loading phase: `zeroFuel`, `ramp`, `takeoff` or `landing`. */
 export type LoadingPhaseName = keyof LoadingPhases;
 
-/** Returns the weight, moment and CG arm at zero fuel, ramp, takeoff and landing. Fuel used comes out of the tanks by the loading's burn sequence, or else the profile's, or else from every tank in proportion to its usable fuel, and each tank's moment comes from its arm or its moment table. Throws a RangeError for the first problem with the loads, the fuel loads, the installed equipment or the fuel used. */
+/** Returns the weight, moment and CG arm at zero fuel, ramp, takeoff and landing, and on a profile with lateral data the lateral moment and lateral CG arm. Fuel used comes out of the tanks by the loading's burn sequence, or else the profile's, or else from every tank in proportion to its usable fuel, and each tank's moment comes from its arm or its moment table; its lateral moment from its lateral arm. Throws a RangeError for the first problem with the loads, the fuel loads, the installed equipment or the fuel used, and for a part with no lateral arm on a profile with lateral data. */
 export function findLoadingPhases(
   profile: AircraftProfile,
   loading: Loading,
 ): LoadingPhases {
-  const { zeroFuelWeight, zeroFuelMoment, fuelWeight, findFuelMomentAfter } =
-    prepareLoading(profile, loading);
+  const { zeroFuelWeight, fuelWeight, findPhaseAfter } = prepareLoading(
+    profile,
+    loading,
+  );
 
   const startAndTaxiFuel = loading.startAndTaxiFuel;
   const rampWeight = zeroFuelWeight + fuelWeight;
-  const rampMoment = zeroFuelMoment + findFuelMomentAfter(0);
   const takeoffWeight = rampWeight - startAndTaxiFuel;
-  const takeoffMoment = zeroFuelMoment + findFuelMomentAfter(startAndTaxiFuel);
   const landingWeight = takeoffWeight - loading.fuelBurned;
-  const landingMoment =
-    zeroFuelMoment + findFuelMomentAfter(startAndTaxiFuel + loading.fuelBurned);
 
   return {
-    zeroFuel: toLoadingPhase(zeroFuelWeight, zeroFuelMoment),
-    ramp: toLoadingPhase(rampWeight, rampMoment),
-    takeoff: toLoadingPhase(takeoffWeight, takeoffMoment),
-    landing: toLoadingPhase(landingWeight, landingMoment),
+    zeroFuel: findPhaseAfter(zeroFuelWeight, undefined),
+    ramp: findPhaseAfter(rampWeight, 0),
+    takeoff: findPhaseAfter(takeoffWeight, startAndTaxiFuel),
+    landing: findPhaseAfter(
+      landingWeight,
+      startAndTaxiFuel + loading.fuelBurned,
+    ),
   };
 }
 
-/** Returns the weight, moment and CG arm after an amount of fuel used, from none at the ramp to the start and taxi fuel plus the fuel burned at landing. Fuel comes out of the tanks as in findLoadingPhases. Throws a RangeError for any problem findLoadingPhases throws for, and for fuel used outside that range. */
+/** Returns the weight, moment and CG arm after an amount of fuel used, from none at the ramp to the start and taxi fuel plus the fuel burned at landing, and on a profile with lateral data the lateral moment and lateral CG arm. Fuel comes out of the tanks as in findLoadingPhases. Throws a RangeError for any problem findLoadingPhases throws for, and for fuel used outside that range. */
 export function findLoadingAtFuelUsed(
   profile: AircraftProfile,
   loading: Loading,
   fuelUsed: number,
 ): LoadingPhase {
-  const { zeroFuelWeight, zeroFuelMoment, fuelWeight, findFuelMomentAfter } =
-    prepareLoading(profile, loading);
+  const { zeroFuelWeight, fuelWeight, findPhaseAfter } = prepareLoading(
+    profile,
+    loading,
+  );
 
   const landingFuelUsed = loading.startAndTaxiFuel + loading.fuelBurned;
   if (!(fuelUsed >= 0 && fuelUsed <= landingFuelUsed)) {
@@ -79,14 +87,17 @@ export function findLoadingAtFuelUsed(
     weight = rampWeight - startAndTaxiFuel - burned;
   }
 
-  return toLoadingPhase(weight, zeroFuelMoment + findFuelMomentAfter(fuelUsed));
+  return findPhaseAfter(weight, fuelUsed);
 }
 
 interface PreparedLoading {
   zeroFuelWeight: number;
-  zeroFuelMoment: number;
   fuelWeight: number;
-  findFuelMomentAfter: (fuelUsed: number) => number;
+  /** The phase at a weight after an amount of fuel used, or with no fuel at all when it is undefined. */
+  findPhaseAfter: (
+    weight: number,
+    fuelUsed: number | undefined,
+  ) => LoadingPhase;
 }
 
 function prepareLoading(
@@ -104,12 +115,17 @@ function prepareLoading(
     profile,
     loading.installedEquipmentIds,
   );
-  const stationArms = new Map(profile.stations.map(({ id, arm }) => [id, arm]));
+  const stations = new Map(
+    profile.stations.map((station) => [station.id, station]),
+  );
   let zeroFuelWeight = basicOperating.weight;
   let zeroFuelMoment = basicOperating.moment;
+  let zeroFuelLateralMoment = basicOperating.lateralMoment ?? 0;
   for (const { stationId, weight } of loading.loads) {
+    const station = stations.get(stationId);
     zeroFuelWeight += weight;
-    zeroFuelMoment += weight * (stationArms.get(stationId) ?? 0);
+    zeroFuelMoment += weight * (station?.arm ?? 0);
+    zeroFuelLateralMoment += weight * (station?.lateralArm ?? 0);
   }
 
   const usableFuel = resolveUsableFuel(profile, loading.fuelLoads);
@@ -124,16 +140,39 @@ function prepareLoading(
 
   const tanks = new Map(profile.fuelTanks.map((tank) => [tank.id, tank]));
   const burnSequence = loading.burnSequence ?? profile.burnSequence;
-  const findFuelMomentAfter = (fuelUsed: number): number =>
-    findRemainingFuel(usableFuel, fuelUsed, burnSequence).reduce(
-      (sum, { tankId, weight }) => {
-        const tank = tanks.get(tankId);
-        return tank === undefined ? sum : sum + findFuelMoment(tank, weight);
-      },
-      0,
-    );
+  const isLateral = hasLateralData(profile);
+  const findPhaseAfter = (
+    weight: number,
+    fuelUsed: number | undefined,
+  ): LoadingPhase => {
+    let moment = zeroFuelMoment;
+    let lateralMoment = zeroFuelLateralMoment;
+    if (fuelUsed !== undefined) {
+      // The fuel's moments are summed first, then added to zero fuel's.
+      let fuelMoment = 0;
+      let fuelLateralMoment = 0;
+      for (const remaining of findRemainingFuel(
+        usableFuel,
+        fuelUsed,
+        burnSequence,
+      )) {
+        const tank = tanks.get(remaining.tankId);
+        if (tank !== undefined) {
+          fuelMoment += findFuelMoment(tank, remaining.weight);
+          fuelLateralMoment += remaining.weight * (tank.lateralArm ?? 0);
+        }
+      }
+      moment += fuelMoment;
+      lateralMoment += fuelLateralMoment;
+    }
 
-  return { zeroFuelWeight, zeroFuelMoment, fuelWeight, findFuelMomentAfter };
+    const phase = { weight, moment, arm: moment / weight };
+    return isLateral
+      ? { ...phase, lateralMoment, lateralArm: lateralMoment / weight }
+      : phase;
+  };
+
+  return { zeroFuelWeight, fuelWeight, findPhaseAfter };
 }
 
 function describeFuelUsedProblem(problem: FuelUsedProblem): string {
@@ -152,8 +191,4 @@ function describeFuelUsedProblem(problem: FuelUsedProblem): string {
     case 'fuelBurnedOverRemainingFuel':
       return '';
   }
-}
-
-function toLoadingPhase(weight: number, moment: number): LoadingPhase {
-  return { weight, moment, arm: moment / weight };
 }

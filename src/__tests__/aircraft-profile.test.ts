@@ -4,6 +4,8 @@ import {
   type AircraftProfile,
   findBasicOperatingWeight,
   findEmptyWeight,
+  findPartsMissingLateralArm,
+  hasLateralData,
   resolveWeightLimits,
 } from '@/weight-and-balance.js';
 
@@ -231,5 +233,137 @@ describe('findBasicOperatingWeight', () => {
     expect(() => findBasicOperatingWeight(withFixedWeights, ['pod'])).toThrow(
       RangeError,
     );
+  });
+});
+
+// FAA-H-8083-1B, Fig. 8-1 (p. 8-2): 1,545 lb at +101.4, 0.2 in right of
+// butt line zero. The equipment item is ours: 10 lb at +64, 10 in left.
+const helicopter: AircraftProfile = {
+  ...c172s,
+  basicEmptyWeight: 1545,
+  basicEmptyArm: 101.4,
+  basicEmptyLateralArm: 0.2,
+  stations: [
+    { type: 'seat', id: 'pilot', arm: 64, lateralArm: 13.5 },
+    { type: 'cargo', id: 'baggage', arm: 105, lateralArm: 0 },
+  ],
+  fuelTanks: [
+    { id: 'main', arm: 96, lateralArm: -8.4, capacity: 300, unusableFuel: 12 },
+  ],
+  optionalEquipment: [
+    {
+      id: 'dualControls',
+      weight: 10,
+      arm: 64,
+      lateralArm: -10,
+      inBasicEmptyWeight: false,
+    },
+  ],
+};
+
+describe('hasLateralData', () => {
+  it('is true with a basic empty lateral arm', () => {
+    expect(hasLateralData(helicopter)).toBe(true);
+  });
+
+  it('is false without one', () => {
+    expect(hasLateralData(c172s)).toBe(false);
+  });
+});
+
+describe('findPartsMissingLateralArm', () => {
+  it('finds none when every part has a lateral arm', () => {
+    expect(findPartsMissingLateralArm(helicopter)).toEqual([]);
+  });
+
+  it('lists stations, then tanks, then equipment, each in profile order', () => {
+    const profile: AircraftProfile = {
+      ...c172s,
+      stations: [
+        { type: 'seat', id: 'pilot', arm: 64 },
+        { type: 'cargo', id: 'baggage', arm: 105, lateralArm: 0 },
+        { type: 'seatRow', id: 'rear', arm: 80, seats: 2 },
+      ],
+      fuelTanks: [{ id: 'main', arm: 96, capacity: 300, unusableFuel: 12 }],
+      optionalEquipment: [
+        { id: 'hoist', weight: 50, arm: 90, inBasicEmptyWeight: true },
+      ],
+    };
+    expect(findPartsMissingLateralArm(profile)).toEqual([
+      { list: 'stations', id: 'pilot' },
+      { list: 'stations', id: 'rear' },
+      { list: 'fuelTanks', id: 'main' },
+      { list: 'optionalEquipment', id: 'hoist' },
+    ]);
+  });
+});
+
+describe('findEmptyWeight with lateral data', () => {
+  it('gives the FAA Fig. 8-1 lateral moment, 309 lb-in', () => {
+    const empty = findEmptyWeight(helicopter, []);
+    expect(empty.lateralMoment).toBeCloseTo(309, 10);
+    expect(empty.lateralArm).toBeCloseTo(0.2, 10);
+  });
+
+  it("adds an installed item's lateral moment", () => {
+    const empty = findEmptyWeight(helicopter, ['dualControls']);
+    expect(empty.weight).toBe(1555);
+    expect(empty.lateralMoment).toBeCloseTo(209, 10);
+    expect(empty.lateralArm).toBeCloseTo(209 / 1555, 10);
+  });
+
+  it("takes away a removed item's lateral moment", () => {
+    const profile: AircraftProfile = {
+      ...helicopter,
+      optionalEquipment: [
+        {
+          id: 'dualControls',
+          weight: 10,
+          arm: 64,
+          lateralArm: -10,
+          inBasicEmptyWeight: true,
+        },
+      ],
+    };
+    const empty = findEmptyWeight(profile, []);
+    expect(empty.weight).toBe(1535);
+    expect(empty.lateralMoment).toBeCloseTo(409, 10);
+  });
+
+  it('gives no lateral fields without lateral data', () => {
+    const empty = findEmptyWeight(c172s, []);
+    expect(empty).not.toHaveProperty('lateralMoment');
+    expect(empty).not.toHaveProperty('lateralArm');
+  });
+
+  it('throws for a part with no lateral arm', () => {
+    const profile: AircraftProfile = {
+      ...helicopter,
+      fuelTanks: [{ id: 'main', arm: 96, capacity: 300, unusableFuel: 12 }],
+    };
+    expect(() => findEmptyWeight(profile, [])).toThrow(
+      'The profile has lateral data, but "main" in fuelTanks has no lateral arm',
+    );
+  });
+});
+
+describe('findBasicOperatingWeight with lateral data', () => {
+  it('adds a fixed weight at its lateral arm', () => {
+    const profile: AircraftProfile = {
+      ...helicopter,
+      stations: [
+        {
+          type: 'cargo',
+          id: 'survivalKit',
+          arm: 105,
+          lateralArm: 12,
+          fixedWeight: 20,
+        },
+      ],
+    };
+    const basic = findBasicOperatingWeight(profile, []);
+    expect(basic.weight).toBe(1565);
+    expect(basic.lateralMoment).toBeCloseTo(549, 10);
+    expect(basic.lateralArm).toBeCloseTo(549 / 1565, 10);
   });
 });

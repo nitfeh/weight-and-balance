@@ -95,3 +95,33 @@ describe('findGearUpPhases', () => {
     expect(() => findGearUpPhases(profile, fig65)).toThrow(RangeError);
   });
 });
+
+describe('findGearUpPhases with lateral data', () => {
+  it('keeps the lateral moment and arm of each phase', () => {
+    const lateral = (
+      weight: number,
+      moment: number,
+      lateralMoment: number,
+    ): LoadingPhase => ({
+      ...phase(weight, moment),
+      lateralMoment,
+      lateralArm: lateralMoment / weight,
+    });
+    // Ours: Fig. 6-5's takeoff and landing given lateral moments.
+    const phases: LoadingPhases = {
+      ...fig65,
+      takeoff: lateral(3100, 138900, 620),
+      landing: lateral(2800, 124500, -280),
+    };
+    const { takeoff, landing } = findGearUpPhases(r182, phases);
+    expect(takeoff).toEqual({
+      weight: 3100,
+      moment: 141952,
+      arm: 141952 / 3100,
+      lateralMoment: 620,
+      lateralArm: 620 / 3100,
+    });
+    expect(landing.lateralMoment).toBe(-280);
+    expect(landing.lateralArm).toBe(-280 / 2800);
+  });
+});
