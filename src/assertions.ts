@@ -19,3 +19,13 @@ export function assertDensityFits(
     );
   }
 }
+
+/** Returns a phase's lateral CG arm, or throws a RangeError when it has none, as on a profile with lateral envelopes but no lateral data. */
+export function assertLateralArm(lateralArm: number | undefined): number {
+  if (lateralArm === undefined) {
+    throw new RangeError(
+      'The profile has lateral envelopes but the phase has no lateral CG',
+    );
+  }
+  return lateralArm;
+}

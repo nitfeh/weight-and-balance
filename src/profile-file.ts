@@ -117,5 +117,7 @@ function hasData(profile: AircraftProfile, part: ProfilePart): boolean {
       return (profile.optionalEquipment ?? []).length > 0;
     case 'burnSequence':
       return profile.burnSequence !== undefined;
+    case 'lateralEnvelopes':
+      return (profile.lateralEnvelopes ?? []).length > 0;
   }
 }

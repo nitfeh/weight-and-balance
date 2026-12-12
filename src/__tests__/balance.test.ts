@@ -304,3 +304,110 @@ describe('findCategoryBalances', () => {
     });
   });
 });
+
+// MD 500 RFM CSP-HE/HS-1, Table 6-1 (p. 6-1) and Fig. 6-1 (p. 6-2). The CG
+// envelope is ours, at the table's widest, 97 to 106 in, so only lateral
+// limits break.
+const md500: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1138,
+  basicEmptyArm: 125965 / 1138,
+  basicEmptyLateralArm: -0.5,
+  maxRampWeight: 2550,
+  maxTakeoffWeight: 2550,
+  maxLandingWeight: 2550,
+  stations: [],
+  fuelTanks: [],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 1000, arm: 97 },
+        { weight: 2550, arm: 97 },
+      ],
+      aftLimits: [
+        { weight: 1000, arm: 106 },
+        { weight: 2550, arm: 106 },
+      ],
+    },
+  ],
+  lateralEnvelopes: [
+    {
+      category: 'normal',
+      bands: [
+        {
+          maxWeight: 2000,
+          leftLimits: [
+            { arm: 104, lateralArm: -3 },
+            { arm: 106, lateralArm: -1 },
+          ],
+          rightLimits: [
+            { arm: 104, lateralArm: 5 },
+            { arm: 106, lateralArm: 3 },
+          ],
+        },
+        {
+          maxWeight: 2200,
+          leftLimits: [
+            { arm: 104, lateralArm: -3 },
+            { arm: 105, lateralArm: -1 },
+          ],
+          rightLimits: [
+            { arm: 104, lateralArm: 4 },
+            { arm: 105, lateralArm: 3 },
+          ],
+        },
+        {
+          maxWeight: 2400,
+          leftLimits: [{ arm: 104, lateralArm: -3 }],
+          rightLimits: [{ arm: 104, lateralArm: 3 }],
+        },
+        {
+          maxWeight: 2550,
+          leftLimits: [{ arm: 104, lateralArm: -3 }],
+          rightLimits: [{ arm: 104, lateralArm: 3 }],
+        },
+      ],
+    },
+  ],
+};
+
+const lateralPhase = (
+  weight: number,
+  arm: number,
+  lateralArm: number,
+): LoadingPhase => ({
+  weight,
+  moment: weight * arm,
+  arm,
+  lateralMoment: weight * lateralArm,
+  lateralArm,
+});
+
+const everyPhaseAt = (
+  weight: number,
+  arm: number,
+  lateralArm: number,
+): LoadingPhases => {
+  const at = lateralPhase(weight, arm, lateralArm);
+  return { zeroFuel: at, ramp: at, takeoff: at, landing: at };
+};
+
+describe('findCategoryBalances: lateral envelopes', () => {
+  it('puts a category out of balance for a lateral CG out of limits at takeoff', () => {
+    expect(
+      findCategoryBalances(md500, everyPhaseAt(2100, 104.5, -2.5), []),
+    ).toEqual([{ category: 'normal', isInBalance: false }]);
+  });
+
+  it('leaves it in balance for a lateral warning at zero fuel alone', () => {
+    const phases: LoadingPhases = {
+      ...everyPhaseAt(2100, 104, -2.5),
+      zeroFuel: lateralPhase(2100, 104.5, -2.5),
+    };
+    expect(findCategoryBalances(md500, phases, [])).toEqual([
+      { category: 'normal', isInBalance: true },
+    ]);
+  });
+});

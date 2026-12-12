@@ -480,3 +480,155 @@ describe('findCautions', () => {
     });
   });
 });
+
+// MD 500 RFM CSP-HE/HS-1, Table 6-1 (p. 6-1) and Fig. 6-1 (p. 6-2). The CG
+// envelope is ours, at the table's widest, 97 to 106 in, so only lateral
+// limits break.
+const md500: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1138,
+  basicEmptyArm: 125965 / 1138,
+  basicEmptyLateralArm: -0.5,
+  maxRampWeight: 2550,
+  maxTakeoffWeight: 2550,
+  maxLandingWeight: 2550,
+  stations: [],
+  fuelTanks: [],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 1000, arm: 97 },
+        { weight: 2550, arm: 97 },
+      ],
+      aftLimits: [
+        { weight: 1000, arm: 106 },
+        { weight: 2550, arm: 106 },
+      ],
+    },
+  ],
+  lateralEnvelopes: [
+    {
+      category: 'normal',
+      bands: [
+        {
+          maxWeight: 2000,
+          leftLimits: [
+            { arm: 104, lateralArm: -3 },
+            { arm: 106, lateralArm: -1 },
+          ],
+          rightLimits: [
+            { arm: 104, lateralArm: 5 },
+            { arm: 106, lateralArm: 3 },
+          ],
+        },
+        {
+          maxWeight: 2200,
+          leftLimits: [
+            { arm: 104, lateralArm: -3 },
+            { arm: 105, lateralArm: -1 },
+          ],
+          rightLimits: [
+            { arm: 104, lateralArm: 4 },
+            { arm: 105, lateralArm: 3 },
+          ],
+        },
+        {
+          maxWeight: 2400,
+          leftLimits: [{ arm: 104, lateralArm: -3 }],
+          rightLimits: [{ arm: 104, lateralArm: 3 }],
+        },
+        {
+          maxWeight: 2550,
+          leftLimits: [{ arm: 104, lateralArm: -3 }],
+          rightLimits: [{ arm: 104, lateralArm: 3 }],
+        },
+      ],
+    },
+  ],
+};
+
+const lateralPhase = (
+  weight: number,
+  arm: number,
+  lateralArm: number,
+): LoadingPhase => ({
+  weight,
+  moment: weight * arm,
+  arm,
+  lateralMoment: weight * lateralArm,
+  lateralArm,
+});
+
+const everyPhaseAt = (
+  weight: number,
+  arm: number,
+  lateralArm: number,
+): LoadingPhases => {
+  const at = lateralPhase(weight, arm, lateralArm);
+  return { zeroFuel: at, ramp: at, takeoff: at, landing: at };
+};
+
+describe('findCautions: lateral envelopes', () => {
+  it('finds a lateral CG near a tapered limit in every phase', () => {
+    // At 2,100 lb and 104.5 in the left limit is -2.0 in.
+    const cautions = findCautions(md500, everyPhaseAt(2100, 104.5, -1.8), [], {
+      lateralArm: 0.25,
+    });
+    expect(cautions).toEqual(
+      (['zeroFuel', 'ramp', 'takeoff', 'landing'] as const).map((phase) => ({
+        code: 'nearLeftLimit',
+        phase,
+        category: 'normal',
+        limit: -2,
+        actual: -1.8,
+        margin: expect.closeTo(0.2, 10) as number,
+      })),
+    );
+  });
+
+  it('finds a lateral CG near the right limit, and one on it', () => {
+    const [near] = findCautions(md500, everyPhaseAt(2100, 104.5, 3.4), [], {
+      lateralArm: 0.25,
+    });
+    expect(near?.code).toBe('nearRightLimit');
+    expect(near?.limit).toBe(3.5);
+
+    const [onLimit] = findCautions(md500, everyPhaseAt(2100, 104.5, 3.5), [], {
+      lateralArm: 0.25,
+    });
+    expect(onLimit?.margin).toBe(0);
+  });
+
+  it('gives no lateral caution without a lateral threshold, or past the limit', () => {
+    expect(
+      findCautions(md500, everyPhaseAt(2100, 104.5, -1.8), [], { cgArm: 0.1 }),
+    ).toEqual([]);
+    expect(
+      findCautions(md500, everyPhaseAt(2100, 104.5, -2.1), [], {
+        lateralArm: 0.25,
+      }),
+    ).toEqual([]);
+  });
+
+  it('checks weight bands again with the gear retracted', () => {
+    // Ours: +1,050 lb-in moves 2,100 lb from 104.0 to 104.5 in.
+    const cautions = findCautions(
+      { ...md500, gearRetractionMomentChange: 1050 },
+      everyPhaseAt(2100, 104, -1.8),
+      [],
+      { lateralArm: 0.25 },
+    );
+    expect(
+      cautions.map((caution) => [
+        'phase' in caution ? caution.phase : undefined,
+        caution.code,
+      ]),
+    ).toEqual([
+      ['takeoff', 'nearLeftLimit'],
+      ['landing', 'nearLeftLimit'],
+    ]);
+    expect(cautions.every((caution) => 'isGearUp' in caution)).toBe(true);
+  });
+});

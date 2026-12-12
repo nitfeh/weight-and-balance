@@ -1,4 +1,5 @@
 import { assertAmount } from '@/assertions.js';
+import { findLimitLineValue } from '@/limit-line.js';
 import { findMomentIndex } from '@/moment-index.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type {
@@ -316,37 +317,11 @@ function findHighestWeight(points: readonly CgLimitPoint[]): number {
 function findLimitArm(
   points: readonly CgLimitPoint[],
   weight: number,
-  interpolation: CgLimitInterpolation = 'arm',
+  interpolation?: CgLimitInterpolation,
 ): number {
-  const sorted = [...points].sort((a, b) => a.weight - b.weight);
-  let lower: CgLimitPoint | undefined;
-
-  for (const upper of sorted) {
-    if (weight <= upper.weight) {
-      if (weight === upper.weight || lower === undefined) {
-        return upper.arm;
-      }
-      if (interpolation === 'moment') {
-        const lowerMoment = lower.weight * lower.arm;
-        const upperMoment = upper.weight * upper.arm;
-        return (
-          (lowerMoment +
-            ((upperMoment - lowerMoment) * (weight - lower.weight)) /
-              (upper.weight - lower.weight)) /
-          weight
-        );
-      }
-      return (
-        lower.arm +
-        ((upper.arm - lower.arm) * (weight - lower.weight)) /
-          (upper.weight - lower.weight)
-      );
-    }
-    lower = upper;
-  }
-
-  if (lower === undefined) {
-    throw new RangeError('A CG limit line has no points');
-  }
-  return lower.arm;
+  return findLimitLineValue(
+    points.map(({ weight: at, arm: value }) => ({ at, value })),
+    weight,
+    interpolation,
+  );
 }

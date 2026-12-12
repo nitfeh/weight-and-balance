@@ -343,3 +343,40 @@ describe('findProfileFileProblems', () => {
     ]);
   });
 });
+
+describe('findProfileFileProblems: lateral envelopes', () => {
+  it('finds uncited lateral envelopes', () => {
+    // Ours: A-675 given lateral data and a ±3 in lateral envelope.
+    const profile: AircraftProfile = {
+      ...a675,
+      basicEmptyLateralArm: 0,
+      stations: a675.stations.map((station) => ({
+        ...station,
+        lateralArm: 0,
+      })),
+      fuelTanks: a675.fuelTanks.map((tank) => ({ ...tank, lateralArm: 0 })),
+      lateralEnvelopes: [
+        {
+          category: 'normal',
+          bands: [
+            {
+              maxWeight: 1150,
+              leftLimits: [{ arm: 17, lateralArm: -3 }],
+              rightLimits: [{ arm: 17, lateralArm: 3 }],
+            },
+          ],
+        },
+      ],
+    };
+    const file: ProfileFile = { ...a675File, profile };
+    expect(findProfileFileProblems(file)).toEqual([
+      uncited('lateralEnvelopes'),
+    ]);
+
+    const cited: ProfileFile = {
+      ...file,
+      sources: [...file.sources, { ...tcds, covers: ['lateralEnvelopes'] }],
+    };
+    expect(findProfileFileProblems(cited)).toEqual([]);
+  });
+});

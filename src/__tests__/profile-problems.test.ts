@@ -1860,3 +1860,200 @@ describe('findProfileProblems: lateral arms', () => {
     expect(() => findProfileProblems(profile)).not.toThrow();
   });
 });
+
+describe('findProfileProblems: lateral envelopes', () => {
+  // FAA-H-8083-1B, Fig. 8-1 (p. 8-2); the lateral envelope is ours.
+  const helicopter: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1545,
+    basicEmptyArm: 101.4,
+    basicEmptyLateralArm: 0.2,
+    maxRampWeight: 2250,
+    maxTakeoffWeight: 2250,
+    maxLandingWeight: 2250,
+    stations: [{ type: 'seat', id: 'pilot', arm: 64, lateralArm: 13.5 }],
+    fuelTanks: [
+      {
+        id: 'main',
+        arm: 96,
+        lateralArm: -8.4,
+        capacity: 300,
+        unusableFuel: 12,
+      },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1600, arm: 92 },
+          { weight: 2250, arm: 92 },
+        ],
+        aftLimits: [
+          { weight: 1600, arm: 98 },
+          { weight: 2250, arm: 95 },
+        ],
+      },
+    ],
+    lateralEnvelopes: [
+      {
+        category: 'normal',
+        leftLimits: [
+          { weight: 1600, lateralArm: -2 },
+          { weight: 2250, lateralArm: -2 },
+        ],
+        rightLimits: [
+          { weight: 1600, lateralArm: 2 },
+          { weight: 2250, lateralArm: 2 },
+        ],
+      },
+    ],
+  };
+  const lateralProblems = (profile: AircraftProfile) =>
+    findProfileProblems(profile).filter(({ code }) =>
+      [
+        'tooFewLateralLimitPoints',
+        'duplicateLateralCategory',
+        'unknownLateralCategory',
+        'lateralEnvelopeBelowCgEnvelope',
+        'lateralEnvelopeWithoutLateralData',
+      ].includes(code),
+    );
+
+  it('finds no problems with a lateral envelope that covers its CG envelope', () => {
+    expect(lateralProblems(helicopter)).toEqual([]);
+  });
+
+  it('finds a line by weight with one point, but not a band line', () => {
+    const profile: AircraftProfile = {
+      ...helicopter,
+      lateralEnvelopes: [
+        {
+          category: 'normal',
+          leftLimits: [{ weight: 2250, lateralArm: -2 }],
+          rightLimits: [
+            { weight: 1600, lateralArm: 2 },
+            { weight: 2250, lateralArm: 2 },
+          ],
+        },
+        {
+          category: 'normal',
+          bands: [
+            {
+              maxWeight: 2250,
+              leftLimits: [{ arm: 95, lateralArm: -2 }],
+              rightLimits: [{ arm: 95, lateralArm: 2 }],
+            },
+          ],
+        },
+      ],
+    };
+    expect(lateralProblems(profile)).toEqual([
+      {
+        code: 'tooFewLateralLimitPoints',
+        severity: 'error',
+        lateralEnvelopeIndex: 0,
+        category: 'normal',
+        line: 'left',
+        pointCount: 1,
+      },
+      {
+        code: 'duplicateLateralCategory',
+        severity: 'error',
+        category: 'normal',
+        lateralEnvelopeIndexes: [0, 1],
+      },
+    ]);
+  });
+
+  it('finds a category no CG envelope has', () => {
+    const [envelope] = helicopter.lateralEnvelopes ?? [];
+    if (envelope === undefined) {
+      throw new Error('missing fixture');
+    }
+    const profile: AircraftProfile = {
+      ...helicopter,
+      lateralEnvelopes: [envelope, { ...envelope, category: 'restricted' }],
+    };
+    expect(lateralProblems(profile)).toEqual([
+      {
+        code: 'unknownLateralCategory',
+        severity: 'error',
+        lateralEnvelopeIndex: 1,
+        category: 'restricted',
+      },
+    ]);
+  });
+
+  it('finds a lateral envelope that stops below its CG envelope', () => {
+    const profile: AircraftProfile = {
+      ...helicopter,
+      lateralEnvelopes: [
+        {
+          category: 'normal',
+          bands: [
+            {
+              maxWeight: 2200,
+              leftLimits: [{ arm: 95, lateralArm: -2 }],
+              rightLimits: [{ arm: 95, lateralArm: 2 }],
+            },
+          ],
+        },
+      ],
+    };
+    expect(lateralProblems(profile)).toEqual([
+      {
+        code: 'lateralEnvelopeBelowCgEnvelope',
+        severity: 'error',
+        lateralEnvelopeIndex: 0,
+        category: 'normal',
+        lateralMaxWeight: 2200,
+        cgMaxWeight: 2250,
+      },
+    ]);
+  });
+
+  it('finds lateral envelopes on a profile without lateral data, once', () => {
+    const {
+      basicEmptyLateralArm: _,
+      lateralEnvelopes = [],
+      ...longitudinal
+    } = helicopter;
+    const profile: AircraftProfile = {
+      ...longitudinal,
+      stations: [{ type: 'seat', id: 'pilot', arm: 64 }],
+      fuelTanks: [{ id: 'main', arm: 96, capacity: 300, unusableFuel: 12 }],
+      lateralEnvelopes: [...lateralEnvelopes, ...lateralEnvelopes].map(
+        (envelope, index) =>
+          index === 0 ? envelope : { ...envelope, category: 'normal' },
+      ),
+    };
+    expect(
+      lateralProblems(profile).filter(
+        ({ code }) => code === 'lateralEnvelopeWithoutLateralData',
+      ),
+    ).toEqual([
+      { code: 'lateralEnvelopeWithoutLateralData', severity: 'error' },
+    ]);
+  });
+
+  it('lists lateral problems after repeated envelope categories', () => {
+    const [cgEnvelope] = helicopter.cgEnvelopes;
+    if (cgEnvelope === undefined) {
+      throw new Error('missing fixture');
+    }
+    const profile: AircraftProfile = {
+      ...helicopter,
+      cgEnvelopes: [cgEnvelope, cgEnvelope],
+      lateralEnvelopes: (helicopter.lateralEnvelopes ?? []).map((envelope) => ({
+        ...envelope,
+        category: 'restricted',
+      })),
+    };
+    expect(
+      findProfileProblems(profile)
+        .map(({ code }) => code)
+        .filter((code) => code.endsWith('Category')),
+    ).toEqual(['duplicateCategory', 'unknownLateralCategory']);
+  });
+});

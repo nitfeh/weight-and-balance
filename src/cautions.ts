@@ -1,10 +1,17 @@
+import { assertLateralArm } from '@/assertions.js';
 import { findCgLimits, findEnvelopeMaxWeight } from '@/cg-envelope.js';
 import { findGearUpPhases } from '@/gear-retraction.js';
+import {
+  findLateralEnvelopeMaxWeight,
+  findLateralLimits,
+  isLateralBandEnvelope,
+} from '@/lateral-envelope.js';
 import type { LoadingPhaseName, LoadingPhases } from '@/loading-phases.js';
 import { checkLoadingPhases } from '@/phase-checks.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type { CautionThresholds } from '@/schemas/caution-thresholds.js';
 import type { CgEnvelope } from '@/schemas/cg-envelope.js';
+import type { AnyLateralEnvelope } from '@/schemas/lateral-envelope.js';
 import type { Load } from '@/schemas/load.js';
 import { checkStationWeights } from '@/station-checks.js';
 
@@ -20,6 +27,17 @@ export interface PhaseWeightCaution {
 /** A phase within an envelope but near one of its limits. Near the envelope's top, `limit` and `actual` are weights; near a forward or aft limit, they are CG arms. `margin` is how far inside the limit, never negative. `isGearUp` marks a takeoff or landing CG near a limit with the landing gear retracted. */
 export interface EnvelopeCaution {
   code: 'nearEnvelopeTop' | 'nearForwardLimit' | 'nearAftLimit';
+  phase: LoadingPhaseName;
+  category: string;
+  limit: number;
+  actual: number;
+  margin: number;
+  isGearUp?: true;
+}
+
+/** A phase within a lateral envelope but near its left or right limit. `limit` and `actual` are lateral CG arms. `margin` is how far inside the limit, never negative. `isGearUp` marks a takeoff or landing lateral CG near a limit of a lateral envelope in weight bands with the landing gear retracted. */
+export interface LateralEnvelopeCaution {
+  code: 'nearLeftLimit' | 'nearRightLimit';
   phase: LoadingPhaseName;
   category: string;
   limit: number;
@@ -50,6 +68,7 @@ export interface CombinedLimitCaution {
 export type Caution =
   | PhaseWeightCaution
   | EnvelopeCaution
+  | LateralEnvelopeCaution
   | StationWeightCaution
   | CombinedLimitCaution;
 
@@ -63,14 +82,19 @@ const phaseNames: readonly LoadingPhaseName[] = [
   'landing',
 ];
 
-/** Returns every limit that holds with a margin no greater than its threshold, in the order findViolations uses: for each phase in flight order, its maximum weight and then each envelope's maximum weight, forward limit and aft limit in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each station and each combined limit in profile order. A loading on a limit has a margin of zero. A broken limit is a violation, not a caution. The ramp has no caution for an envelope's maximum weight, and a ramp weight above it is checked against the CG limits there. */
+/** Returns every limit that holds with a margin no greater than its threshold, in the order findViolations uses: for each phase in flight order, its maximum weight and then each envelope's maximum weight, forward limit and aft limit in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each lateral envelope's left and right limits in profile order, and at takeoff and landing with the gear retracted, those of each lateral envelope in weight bands again; then each station and each combined limit in profile order. A loading on a limit has a margin of zero. A broken limit is a violation, not a caution. The ramp has no caution for an envelope's maximum weight, and a ramp weight above an envelope's or a lateral envelope's top is checked against the limits there. A lateral envelope's top has no caution. Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes and a lateral threshold is given. */
 export function findCautions(
   profile: AircraftProfile,
   phases: LoadingPhases,
   loads: readonly Load[],
   thresholds: CautionThresholds,
 ): Caution[] {
-  const { cgArm, phaseWeight, stationWeight } = thresholds;
+  const {
+    cgArm,
+    lateralArm: lateralThreshold,
+    phaseWeight,
+    stationWeight,
+  } = thresholds;
   const phaseChecks = checkLoadingPhases(profile, phases);
   const gearUpPhases =
     cgArm === undefined || profile.gearRetractionMomentChange === undefined
@@ -140,6 +164,51 @@ export function findCautions(
         }
       }
     }
+
+    const lateralEnvelopes = profile.lateralEnvelopes ?? [];
+    if (lateralThreshold !== undefined && lateralEnvelopes.length > 0) {
+      const lateralArm = assertLateralArm(phases[phase].lateralArm);
+
+      for (const envelope of lateralEnvelopes) {
+        const checkedWeight =
+          phase === 'ramp'
+            ? Math.min(weight, findLateralEnvelopeMaxWeight(envelope))
+            : weight;
+        cautions.push(
+          ...findLateralLimitCautions(
+            envelope,
+            phase,
+            checkedWeight,
+            arm,
+            lateralArm,
+            lateralThreshold,
+          ),
+        );
+      }
+
+      if (
+        profile.gearRetractionMomentChange !== undefined &&
+        (phase === 'takeoff' || phase === 'landing')
+      ) {
+        const gearUp = findGearUpPhases(profile, phases)[phase];
+        const gearUpLateralArm = assertLateralArm(gearUp.lateralArm);
+        for (const envelope of lateralEnvelopes) {
+          if (!isLateralBandEnvelope(envelope)) {
+            continue;
+          }
+          for (const caution of findLateralLimitCautions(
+            envelope,
+            phase,
+            gearUp.weight,
+            gearUp.arm,
+            gearUpLateralArm,
+            lateralThreshold,
+          )) {
+            cautions.push({ ...caution, isGearUp: true });
+          }
+        }
+      }
+    }
   }
 
   const stationChecks = checkStationWeights(profile, loads);
@@ -205,6 +274,46 @@ function findCgLimitCautions(
       limit: limits.aftArm,
       actual: arm,
       margin: aftMargin,
+    });
+  }
+  return cautions;
+}
+
+function findLateralLimitCautions(
+  envelope: AnyLateralEnvelope,
+  phase: LoadingPhaseName,
+  weight: number,
+  arm: number,
+  lateralArm: number,
+  threshold: number,
+): LateralEnvelopeCaution[] {
+  const limits = findLateralLimits(envelope, weight, arm);
+  if (limits === undefined) {
+    return [];
+  }
+
+  const { category } = envelope;
+  const cautions: LateralEnvelopeCaution[] = [];
+  const leftMargin = lateralArm - limits.leftArm;
+  if (isNear(leftMargin, threshold)) {
+    cautions.push({
+      code: 'nearLeftLimit',
+      phase,
+      category,
+      limit: limits.leftArm,
+      actual: lateralArm,
+      margin: leftMargin,
+    });
+  }
+  const rightMargin = limits.rightArm - lateralArm;
+  if (isNear(rightMargin, threshold)) {
+    cautions.push({
+      code: 'nearRightLimit',
+      phase,
+      category,
+      limit: limits.rightArm,
+      actual: lateralArm,
+      margin: rightMargin,
     });
   }
   return cautions;

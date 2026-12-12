@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import {
   type AircraftProfile,
+  type EnvelopeViolation,
+  type LateralEnvelopeViolation,
   type Loading,
   type LoadingPhase,
   type LoadingPhases,
+  type Violation,
+  convertLateralMomentLimitsToArms,
   findLoadingPhases,
   findViolations,
 } from '@/weight-and-balance.js';
@@ -600,6 +604,362 @@ describe('findViolations', () => {
       const phases = { ...fig65, takeoff: phase(2800, 128800) };
 
       expect(findViolations(profile, phases, [])).toEqual([]);
+    });
+  });
+});
+
+// MD 500 RFM CSP-HE/HS-1, Table 6-1 (p. 6-1) and Fig. 6-1 (p. 6-2). The CG
+// envelope is ours, at the table's widest, 97 to 106 in, so only lateral
+// limits break.
+const md500: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1138,
+  basicEmptyArm: 125965 / 1138,
+  basicEmptyLateralArm: -0.5,
+  maxRampWeight: 2550,
+  maxTakeoffWeight: 2550,
+  maxLandingWeight: 2550,
+  stations: [],
+  fuelTanks: [],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 1000, arm: 97 },
+        { weight: 2550, arm: 97 },
+      ],
+      aftLimits: [
+        { weight: 1000, arm: 106 },
+        { weight: 2550, arm: 106 },
+      ],
+    },
+  ],
+  lateralEnvelopes: [
+    {
+      category: 'normal',
+      bands: [
+        {
+          maxWeight: 2000,
+          leftLimits: [
+            { arm: 104, lateralArm: -3 },
+            { arm: 106, lateralArm: -1 },
+          ],
+          rightLimits: [
+            { arm: 104, lateralArm: 5 },
+            { arm: 106, lateralArm: 3 },
+          ],
+        },
+        {
+          maxWeight: 2200,
+          leftLimits: [
+            { arm: 104, lateralArm: -3 },
+            { arm: 105, lateralArm: -1 },
+          ],
+          rightLimits: [
+            { arm: 104, lateralArm: 4 },
+            { arm: 105, lateralArm: 3 },
+          ],
+        },
+        {
+          maxWeight: 2400,
+          leftLimits: [{ arm: 104, lateralArm: -3 }],
+          rightLimits: [{ arm: 104, lateralArm: 3 }],
+        },
+        {
+          maxWeight: 2550,
+          leftLimits: [{ arm: 104, lateralArm: -3 }],
+          rightLimits: [{ arm: 104, lateralArm: 3 }],
+        },
+      ],
+    },
+  ],
+};
+
+const lateralPhase = (
+  weight: number,
+  arm: number,
+  lateralArm: number,
+): LoadingPhase => ({
+  weight,
+  moment: weight * arm,
+  arm,
+  lateralMoment: weight * lateralArm,
+  lateralArm,
+});
+
+const everyPhaseAt = (
+  weight: number,
+  arm: number,
+  lateralArm: number,
+): LoadingPhases => {
+  const at = lateralPhase(weight, arm, lateralArm);
+  return { zeroFuel: at, ramp: at, takeoff: at, landing: at };
+};
+
+const lateralOrEnvelope = (violations: readonly Violation[]) =>
+  violations.filter(
+    (violation): violation is LateralEnvelopeViolation | EnvelopeViolation =>
+      'category' in violation,
+  );
+
+const lateralOnly = (violations: readonly Violation[]) =>
+  violations.filter(
+    (violation): violation is LateralEnvelopeViolation =>
+      violation.code === 'leftOfLimit' ||
+      violation.code === 'rightOfLimit' ||
+      violation.code === 'aboveLateralEnvelope',
+  );
+
+describe('findViolations: lateral envelopes', () => {
+  it('finds a lateral CG left of a tapered limit in every phase, warnings before takeoff', () => {
+    // At 2,100 lb and 104.5 in the left limit is -2.0 in.
+    expect(findViolations(md500, everyPhaseAt(2100, 104.5, -2.5), [])).toEqual(
+      (['zeroFuel', 'ramp', 'takeoff', 'landing'] as const).map((phase) => ({
+        code: 'leftOfLimit',
+        severity:
+          phase === 'zeroFuel' || phase === 'ramp' ? 'warning' : 'error',
+        phase,
+        category: 'normal',
+        limit: -2,
+        actual: -2.5,
+        excess: 0.5,
+      })),
+    );
+  });
+
+  it('finds a lateral CG right of the limit', () => {
+    const [violation] = findViolations(
+      md500,
+      everyPhaseAt(2100, 104.5, 3.6),
+      [],
+    );
+    expect(violation?.code).toBe('rightOfLimit');
+    expect(violation?.limit).toBe(3.5);
+    expect(violation?.excess).toBeCloseTo(0.1, 10);
+  });
+
+  it('finds nothing on the limit or forward of the taper', () => {
+    expect(findViolations(md500, everyPhaseAt(2100, 104.5, -2), [])).toEqual(
+      [],
+    );
+    expect(findViolations(md500, everyPhaseAt(2100, 103, -2.5), [])).toEqual(
+      [],
+    );
+  });
+
+  it('puts the lateral check after the CG envelope', () => {
+    const violations = findViolations(
+      md500,
+      everyPhaseAt(2100, 106.5, -1.5),
+      [],
+    );
+    expect(
+      lateralOrEnvelope(violations)
+        .filter(({ phase }) => phase === 'takeoff')
+        .map(({ code }) => code),
+    ).toEqual(['aftOfLimit', 'leftOfLimit']);
+  });
+
+  it('finds a weight above a lateral envelope, and checks a ramp above it at its top', () => {
+    const lowTop: AircraftProfile = {
+      ...md500,
+      lateralEnvelopes: md500.lateralEnvelopes?.map((envelope) =>
+        'bands' in envelope
+          ? { ...envelope, bands: envelope.bands.slice(0, 3) }
+          : envelope,
+      ),
+    };
+    const violations = findViolations(
+      lowTop,
+      everyPhaseAt(2450, 100, -3.5),
+      [],
+    );
+    expect(
+      lateralOnly(violations).map(({ code, phase }) => [phase, code]),
+    ).toEqual([
+      ['zeroFuel', 'aboveLateralEnvelope'],
+      ['ramp', 'leftOfLimit'],
+      ['takeoff', 'aboveLateralEnvelope'],
+      ['landing', 'aboveLateralEnvelope'],
+    ]);
+    expect(violations[2]).toEqual({
+      code: 'aboveLateralEnvelope',
+      severity: 'error',
+      phase: 'takeoff',
+      category: 'normal',
+      limit: 2400,
+      actual: 2450,
+      excess: 50,
+    });
+  });
+
+  it('checks weight bands again with the gear retracted', () => {
+    // Ours: +1,050 lb-in moves 2,100 lb from 104.0 to 104.5 in.
+    const retractable = { ...md500, gearRetractionMomentChange: 1050 };
+    const violations = findViolations(
+      retractable,
+      everyPhaseAt(2100, 104, -2.5),
+      [],
+    );
+    expect(violations).toEqual(
+      (['takeoff', 'landing'] as const).map((phase) => ({
+        code: 'leftOfLimit',
+        severity: 'error',
+        phase,
+        category: 'normal',
+        limit: -2,
+        actual: -2.5,
+        excess: expect.closeTo(0.5, 10) as number,
+        isGearUp: true,
+      })),
+    );
+  });
+
+  it('does not check lines by weight again with the gear retracted', () => {
+    const byWeight: AircraftProfile = {
+      ...md500,
+      gearRetractionMomentChange: 1050,
+      lateralEnvelopes: [
+        {
+          category: 'normal',
+          leftLimits: [
+            { weight: 1000, lateralArm: -2 },
+            { weight: 2550, lateralArm: -2 },
+          ],
+          rightLimits: [
+            { weight: 1000, lateralArm: 2 },
+            { weight: 2550, lateralArm: 2 },
+          ],
+        },
+      ],
+    };
+    const violations = findViolations(
+      byWeight,
+      everyPhaseAt(2100, 104, -2.5),
+      [],
+    );
+    expect(violations).toHaveLength(4);
+    expect(violations.some((violation) => 'isGearUp' in violation)).toBe(false);
+  });
+
+  it('throws for a phase with no lateral CG', () => {
+    const at: LoadingPhase = { weight: 2100, moment: 2100 * 104, arm: 104 };
+    expect(() =>
+      findViolations(
+        md500,
+        { zeroFuel: at, ramp: at, takeoff: at, landing: at },
+        [],
+      ),
+    ).toThrow(RangeError);
+  });
+
+  describe('FAA Figs. 8-3 to 8-6', () => {
+    // FAA-H-8083-1B, Fig. 8-1 (p. 8-2). The lateral offset moment envelope is
+    // Fig. 8-3, its corners read from the chart grid: no value is printed.
+    const helicopter: AircraftProfile = {
+      weightUnit: 'lb',
+      lengthUnit: 'in',
+      basicEmptyWeight: 1545,
+      basicEmptyArm: 101.4,
+      basicEmptyLateralArm: 0.2,
+      maxRampWeight: 2250,
+      maxTakeoffWeight: 2250,
+      maxLandingWeight: 2250,
+      stations: [
+        { type: 'seat', id: 'pilot', arm: 64, lateralArm: 13.5 },
+        { type: 'seat', id: 'passenger', arm: 64, lateralArm: -13.5 },
+      ],
+      fuelTanks: [
+        {
+          id: 'main',
+          arm: 96,
+          lateralArm: -8.4,
+          capacity: 300,
+          unusableFuel: 12,
+        },
+      ],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 1600, arm: 92 },
+            { weight: 2250, arm: 92 },
+          ],
+          aftLimits: [
+            { weight: 1600, arm: 98 },
+            { weight: 2250, arm: 95 },
+          ],
+        },
+      ],
+      lateralEnvelopes: [
+        convertLateralMomentLimitsToArms({
+          category: 'normal',
+          leftLimits: [
+            { weight: 1650, lateralMoment: -1800 },
+            { weight: 1770, lateralMoment: -3100 },
+            { weight: 2090, lateralMoment: -3100 },
+            { weight: 2250, lateralMoment: -1800 },
+          ],
+          rightLimits: [
+            { weight: 1650, lateralMoment: -1600 },
+            { weight: 2060, lateralMoment: 3600 },
+            { weight: 2250, lateralMoment: 3600 },
+          ],
+        }),
+      ],
+    };
+
+    it('finds Fig. 8-4 within, before and after the 26 gal of the first leg', () => {
+      const violations = findLoadingViolations(helicopter, {
+        installedEquipmentIds: [],
+        loads: [
+          { stationId: 'pilot', kind: 'person', weight: 200 },
+          { stationId: 'passenger', kind: 'person', weight: 170 },
+        ],
+        fuelLoads: [{ tankId: 'main', weight: 288, basis: 'usable' }],
+        startAndTaxiFuel: 0,
+        fuelBurned: 156,
+      });
+      expect(lateralOnly(violations)).toEqual([]);
+    });
+
+    it('finds Fig. 8-5 too far right: 1,877 lb at +1,900.2 lb-in', () => {
+      const violations = lateralOnly(
+        findLoadingViolations(helicopter, {
+          installedEquipmentIds: [],
+          loads: [{ stationId: 'pilot', kind: 'person', weight: 200 }],
+          fuelLoads: [{ tankId: 'main', weight: 132, basis: 'usable' }],
+          startAndTaxiFuel: 0,
+          fuelBurned: 0,
+        }),
+      );
+      expect(
+        violations.map(({ code, phase, severity }) => [phase, code, severity]),
+      ).toEqual([
+        ['zeroFuel', 'rightOfLimit', 'warning'],
+        ['ramp', 'rightOfLimit', 'warning'],
+        ['takeoff', 'rightOfLimit', 'error'],
+        ['landing', 'rightOfLimit', 'error'],
+      ]);
+      const takeoff = violations[2];
+      expect(takeoff?.actual).toBeCloseTo(1900.2 / 1877, 10);
+      expect(takeoff?.limit).toBeCloseTo(0.681419494, 8);
+      expect(takeoff?.excess).toBeCloseTo(0.330940655, 8);
+    });
+
+    it('finds Fig. 8-6 within with the 150 lb passenger', () => {
+      const violations = findLoadingViolations(helicopter, {
+        installedEquipmentIds: [],
+        loads: [
+          { stationId: 'pilot', kind: 'person', weight: 200 },
+          { stationId: 'passenger', kind: 'person', weight: 150 },
+        ],
+        fuelLoads: [{ tankId: 'main', weight: 132, basis: 'usable' }],
+        startAndTaxiFuel: 0,
+        fuelBurned: 0,
+      });
+      expect(lateralOnly(violations)).toEqual([]);
     });
   });
 });

@@ -5,6 +5,7 @@ import type { CgLimitPoint } from '@/schemas/cg-envelope.js';
 import type { FuelDensity } from '@/schemas/fuel-density.js';
 import type { FuelLoad } from '@/schemas/fuel-load.js';
 import type { FuelTank } from '@/schemas/fuel-tank.js';
+import type { AnyLateralEnvelope } from '@/schemas/lateral-envelope.js';
 import type { Loading } from '@/schemas/loading.js';
 import type { OilDensity } from '@/schemas/oil-density.js';
 import type { ProfileFile } from '@/schemas/profile-file.js';
@@ -107,6 +108,7 @@ export function convertProfile(
     gearRetractionMomentChange,
     combinedLimits,
     optionalEquipment,
+    lateralEnvelopes,
   } = profile;
 
   return {
@@ -142,6 +144,11 @@ export function convertProfile(
       forwardLimits: envelope.forwardLimits.map(point),
       aftLimits: envelope.aftLimits.map(point),
     })),
+    ...(lateralEnvelopes && {
+      lateralEnvelopes: lateralEnvelopes.map((envelope) =>
+        convertLateralEnvelope(envelope, weight, length),
+      ),
+    }),
     ...(meanAerodynamicChord && {
       meanAerodynamicChord: {
         leadingEdgeArm: length(meanAerodynamicChord.leadingEdgeArm),
@@ -268,6 +275,46 @@ function convertDensity(
     ),
     weightUnit,
     volumeUnit,
+  };
+}
+
+function convertLateralEnvelope(
+  envelope: AnyLateralEnvelope,
+  weight: (value: number) => number,
+  length: (value: number) => number,
+): AnyLateralEnvelope {
+  if ('bands' in envelope) {
+    const point = ({
+      arm,
+      lateralArm,
+    }: {
+      arm: number;
+      lateralArm: number;
+    }) => ({
+      arm: length(arm),
+      lateralArm: length(lateralArm),
+    });
+    return {
+      ...envelope,
+      bands: envelope.bands.map((band) => ({
+        maxWeight: weight(band.maxWeight),
+        leftLimits: band.leftLimits.map(point),
+        rightLimits: band.rightLimits.map(point),
+      })),
+    };
+  }
+
+  const point = ({
+    weight: at,
+    lateralArm,
+  }: {
+    weight: number;
+    lateralArm: number;
+  }) => ({ weight: weight(at), lateralArm: length(lateralArm) });
+  return {
+    ...envelope,
+    leftLimits: envelope.leftLimits.map(point),
+    rightLimits: envelope.rightLimits.map(point),
   };
 }
 

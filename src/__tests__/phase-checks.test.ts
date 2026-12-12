@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   type AircraftProfile,
   type Loading,
+  type LoadingPhase,
+  type LoadingPhases,
   checkLoadingPhases,
   findLoadingPhases,
 } from '@/weight-and-balance.js';
@@ -302,5 +304,155 @@ describe('checkLoadingPhases', () => {
         isWithinMaxWeight: false,
       });
     });
+  });
+});
+
+// MD 500 RFM CSP-HE/HS-1, Table 6-1 (p. 6-1) and Fig. 6-1 (p. 6-2). The CG
+// envelope is ours, at the table's widest, 97 to 106 in, so only lateral
+// limits break.
+const md500: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1138,
+  basicEmptyArm: 125965 / 1138,
+  basicEmptyLateralArm: -0.5,
+  maxRampWeight: 2550,
+  maxTakeoffWeight: 2550,
+  maxLandingWeight: 2550,
+  stations: [],
+  fuelTanks: [],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 1000, arm: 97 },
+        { weight: 2550, arm: 97 },
+      ],
+      aftLimits: [
+        { weight: 1000, arm: 106 },
+        { weight: 2550, arm: 106 },
+      ],
+    },
+  ],
+  lateralEnvelopes: [
+    {
+      category: 'normal',
+      bands: [
+        {
+          maxWeight: 2000,
+          leftLimits: [
+            { arm: 104, lateralArm: -3 },
+            { arm: 106, lateralArm: -1 },
+          ],
+          rightLimits: [
+            { arm: 104, lateralArm: 5 },
+            { arm: 106, lateralArm: 3 },
+          ],
+        },
+        {
+          maxWeight: 2200,
+          leftLimits: [
+            { arm: 104, lateralArm: -3 },
+            { arm: 105, lateralArm: -1 },
+          ],
+          rightLimits: [
+            { arm: 104, lateralArm: 4 },
+            { arm: 105, lateralArm: 3 },
+          ],
+        },
+        {
+          maxWeight: 2400,
+          leftLimits: [{ arm: 104, lateralArm: -3 }],
+          rightLimits: [{ arm: 104, lateralArm: 3 }],
+        },
+        {
+          maxWeight: 2550,
+          leftLimits: [{ arm: 104, lateralArm: -3 }],
+          rightLimits: [{ arm: 104, lateralArm: 3 }],
+        },
+      ],
+    },
+  ],
+};
+
+const lateralPhase = (
+  weight: number,
+  arm: number,
+  lateralArm: number,
+): LoadingPhase => ({
+  weight,
+  moment: weight * arm,
+  arm,
+  lateralMoment: weight * lateralArm,
+  lateralArm,
+});
+
+const everyPhaseAt = (
+  weight: number,
+  arm: number,
+  lateralArm: number,
+): LoadingPhases => {
+  const at = lateralPhase(weight, arm, lateralArm);
+  return { zeroFuel: at, ramp: at, takeoff: at, landing: at };
+};
+
+describe('checkLoadingPhases: lateral envelopes', () => {
+  it('checks each phase against every lateral envelope', () => {
+    const { takeoff } = checkLoadingPhases(
+      md500,
+      everyPhaseAt(2100, 104.5, -2.5),
+    );
+    expect(takeoff.lateralEnvelopes).toEqual([
+      {
+        category: 'normal',
+        status: 'leftOfLimit',
+        weightMargin: 450,
+        lateralMargins: { left: -0.5, right: 6 },
+      },
+    ]);
+  });
+
+  it('checks a ramp above a lateral envelope at its top, with no weight margin', () => {
+    const lowTop: AircraftProfile = {
+      ...md500,
+      lateralEnvelopes: md500.lateralEnvelopes?.map((envelope) =>
+        'bands' in envelope
+          ? { ...envelope, bands: envelope.bands.slice(0, 2) }
+          : envelope,
+      ),
+    };
+    const { ramp, takeoff } = checkLoadingPhases(
+      lowTop,
+      everyPhaseAt(2300, 104.5, -2.5),
+    );
+    expect(ramp.lateralEnvelopes).toEqual([
+      {
+        category: 'normal',
+        status: 'leftOfLimit',
+        lateralMargins: { left: -0.5, right: 6 },
+      },
+    ]);
+    expect(takeoff.lateralEnvelopes?.[0]?.status).toBe('aboveEnvelope');
+  });
+
+  it('has no lateral checks without lateral envelopes', () => {
+    const { lateralEnvelopes: _, ...withoutLateral } = md500;
+    const { takeoff } = checkLoadingPhases(
+      withoutLateral,
+      everyPhaseAt(2100, 104.5, -2.5),
+    );
+    expect(takeoff).not.toHaveProperty('lateralEnvelopes');
+  });
+
+  it('throws for a phase with no lateral CG', () => {
+    const at: LoadingPhase = { weight: 2100, moment: 2100 * 104, arm: 104 };
+    expect(() =>
+      checkLoadingPhases(md500, {
+        zeroFuel: at,
+        ramp: at,
+        takeoff: at,
+        landing: at,
+      }),
+    ).toThrow(RangeError);
   });
 });

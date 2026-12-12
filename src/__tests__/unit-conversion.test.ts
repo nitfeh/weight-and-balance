@@ -868,3 +868,93 @@ describe('convertProfile with lateral data', () => {
     }
   });
 });
+
+describe('convertProfile with lateral envelopes', () => {
+  const withLateral: AircraftProfile = {
+    ...helicopter,
+    lateralEnvelopes: [
+      {
+        category: 'normal',
+        leftLimits: [
+          { weight: 1650, lateralArm: -1 },
+          { weight: 2250, lateralArm: -0.8 },
+        ],
+        rightLimits: [
+          { weight: 1650, lateralArm: 1 },
+          { weight: 2250, lateralArm: 1.6 },
+        ],
+        interpolation: 'moment',
+      },
+      {
+        category: 'normal',
+        bands: [
+          {
+            maxWeight: 2200,
+            leftLimits: [
+              { arm: 94, lateralArm: -3 },
+              { arm: 95, lateralArm: -1 },
+            ],
+            rightLimits: [{ arm: 94, lateralArm: 4 }],
+          },
+        ],
+      },
+    ],
+  };
+
+  it('converts weights, arms and lateral arms', () => {
+    const [byWeight, inBands] =
+      convertProfile(withLateral, kgMm).lateralEnvelopes ?? [];
+
+    expect(byWeight).toEqual({
+      category: 'normal',
+      leftLimits: [
+        { weight: 1650 * lb, lateralArm: -25.4 },
+        { weight: 2250 * lb, lateralArm: -0.8 * 25.4 },
+      ],
+      rightLimits: [
+        { weight: 1650 * lb, lateralArm: 25.4 },
+        { weight: 2250 * lb, lateralArm: 1.6 * 25.4 },
+      ],
+      interpolation: 'moment',
+    });
+    expect(inBands).toEqual({
+      category: 'normal',
+      bands: [
+        {
+          maxWeight: 2200 * lb,
+          leftLimits: [
+            { arm: 94 * 25.4, lateralArm: -3 * 25.4 },
+            { arm: 95 * 25.4, lateralArm: -25.4 },
+          ],
+          rightLimits: [{ arm: 94 * 25.4, lateralArm: 4 * 25.4 }],
+        },
+      ],
+    });
+    expect(
+      aircraftProfileSchema.safeParse(convertProfile(withLateral, kgMm))
+        .success,
+    ).toBe(true);
+  });
+
+  it('gives the same lateral violations in kg and mm', () => {
+    const loading: Loading = {
+      ...fig84,
+      loads: [{ stationId: 'pilot', kind: 'person', weight: 200 }],
+      fuelLoads: [{ tankId: 'main', weight: 132, basis: 'usable' }],
+      fuelBurned: 0,
+    };
+    const codes = (profile: AircraftProfile, given: Loading) =>
+      findViolations(profile, findLoadingPhases(profile, given), given.loads)
+        .filter(({ code }) => code === 'leftOfLimit' || code === 'rightOfLimit')
+        .map((violation) => [
+          'phase' in violation ? violation.phase : undefined,
+          violation.code,
+        ]);
+
+    const converted = convertProfile(withLateral, kgMm);
+    expect(
+      codes(converted, convertLoading(withLateral, loading, kgMm)),
+    ).toEqual(codes(withLateral, loading));
+    expect(codes(withLateral, loading)).not.toEqual([]);
+  });
+});

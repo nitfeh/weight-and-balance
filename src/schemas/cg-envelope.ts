@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { makeLimitLineSchema } from '@/schemas/limit-line.js';
 import { reductionFactorSchema } from '@/schemas/reduction-factor.js';
 import { weightSchema } from '@/schemas/weight.js';
 
@@ -23,18 +24,6 @@ export type StandardEnvelopeCategory = z.infer<
 /** The category an envelope applies to, such as `normal` or `utility`. */
 export const envelopeCategorySchema = z.string().min(1);
 
-function makeLimitLineSchema<Point extends z.ZodType<{ weight: number }>>(
-  point: Point,
-) {
-  return z
-    .array(point)
-    .min(1)
-    .refine(
-      (points) =>
-        new Set(points.map(({ weight }) => weight)).size === points.length,
-    );
-}
-
 /** How a CG limit line runs between its points: straight in arm, or straight in moment. */
 export const cgLimitInterpolationSchema = z.enum(['arm', 'moment']);
 export type CgLimitInterpolation = z.infer<typeof cgLimitInterpolationSchema>;
@@ -42,8 +31,8 @@ export type CgLimitInterpolation = z.infer<typeof cgLimitInterpolationSchema>;
 /** CG limits for one category, as a forward and an aft line of points in any order, with a straight line between neighbouring points. The line is straight in arm, or in moment when `interpolation` is `moment`. */
 export const cgEnvelopeSchema = z.strictObject({
   category: envelopeCategorySchema,
-  forwardLimits: makeLimitLineSchema(cgLimitPointSchema),
-  aftLimits: makeLimitLineSchema(cgLimitPointSchema),
+  forwardLimits: makeLimitLineSchema(cgLimitPointSchema, 'weight'),
+  aftLimits: makeLimitLineSchema(cgLimitPointSchema, 'weight'),
   interpolation: cgLimitInterpolationSchema.optional(),
 });
 export type CgEnvelope = z.infer<typeof cgEnvelopeSchema>;
@@ -58,8 +47,8 @@ export type MomentLimitPoint = z.infer<typeof momentLimitPointSchema>;
 /** CG limits for one category given as weight against moment, with a straight line in moment between neighbouring points. `reductionFactor` is the number the moments are divided by; without it they are full moments. */
 export const cgMomentLimitsSchema = z.strictObject({
   category: envelopeCategorySchema,
-  forwardLimits: makeLimitLineSchema(momentLimitPointSchema),
-  aftLimits: makeLimitLineSchema(momentLimitPointSchema),
+  forwardLimits: makeLimitLineSchema(momentLimitPointSchema, 'weight'),
+  aftLimits: makeLimitLineSchema(momentLimitPointSchema, 'weight'),
   reductionFactor: reductionFactorSchema.optional(),
 });
 export type CgMomentLimits = z.infer<typeof cgMomentLimitsSchema>;
@@ -74,7 +63,7 @@ export type PercentMacLimitPoint = z.infer<typeof percentMacLimitPointSchema>;
 /** CG limits for one category given in percent MAC, with a straight line between neighbouring points. */
 export const cgPercentMacLimitsSchema = z.strictObject({
   category: envelopeCategorySchema,
-  forwardLimits: makeLimitLineSchema(percentMacLimitPointSchema),
-  aftLimits: makeLimitLineSchema(percentMacLimitPointSchema),
+  forwardLimits: makeLimitLineSchema(percentMacLimitPointSchema, 'weight'),
+  aftLimits: makeLimitLineSchema(percentMacLimitPointSchema, 'weight'),
 });
 export type CgPercentMacLimits = z.infer<typeof cgPercentMacLimitsSchema>;

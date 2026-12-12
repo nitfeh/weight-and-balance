@@ -6,6 +6,7 @@ import { cgEnvelopeSchema } from '@/schemas/cg-envelope.js';
 import { combinedLimitSchema } from '@/schemas/combined-limit.js';
 import { emptyWeightCgRangeSchema } from '@/schemas/empty-weight-cg-range.js';
 import { fuelTankSchema } from '@/schemas/fuel-tank.js';
+import { anyLateralEnvelopeSchema } from '@/schemas/lateral-envelope.js';
 import { meanAerodynamicChordSchema } from '@/schemas/mean-aerodynamic-chord.js';
 import { optionalEquipmentSchema } from '@/schemas/optional-equipment.js';
 import { stationSchema } from '@/schemas/station.js';
@@ -16,7 +17,7 @@ import { weightSchema } from '@/schemas/weight.js';
 export const oilInEmptyWeightSchema = z.enum(['full', 'undrainable']);
 export type OilInEmptyWeight = z.infer<typeof oilInEmptyWeightSchema>;
 
-/** An aircraft's fixed data. Weight is what ICAO calls mass. Arms are positive aft of the datum. `basicEmptyLateralArm` is the basic empty weight's lateral arm, positive right of butt line zero; with it the profile has lateral data, and every station, fuel tank and optional equipment item needs a `lateralArm`. `gearRetractionMomentChange` is the full moment the landing gear adds when it retracts, positive aft. */
+/** An aircraft's fixed data. Weight is what ICAO calls mass. Arms are positive aft of the datum. `basicEmptyLateralArm` is the basic empty weight's lateral arm, positive right of butt line zero; with it the profile has lateral data, and every station, fuel tank and optional equipment item needs a `lateralArm`. `lateralEnvelopes` are the lateral CG limits, each named by the category of a CG envelope. `gearRetractionMomentChange` is the full moment the landing gear adds when it retracts, positive aft. */
 export const aircraftProfileSchema = z.strictObject({
   aircraftCategory: aircraftCategorySchema.optional(),
   weightUnit: weightUnitSchema,
@@ -34,6 +35,7 @@ export const aircraftProfileSchema = z.strictObject({
   fuelTanks: z.array(fuelTankSchema),
   burnSequence: burnSequenceSchema.optional(),
   cgEnvelopes: z.array(cgEnvelopeSchema).min(1),
+  lateralEnvelopes: z.array(anyLateralEnvelopeSchema).optional(),
   meanAerodynamicChord: meanAerodynamicChordSchema.optional(),
   gearRetractionMomentChange: z.number().optional(),
   combinedLimits: z.array(combinedLimitSchema).optional(),

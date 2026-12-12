@@ -15,6 +15,10 @@ import {
   findMomentTableRange,
   hasMomentTable,
 } from '@/fuel.js';
+import {
+  findLateralEnvelopeMaxWeight,
+  isLateralBandEnvelope,
+} from '@/lateral-envelope.js';
 import type { LoadingPhaseName } from '@/loading-phases.js';
 import type { AircraftCategory } from '@/schemas/aircraft-category.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
@@ -145,6 +149,51 @@ export interface DuplicateCategoryProblem {
   envelopeIndexes: number[];
 }
 
+/** One of a lateral envelope's two limit lines. */
+export type LateralLimitLine = 'left' | 'right';
+
+/** A lateral limit line by weight with fewer than two points. Always an error. The lateral envelope is identified by its index in the profile. */
+export interface TooFewLateralLimitPointsProblem {
+  code: 'tooFewLateralLimitPoints';
+  severity: ProfileProblemSeverity;
+  lateralEnvelopeIndex: number;
+  category: string;
+  line: LateralLimitLine;
+  pointCount: number;
+}
+
+/** A category given to more than one lateral envelope. Always an error. */
+export interface DuplicateLateralCategoryProblem {
+  code: 'duplicateLateralCategory';
+  severity: ProfileProblemSeverity;
+  category: string;
+  lateralEnvelopeIndexes: number[];
+}
+
+/** A lateral envelope whose category no CG envelope has. Always an error. */
+export interface UnknownLateralCategoryProblem {
+  code: 'unknownLateralCategory';
+  severity: ProfileProblemSeverity;
+  lateralEnvelopeIndex: number;
+  category: string;
+}
+
+/** A lateral envelope whose maximum weight is below that of its category's CG envelope, so weights between them have no lateral limits. Always an error. */
+export interface LateralEnvelopeBelowCgEnvelopeProblem {
+  code: 'lateralEnvelopeBelowCgEnvelope';
+  severity: ProfileProblemSeverity;
+  lateralEnvelopeIndex: number;
+  category: string;
+  lateralMaxWeight: number;
+  cgMaxWeight: number;
+}
+
+/** Lateral envelopes on a profile with no lateral data, so no lateral CG can be checked. Always an error. */
+export interface LateralEnvelopeWithoutLateralDataProblem {
+  code: 'lateralEnvelopeWithoutLateralData';
+  severity: ProfileProblemSeverity;
+}
+
 /** A combined limit naming a station the profile doesn't have. Always an error. The limit is identified by its index in the profile. */
 export interface UnknownStationProblem {
   code: 'unknownStation';
@@ -193,6 +242,11 @@ export type ProfileProblem =
   | MissingLateralArmProblem
   | MissingEmptyLateralArmProblem
   | DuplicateCategoryProblem
+  | TooFewLateralLimitPointsProblem
+  | DuplicateLateralCategoryProblem
+  | UnknownLateralCategoryProblem
+  | LateralEnvelopeBelowCgEnvelopeProblem
+  | LateralEnvelopeWithoutLateralDataProblem
   | UnknownStationProblem
   | UnknownTankProblem
   | TankNotInBurnSequenceProblem
@@ -211,7 +265,7 @@ const categoriesWithoutFuel: ReadonlySet<AircraftCategory> = new Set([
   'lighterThanAir',
 ]);
 
-/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then on a profile with lateral data the stations, fuel tanks and optional equipment with no lateral arm, or without lateral data any lateral arm given, then repeated envelope categories, then combined limits naming an unknown station, then burn sequence steps naming an unknown tank and tanks the burn sequence leaves out, then fuel tanks whose moment table stops below usable capacity, then empty station and fuel tank lists. Each check lists envelopes, stations and combined limits in profile order, the forward line before the aft line, the stations a limit names in the limit's order, burn sequence steps in order, and repeated values in order of first appearance. An empty list means none was found. */
+/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then on a profile with lateral data the stations, fuel tanks and optional equipment with no lateral arm, or without lateral data any lateral arm given, then repeated envelope categories, then lateral lines by weight with too few points, repeated lateral envelope categories, lateral envelopes whose category no CG envelope has, lateral envelopes whose maximum weight is below their category's CG envelope's, and lateral envelopes on a profile without lateral data, then combined limits naming an unknown station, then burn sequence steps naming an unknown tank and tanks the burn sequence leaves out, then fuel tanks whose moment table stops below usable capacity, then empty station and fuel tank lists. Each check lists envelopes, lateral envelopes, stations and combined limits in profile order, the forward line before the aft line and the left before the right, the stations a limit names in the limit's order, burn sequence steps in order, and repeated values in order of first appearance. An empty list means none was found. */
 export function findProfileProblems(
   profile: AircraftProfile,
 ): ProfileProblem[] {
@@ -232,6 +286,7 @@ export function findProfileProblems(
     ...findDuplicateIdProblems(profile),
     ...findLateralArmProblems(profile),
     ...findDuplicateCategoryProblems(profile),
+    ...findLateralEnvelopeProblems(profile),
     ...findUnknownStationProblems(profile),
     ...findBurnSequenceProblems(profile, profile.burnSequence).map(
       (problem): UnknownTankProblem | TankNotInBurnSequenceProblem => ({
@@ -661,6 +716,94 @@ function findDuplicateCategoryProblems(
       envelopeIndexes,
     }),
   );
+}
+
+function findLateralEnvelopeProblems(
+  profile: AircraftProfile,
+): ProfileProblem[] {
+  const lateralEnvelopes = profile.lateralEnvelopes ?? [];
+
+  const tooFewPoints = lateralEnvelopes.flatMap(
+    (envelope, lateralEnvelopeIndex): TooFewLateralLimitPointsProblem[] => {
+      if (isLateralBandEnvelope(envelope)) {
+        return [];
+      }
+      const lines: [LateralLimitLine, number][] = [
+        ['left', envelope.leftLimits.length],
+        ['right', envelope.rightLimits.length],
+      ];
+      return lines
+        .filter(([, pointCount]) => pointCount < minLimitPoints)
+        .map(([line, pointCount]) => ({
+          code: 'tooFewLateralLimitPoints',
+          severity: 'error',
+          lateralEnvelopeIndex,
+          category: envelope.category,
+          line,
+          pointCount,
+        }));
+    },
+  );
+
+  const duplicates = findRepeats(
+    lateralEnvelopes.map(({ category }) => category),
+  ).map(
+    ([category, lateralEnvelopeIndexes]): DuplicateLateralCategoryProblem => ({
+      code: 'duplicateLateralCategory',
+      severity: 'error',
+      category,
+      lateralEnvelopeIndexes,
+    }),
+  );
+
+  const cgEnvelopes = new Map<string, CgEnvelope>();
+  for (const envelope of profile.cgEnvelopes) {
+    if (!cgEnvelopes.has(envelope.category)) {
+      cgEnvelopes.set(envelope.category, envelope);
+    }
+  }
+
+  const unknown: UnknownLateralCategoryProblem[] = [];
+  const belowCgEnvelope: LateralEnvelopeBelowCgEnvelopeProblem[] = [];
+  lateralEnvelopes.forEach((envelope, lateralEnvelopeIndex) => {
+    const { category } = envelope;
+    const cgEnvelope = cgEnvelopes.get(category);
+    if (cgEnvelope === undefined) {
+      unknown.push({
+        code: 'unknownLateralCategory',
+        severity: 'error',
+        lateralEnvelopeIndex,
+        category,
+      });
+      return;
+    }
+
+    const lateralMaxWeight = findLateralEnvelopeMaxWeight(envelope);
+    const cgMaxWeight = findEnvelopeMaxWeight(cgEnvelope);
+    if (lateralMaxWeight < cgMaxWeight) {
+      belowCgEnvelope.push({
+        code: 'lateralEnvelopeBelowCgEnvelope',
+        severity: 'error',
+        lateralEnvelopeIndex,
+        category,
+        lateralMaxWeight,
+        cgMaxWeight,
+      });
+    }
+  });
+
+  const withoutLateralData: LateralEnvelopeWithoutLateralDataProblem[] =
+    lateralEnvelopes.length > 0 && !hasLateralData(profile)
+      ? [{ code: 'lateralEnvelopeWithoutLateralData', severity: 'error' }]
+      : [];
+
+  return [
+    ...tooFewPoints,
+    ...duplicates,
+    ...unknown,
+    ...belowCgEnvelope,
+    ...withoutLateralData,
+  ];
 }
 
 function findUnknownStationProblems(
