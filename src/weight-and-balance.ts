@@ -43,5 +43,6 @@ export * from '@/cg-path.js';
 export * from '@/station-checks.js';
 export * from '@/violations.js';
 export * from '@/cautions.js';
+export * from '@/balance.js';
 export * from '@/profile-problems.js';
 export * from '@/adverse-loadings.js';

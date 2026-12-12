@@ -1,0 +1,306 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  type AircraftProfile,
+  type Load,
+  type Loading,
+  type LoadingPhase,
+  type LoadingPhases,
+  findCategoryBalances,
+  findLoadingPhases,
+  findViolations,
+} from '@/weight-and-balance.js';
+
+// Both overloads, which must agree.
+const findLoadingBalances = (profile: AircraftProfile, loading: Loading) => {
+  const phases = findLoadingPhases(profile, loading);
+  const fromPhases = findCategoryBalances(profile, phases, loading.loads);
+  const fromViolations = findCategoryBalances(
+    profile,
+    findViolations(profile, phases, loading.loads),
+  );
+  expect(fromViolations).toEqual(fromPhases);
+  return fromPhases;
+};
+
+describe('findCategoryBalances', () => {
+  // FAA-H-8083-1B, Fig. 5-1 (p. 5-2): two 46 gal tanks at +46.6 with 88 gal
+  // usable, so 276 lb each with 12 lb unusable at 6 lb/gal. Maximum weight is
+  // 3,100 lb for takeoff and 2,950 lb for landing, and 160 lb of baggage
+  // across areas A and B; the ramp limit is ours.
+  const fig51: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1874,
+    basicEmptyArm: 36.1,
+    maxRampWeight: 3100,
+    maxTakeoffWeight: 3100,
+    maxLandingWeight: 2950,
+    stations: [
+      { type: 'seatRow', id: 'front', arm: 37, seats: 2 },
+      { type: 'seatRow', id: 'rear', arm: 74, seats: 2 },
+      { type: 'cargo', id: 'baggage-a', arm: 97, maxWeight: 100 },
+      { type: 'cargo', id: 'baggage-b', arm: 116, maxWeight: 60 },
+    ],
+    combinedLimits: [
+      { id: 'baggage', stationIds: ['baggage-a', 'baggage-b'], maxWeight: 160 },
+    ],
+    fuelTanks: [
+      { id: 'left', arm: 46.6, capacity: 276, unusableFuel: 12 },
+      { id: 'right', arm: 46.6, capacity: 276, unusableFuel: 12 },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 2250, arm: 33.0 },
+          { weight: 3100, arm: 40.9 },
+        ],
+        aftLimits: [
+          { weight: 2250, arm: 46.0 },
+          { weight: 3100, arm: 46.0 },
+        ],
+      },
+    ],
+  };
+
+  // FAA-H-8083-1B, Fig. 5-3 (p. 5-3), with no fuel used. The text finds it
+  // "properly loaded for takeoff, but 77 pounds overweight for landing"
+  // (p. 5-2).
+  it('finds FAA Fig. 5-3 out of balance, 77 lb over for landing', () => {
+    expect(
+      findLoadingBalances(fig51, {
+        installedEquipmentIds: [],
+        loads: [
+          { stationId: 'front', kind: 'person', weight: 120 },
+          { stationId: 'front', kind: 'person', weight: 180 },
+          { stationId: 'rear', kind: 'person', weight: 175 },
+          { stationId: 'baggage-a', kind: 'object', weight: 100 },
+          { stationId: 'baggage-b', kind: 'object', weight: 50 },
+        ],
+        fuelLoads: [
+          { tankId: 'left', weight: 264, basis: 'usable' },
+          { tankId: 'right', weight: 264, basis: 'usable' },
+        ],
+        startAndTaxiFuel: 0,
+        fuelBurned: 0,
+      }),
+    ).toEqual([{ category: 'normal', isInBalance: false }]);
+  });
+
+  // FAA-H-8083-1B, p. 7-8: at 1,876 lb "the CG is at +32.2, a distance of 0.8
+  // inch out of limit" against +33: warnings at zero fuel and ramp, errors at
+  // takeoff and landing.
+  it('finds FAA p. 7-8’s forward CG out of balance', () => {
+    expect(
+      findLoadingBalances(
+        { ...fig51, basicEmptyWeight: 1876, basicEmptyArm: 32.2 },
+        {
+          installedEquipmentIds: [],
+          loads: [],
+          fuelLoads: [],
+          startAndTaxiFuel: 0,
+          fuelBurned: 0,
+        },
+      ),
+    ).toEqual([{ category: 'normal', isInBalance: false }]);
+  });
+
+  // Hand-worked: 2,000 lb at +41, with 100 lb of fuel in a tank at +10. The
+  // ramp CG is 83,000 / 2,100 = +39.52, forward of the +40 limit, a warning.
+  // Start and taxi takes 60 lb, so takeoff is 82,400 / 2,040 = +40.39.
+  it('leaves a loading with only a ramp CG warning in balance', () => {
+    const noseTank: AircraftProfile = {
+      weightUnit: 'lb',
+      lengthUnit: 'in',
+      basicEmptyWeight: 2000,
+      basicEmptyArm: 41,
+      maxRampWeight: 2500,
+      maxTakeoffWeight: 2500,
+      maxLandingWeight: 2500,
+      stations: [],
+      fuelTanks: [{ id: 'nose', arm: 10, capacity: 100, unusableFuel: 0 }],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 1500, arm: 40 },
+            { weight: 2500, arm: 40 },
+          ],
+          aftLimits: [
+            { weight: 1500, arm: 46 },
+            { weight: 2500, arm: 46 },
+          ],
+        },
+      ],
+    };
+    const loading: Loading = {
+      installedEquipmentIds: [],
+      loads: [],
+      fuelLoads: [{ tankId: 'nose', weight: 100, basis: 'usable' }],
+      startAndTaxiFuel: 60,
+      fuelBurned: 40,
+    };
+
+    expect(
+      findViolations(noseTank, findLoadingPhases(noseTank, loading), []),
+    ).toMatchObject([{ phase: 'ramp', severity: 'warning' }]);
+    expect(findLoadingBalances(noseTank, loading)).toEqual([
+      { category: 'normal', isInBalance: true },
+    ]);
+  });
+
+  // Hand-worked: everything at +45, a normal envelope topping out at
+  // 2,550 lb, a utility envelope topping out at 2,200 lb, a 2,558 lb ramp
+  // limit and a 2,450 lb zero-fuel limit.
+  describe('normal and utility envelopes', () => {
+    const profile: AircraftProfile = {
+      weightUnit: 'lb',
+      lengthUnit: 'in',
+      basicEmptyWeight: 2450,
+      basicEmptyArm: 45,
+      maxRampWeight: 2558,
+      maxTakeoffWeight: 2550,
+      maxLandingWeight: 2550,
+      maxZeroFuelWeight: 2450,
+      stations: [{ type: 'cargo', id: 'baggage', arm: 95, maxWeight: 100 }],
+      fuelTanks: [{ id: 'main', arm: 45, capacity: 200, unusableFuel: 0 }],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 1950, arm: 35 },
+            { weight: 2550, arm: 41 },
+          ],
+          aftLimits: [
+            { weight: 1950, arm: 47.3 },
+            { weight: 2550, arm: 47.3 },
+          ],
+        },
+        {
+          category: 'utility',
+          forwardLimits: [
+            { weight: 1950, arm: 35 },
+            { weight: 2200, arm: 37.5 },
+          ],
+          aftLimits: [
+            { weight: 1950, arm: 46 },
+            { weight: 2200, arm: 46 },
+          ],
+        },
+      ],
+    };
+
+    // Zero fuel 2,450, ramp 2,558, takeoff 2,550, landing 2,500: above the
+    // utility envelope, a warning at zero fuel and errors at takeoff and
+    // landing, and within every normal limit.
+    it('finds a loading in balance in normal and out in utility', () => {
+      expect(
+        findLoadingBalances(profile, {
+          installedEquipmentIds: [],
+          loads: [],
+          fuelLoads: [{ tankId: 'main', weight: 108, basis: 'usable' }],
+          startAndTaxiFuel: 8,
+          fuelBurned: 50,
+        }),
+      ).toEqual([
+        { category: 'normal', isInBalance: true },
+        { category: 'utility', isInBalance: false },
+      ]);
+    });
+
+    it('puts every category out of balance for an error with no category', () => {
+      expect(
+        findCategoryBalances(profile, [
+          {
+            code: 'overStationMaxWeight',
+            severity: 'error',
+            stationId: 'baggage',
+            limit: 100,
+            actual: 110,
+            excess: 10,
+          },
+        ]),
+      ).toEqual([
+        { category: 'normal', isInBalance: false },
+        { category: 'utility', isInBalance: false },
+      ]);
+    });
+
+    it('finds every category in balance with no violations', () => {
+      expect(findCategoryBalances(profile, [])).toEqual([
+        { category: 'normal', isInBalance: true },
+        { category: 'utility', isInBalance: true },
+      ]);
+    });
+  });
+
+  describe('gear up', () => {
+    const phase = (weight: number, moment: number): LoadingPhase => ({
+      weight,
+      moment,
+      arm: moment / weight,
+    });
+
+    // Cessna 1978 Model R182 POH, p. 2-7: maximum takeoff and landing weight
+    // 3,100 lb; CG range forward 33.0 at 2,250 lb or less, 35.5 at 2,700 lb
+    // and 40.9 at 3,100 lb, aft 47.0 at all weights; "Moment Change Due To
+    // Retracting Landing Gear: +3052 lb.-ins." Fig. 6-5 (p. 6-10): empty
+    // weight 1,808 lb at 62.0 moment/1000, ramp 3,112 lb at 139.5.
+    const r182: AircraftProfile = {
+      weightUnit: 'lb',
+      lengthUnit: 'in',
+      basicEmptyWeight: 1808,
+      basicEmptyArm: 62000 / 1808,
+      maxRampWeight: 3112,
+      maxTakeoffWeight: 3100,
+      maxLandingWeight: 3100,
+      stations: [],
+      fuelTanks: [],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 2250, arm: 33.0 },
+            { weight: 2700, arm: 35.5 },
+            { weight: 3100, arm: 40.9 },
+          ],
+          aftLimits: [
+            { weight: 2250, arm: 47.0 },
+            { weight: 3100, arm: 47.0 },
+          ],
+        },
+      ],
+      gearRetractionMomentChange: 3052,
+    };
+
+    // Fig. 6-5: zero fuel is the ramp less 450 lb of fuel at 21.6
+    // moment/1000, and takeoff is 3,100 lb at 138.9. The landing, 300 lb of
+    // that fuel burned at its 48.0 in, is ours.
+    const fig65: LoadingPhases = {
+      zeroFuel: phase(2662, 117900),
+      ramp: phase(3112, 139500),
+      takeoff: phase(3100, 138900),
+      landing: phase(2800, 124500),
+    };
+    const loads: Load[] = [];
+
+    it('finds the Cessna R182 sample loading in balance', () => {
+      expect(findCategoryBalances(r182, fig65, loads)).toEqual([
+        { category: 'normal', isInBalance: true },
+      ]);
+    });
+
+    // Ours: takeoff at 2,800 lb and +46.0, +47.09 gear up.
+    it('finds a takeoff CG aft of the limit gear up out of balance', () => {
+      const phases = { ...fig65, takeoff: phase(2800, 128800) };
+
+      expect(findViolations(r182, phases, loads)).toMatchObject([
+        { code: 'aftOfLimit', severity: 'error', isGearUp: true },
+      ]);
+      expect(findCategoryBalances(r182, phases, loads)).toEqual([
+        { category: 'normal', isInBalance: false },
+      ]);
+    });
+  });
+});
