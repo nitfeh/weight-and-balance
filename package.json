@@ -1,6 +1,6 @@
 {
   "name": "@nitfeh/weight-and-balance",
-  "version": "0.31.0",
+  "version": "0.32.0",
   "description": "The TypeScript engine behind Nitfeh's weight and balance.",
   "license": "GPL-3.0-only",
   "type": "module",

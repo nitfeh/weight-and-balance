@@ -1,0 +1,482 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  type AircraftProfile,
+  type Caution,
+  type CautionThresholds,
+  type Loading,
+  type LoadingPhase,
+  type LoadingPhaseName,
+  type LoadingPhases,
+  findCautions,
+  findLoadingPhases,
+  findViolations,
+} from '@/weight-and-balance.js';
+
+const phase = (weight: number, moment: number): LoadingPhase => ({
+  weight,
+  moment,
+  arm: moment / weight,
+});
+
+const inPhase =
+  (name: LoadingPhaseName) =>
+  (caution: Caution): boolean =>
+    'phase' in caution && caution.phase === name;
+
+describe('findCautions', () => {
+  // FAA-H-8083-1B, Fig. 5-1 (p. 5-2): two 46 gal tanks at +46.6 with 88 gal
+  // usable, so 276 lb each with 12 lb unusable at 6 lb/gal. Maximum weight is
+  // 3,100 lb for takeoff and 2,950 lb for landing, and 160 lb of baggage
+  // across areas A and B; the ramp limit is ours.
+  const fig51: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1874,
+    basicEmptyArm: 36.1,
+    maxRampWeight: 3100,
+    maxTakeoffWeight: 3100,
+    maxLandingWeight: 2950,
+    stations: [
+      { type: 'seatRow', id: 'front', arm: 37, seats: 2 },
+      { type: 'seatRow', id: 'rear', arm: 74, seats: 2 },
+      { type: 'cargo', id: 'baggage-a', arm: 97, maxWeight: 100 },
+      { type: 'cargo', id: 'baggage-b', arm: 116, maxWeight: 60 },
+    ],
+    combinedLimits: [
+      { id: 'baggage', stationIds: ['baggage-a', 'baggage-b'], maxWeight: 160 },
+    ],
+    fuelTanks: [
+      { id: 'left', arm: 46.6, capacity: 276, unusableFuel: 12 },
+      { id: 'right', arm: 46.6, capacity: 276, unusableFuel: 12 },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 2250, arm: 33.0 },
+          { weight: 3100, arm: 40.9 },
+        ],
+        aftLimits: [
+          { weight: 2250, arm: 46.0 },
+          { weight: 3100, arm: 46.0 },
+        ],
+      },
+    ],
+  };
+
+  // FAA-H-8083-1B, Fig. 5-3 (p. 5-3), with no fuel used: 3,027 lb and
+  // 131,806.2 lb-in, so ramp, takeoff and landing are all at +43.543508.
+  // The forward limit there is 33.0 + 7.9 × 777 / 850 = +40.221529, and the
+  // aft limit +46.0. Zero fuel is 2,499 lb and 107,201.4 lb-in, +42.897719,
+  // 3.102281 from the aft limit.
+  const fig53: Loading = {
+    installedEquipmentIds: [],
+    loads: [
+      { stationId: 'front', kind: 'person', weight: 120 },
+      { stationId: 'front', kind: 'person', weight: 180 },
+      { stationId: 'rear', kind: 'person', weight: 175 },
+      { stationId: 'baggage-a', kind: 'object', weight: 100 },
+      { stationId: 'baggage-b', kind: 'object', weight: 50 },
+    ],
+    fuelLoads: [
+      { tankId: 'left', weight: 264, basis: 'usable' },
+      { tankId: 'right', weight: 264, basis: 'usable' },
+    ],
+    startAndTaxiFuel: 0,
+    fuelBurned: 0,
+  };
+
+  const findFig53Cautions = (thresholds: CautionThresholds) =>
+    findCautions(
+      fig51,
+      findLoadingPhases(fig51, fig53),
+      fig53.loads,
+      thresholds,
+    );
+
+  const fig53Arm = findLoadingPhases(fig51, fig53).takeoff.arm;
+  const fig53AftMargin = 46 - fig53Arm;
+
+  it('works the FAA Fig. 5-3 phases this test assumes', () => {
+    const { zeroFuel, ramp, takeoff, landing } = findLoadingPhases(
+      fig51,
+      fig53,
+    );
+
+    expect(zeroFuel.weight).toBe(2499);
+    expect(zeroFuel.moment).toBeCloseTo(107201.4, 6);
+    expect(takeoff.weight).toBe(3027);
+    expect(takeoff.moment).toBeCloseTo(131806.2, 6);
+    expect(ramp).toEqual(takeoff);
+    expect(landing).toEqual(takeoff);
+    expect(fig53Arm).toBeCloseTo(43.543508, 6);
+    expect(fig53AftMargin).toBeCloseTo(2.456492, 6);
+  });
+
+  it('finds every limit of FAA Fig. 5-3 within its threshold', () => {
+    expect(
+      findFig53Cautions({ cgArm: 3, phaseWeight: 75, stationWeight: 10 }),
+    ).toEqual([
+      {
+        code: 'nearMaxWeight',
+        phase: 'ramp',
+        limit: 3100,
+        actual: 3027,
+        margin: 73,
+      },
+      {
+        code: 'nearAftLimit',
+        phase: 'ramp',
+        category: 'normal',
+        limit: 46,
+        actual: fig53Arm,
+        margin: fig53AftMargin,
+      },
+      {
+        code: 'nearMaxWeight',
+        phase: 'takeoff',
+        limit: 3100,
+        actual: 3027,
+        margin: 73,
+      },
+      {
+        code: 'nearEnvelopeTop',
+        phase: 'takeoff',
+        category: 'normal',
+        limit: 3100,
+        actual: 3027,
+        margin: 73,
+      },
+      {
+        code: 'nearAftLimit',
+        phase: 'takeoff',
+        category: 'normal',
+        limit: 46,
+        actual: fig53Arm,
+        margin: fig53AftMargin,
+      },
+      {
+        code: 'nearEnvelopeTop',
+        phase: 'landing',
+        category: 'normal',
+        limit: 3100,
+        actual: 3027,
+        margin: 73,
+      },
+      {
+        code: 'nearAftLimit',
+        phase: 'landing',
+        category: 'normal',
+        limit: 46,
+        actual: fig53Arm,
+        margin: fig53AftMargin,
+      },
+      {
+        code: 'nearStationMaxWeight',
+        stationId: 'baggage-a',
+        limit: 100,
+        actual: 100,
+        margin: 0,
+      },
+      {
+        code: 'nearStationMaxWeight',
+        stationId: 'baggage-b',
+        limit: 60,
+        actual: 50,
+        margin: 10,
+      },
+      {
+        code: 'nearCombinedMaxWeight',
+        combinedLimitId: 'baggage',
+        limit: 160,
+        actual: 150,
+        margin: 10,
+      },
+    ]);
+  });
+
+  // The text finds Fig. 5-3 "77 pounds overweight for landing" (p. 5-2).
+  it('gives no caution for the landing weight, which is a violation', () => {
+    const phases = findLoadingPhases(fig51, fig53);
+
+    expect(findViolations(fig51, phases, fig53.loads)).toMatchObject([
+      { code: 'overMaxWeight', phase: 'landing' },
+    ]);
+    expect(
+      findFig53Cautions({ phaseWeight: 1000 }).filter(
+        (caution) =>
+          caution.code === 'nearMaxWeight' && inPhase('landing')(caution),
+      ),
+    ).toEqual([]);
+  });
+
+  it('finds nothing with no thresholds', () => {
+    expect(findFig53Cautions({})).toEqual([]);
+  });
+
+  it('finds nothing when every margin is wider than its threshold', () => {
+    expect(
+      findFig53Cautions({ cgArm: 2, phaseWeight: 72, stationWeight: 0 }).map(
+        ({ code }) => code,
+      ),
+    ).toEqual(['nearStationMaxWeight']);
+  });
+
+  it('counts a margin equal to its threshold as near', () => {
+    expect(
+      findFig53Cautions({ phaseWeight: 73 }).map((caution) => [
+        caution.code,
+        'phase' in caution ? caution.phase : undefined,
+      ]),
+    ).toEqual([
+      ['nearMaxWeight', 'ramp'],
+      ['nearMaxWeight', 'takeoff'],
+      ['nearEnvelopeTop', 'takeoff'],
+      ['nearEnvelopeTop', 'landing'],
+    ]);
+  });
+
+  it('finds the forward limit too when it is within the threshold', () => {
+    // Forward margin 43.543508 − 40.221529 = 3.321979.
+    const cautions = findFig53Cautions({ cgArm: 3.4 }).filter(
+      inPhase('takeoff'),
+    );
+
+    expect(cautions).toMatchObject([
+      {
+        code: 'nearForwardLimit',
+        phase: 'takeoff',
+        category: 'normal',
+        actual: fig53Arm,
+      },
+      {
+        code: 'nearAftLimit',
+        phase: 'takeoff',
+        category: 'normal',
+        limit: 46,
+        actual: fig53Arm,
+        margin: fig53AftMargin,
+      },
+    ]);
+    expect(cautions[0]?.limit).toBeCloseTo(40.221529, 6);
+    expect(cautions[0]?.margin).toBeCloseTo(3.321979, 6);
+  });
+
+  it('checks the zero-fuel weight only against a maximum zero-fuel weight', () => {
+    // Ours: a 2,500 lb maximum, 1 lb above Fig. 5-3's 2,499 lb.
+    const profile = { ...fig51, maxZeroFuelWeight: 2500 };
+
+    expect(
+      findCautions(profile, findLoadingPhases(profile, fig53), fig53.loads, {
+        phaseWeight: 1,
+      }),
+    ).toEqual([
+      {
+        code: 'nearMaxWeight',
+        phase: 'zeroFuel',
+        limit: 2500,
+        actual: 2499,
+        margin: 1,
+      },
+    ]);
+  });
+
+  it('finds forward and aft cautions in a narrow envelope, forward first', () => {
+    // Ours: limits 40 and 41 in at every weight, a loading at 40.5 in.
+    const profile: AircraftProfile = {
+      ...fig51,
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 2000, arm: 40 },
+            { weight: 3100, arm: 40 },
+          ],
+          aftLimits: [
+            { weight: 2000, arm: 41 },
+            { weight: 3100, arm: 41 },
+          ],
+        },
+      ],
+    };
+    const at405 = phase(2800, 2800 * 40.5);
+    const phases = {
+      zeroFuel: at405,
+      ramp: at405,
+      takeoff: at405,
+      landing: at405,
+    };
+
+    expect(
+      findCautions(profile, phases, [], { cgArm: 0.5 })
+        .filter(inPhase('takeoff'))
+        .map(({ code, margin }) => [code, margin]),
+    ).toEqual([
+      ['nearForwardLimit', 0.5],
+      ['nearAftLimit', 0.5],
+    ]);
+  });
+
+  describe('gear up', () => {
+    // Cessna 1978 Model R182 POH, p. 2-7: maximum takeoff and landing weight
+    // 3,100 lb; CG range forward 33.0 at 2,250 lb or less, 35.5 at 2,700 lb
+    // and 40.9 at 3,100 lb, aft 47.0 at all weights; "Moment Change Due To
+    // Retracting Landing Gear: +3052 lb.-ins." Fig. 6-5 (p. 6-10): empty
+    // weight 1,808 lb at 62.0 moment/1000, ramp 3,112 lb at 139.5.
+    const r182: AircraftProfile = {
+      weightUnit: 'lb',
+      lengthUnit: 'in',
+      basicEmptyWeight: 1808,
+      basicEmptyArm: 62000 / 1808,
+      maxRampWeight: 3112,
+      maxTakeoffWeight: 3100,
+      maxLandingWeight: 3100,
+      stations: [],
+      fuelTanks: [],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 2250, arm: 33.0 },
+            { weight: 2700, arm: 35.5 },
+            { weight: 3100, arm: 40.9 },
+          ],
+          aftLimits: [
+            { weight: 2250, arm: 47.0 },
+            { weight: 3100, arm: 47.0 },
+          ],
+        },
+      ],
+      gearRetractionMomentChange: 3052,
+    };
+
+    // Fig. 6-5: zero fuel is the ramp less 450 lb of fuel at 21.6
+    // moment/1000, and takeoff is 3,100 lb at 138.9. The landing, 300 lb of
+    // that fuel burned at its 48.0 in, is ours.
+    const fig65: LoadingPhases = {
+      zeroFuel: phase(2662, 117900),
+      ramp: phase(3112, 139500),
+      takeoff: phase(3100, 138900),
+      landing: phase(2800, 124500),
+    };
+
+    it('finds the Cessna R182 sample on its takeoff and ramp maximums', () => {
+      // The ramp at 3,112 lb is above the envelope's 3,100 lb top, which has
+      // no caution at the ramp.
+      expect(findCautions(r182, fig65, [], { phaseWeight: 12 })).toEqual([
+        {
+          code: 'nearMaxWeight',
+          phase: 'ramp',
+          limit: 3112,
+          actual: 3112,
+          margin: 0,
+        },
+        {
+          code: 'nearMaxWeight',
+          phase: 'takeoff',
+          limit: 3100,
+          actual: 3100,
+          margin: 0,
+        },
+        {
+          code: 'nearEnvelopeTop',
+          phase: 'takeoff',
+          category: 'normal',
+          limit: 3100,
+          actual: 3100,
+          margin: 0,
+        },
+      ]);
+    });
+
+    it('checks a ramp above the envelope against the CG limits at its top', () => {
+      // 139,500 / 3,112 = +44.826478, 3.926478 aft of the +40.9 limit at
+      // 3,100 lb and 2.173522 forward of +47.0.
+      const cautions = findCautions(r182, fig65, [], { cgArm: 4 }).filter(
+        inPhase('ramp'),
+      );
+
+      expect(cautions).toEqual([
+        {
+          code: 'nearForwardLimit',
+          phase: 'ramp',
+          category: 'normal',
+          limit: 40.9,
+          actual: 139500 / 3112,
+          margin: 139500 / 3112 - 40.9,
+        },
+        {
+          code: 'nearAftLimit',
+          phase: 'ramp',
+          category: 'normal',
+          limit: 47,
+          actual: 139500 / 3112,
+          margin: 47 - 139500 / 3112,
+        },
+      ]);
+      expect(cautions[0]?.margin).toBeCloseTo(3.926478, 6);
+      expect(cautions[1]?.margin).toBeCloseTo(2.173522, 6);
+    });
+
+    // Ours from here: R182 limits, loadings near them.
+    it('finds a takeoff CG near the aft limit gear up only', () => {
+      // 2,800 lb at +45.9 is 1.1 in from the aft limit gear down; gear up it
+      // is 131,572 / 2,800 = +46.99, 0.01 in from it.
+      const phases = { ...fig65, takeoff: phase(2800, 128520) };
+
+      expect(findCautions(r182, phases, [], { cgArm: 0.05 })).toEqual([
+        {
+          code: 'nearAftLimit',
+          phase: 'takeoff',
+          category: 'normal',
+          limit: 47,
+          actual: 131572 / 2800,
+          margin: 47 - 131572 / 2800,
+          isGearUp: true,
+        },
+      ]);
+      expect(47 - 131572 / 2800).toBeCloseTo(0.01, 10);
+    });
+
+    it('gives no gear-up caution for a gear-up violation', () => {
+      // 3,100 lb at +41.5 is 0.6 in aft of the forward limit gear down. With
+      // the moment change reversed, gear up is 125,598 / 3,100 = +40.515484,
+      // forward of it.
+      const profile = { ...r182, gearRetractionMomentChange: -3052 };
+      const phases = { ...fig65, takeoff: phase(3100, 128650) };
+
+      expect(findViolations(profile, phases, [])).toMatchObject([
+        { code: 'forwardOfLimit', phase: 'takeoff', isGearUp: true },
+      ]);
+      expect(findCautions(profile, phases, [], { cgArm: 1 })).toEqual([
+        {
+          code: 'nearForwardLimit',
+          phase: 'takeoff',
+          category: 'normal',
+          limit: 40.9,
+          actual: 128650 / 3100,
+          margin: 128650 / 3100 - 40.9,
+        },
+      ]);
+      expect(128650 / 3100 - 40.9).toBeCloseTo(0.6, 10);
+    });
+
+    it('gives no CG caution above the envelope', () => {
+      const phases = { ...fig65, takeoff: phase(3150, 3150 * 44) };
+
+      expect(
+        findCautions(r182, phases, [], { cgArm: 10 }).filter(
+          inPhase('takeoff'),
+        ),
+      ).toEqual([]);
+    });
+
+    it('checks nothing gear up when the profile has no moment change', () => {
+      const { gearRetractionMomentChange: _change, ...profile } = r182;
+      const phases = { ...fig65, takeoff: phase(2800, 128520) };
+
+      expect(findCautions(profile, phases, [], { cgArm: 0.05 })).toEqual([]);
+    });
+  });
+});

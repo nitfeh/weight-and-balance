@@ -1,0 +1,9 @@
+import { z } from 'zod';
+
+/** How close to a limit a loading may come before it gets a caution, in the profile's units: `cgArm` for forward and aft CG limits, `phaseWeight` for each phase's maximum weight and each envelope's maximum weight, `stationWeight` for station maximums and combined limits. A threshold left out gives no cautions of its kind. */
+export const cautionThresholdsSchema = z.strictObject({
+  cgArm: z.number().nonnegative().optional(),
+  phaseWeight: z.number().nonnegative().optional(),
+  stationWeight: z.number().nonnegative().optional(),
+});
+export type CautionThresholds = z.infer<typeof cautionThresholdsSchema>;
