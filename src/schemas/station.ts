@@ -51,11 +51,20 @@ export const aircraftItemStationSchema = z.strictObject({
 });
 export type AircraftItemStation = z.infer<typeof aircraftItemStationSchema>;
 
+/** A cargo hook carrying an external load. `maxWeight` is the hook's rating and is required. */
+export const cargoHookStationSchema = z.strictObject({
+  type: z.literal('cargoHook'),
+  ...stationFields,
+  maxWeight: weightSchema,
+});
+export type CargoHookStation = z.infer<typeof cargoHookStationSchema>;
+
 /** A place a load goes, at an arm from the datum, positive aft, and on a profile with lateral data a lateral arm from butt line zero, positive right. */
 export const stationSchema = z.discriminatedUnion('type', [
   seatStationSchema,
   seatRowStationSchema,
   cargoStationSchema,
   aircraftItemStationSchema,
+  cargoHookStationSchema,
 ]);
 export type Station = z.infer<typeof stationSchema>;

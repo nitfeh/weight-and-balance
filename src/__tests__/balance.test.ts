@@ -227,6 +227,24 @@ describe('findCategoryBalances', () => {
       ]);
     });
 
+    it('puts every category out of balance over the external-load gross weight', () => {
+      expect(
+        findCategoryBalances(profile, [
+          {
+            code: 'overMaxExternalLoadGrossWeight',
+            severity: 'error',
+            phase: 'takeoff',
+            limit: 3000,
+            actual: 3078,
+            excess: 78,
+          },
+        ]),
+      ).toEqual([
+        { category: 'normal', isInBalance: false },
+        { category: 'utility', isInBalance: false },
+      ]);
+    });
+
     it('finds every category in balance with no violations', () => {
       expect(findCategoryBalances(profile, [])).toEqual([
         { category: 'normal', isInBalance: true },

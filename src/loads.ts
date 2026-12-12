@@ -49,7 +49,7 @@ function findLoadProblemCode(
   if (station === undefined) {
     return 'unknownStation';
   }
-  if (station.type !== 'seatRow' && station.fixedWeight !== undefined) {
+  if ('fixedWeight' in station && station.fixedWeight !== undefined) {
     return 'fixedWeightStation';
   }
   if (load.kind === 'object') {

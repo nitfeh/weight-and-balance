@@ -1,5 +1,9 @@
 import { assertLateralArm } from '@/assertions.js';
 import { findCgLimits, findEnvelopeMaxWeight } from '@/cg-envelope.js';
+import {
+  findWeightOnLandingGear,
+  isCheckedAtEnvelopeTop,
+} from '@/external-load.js';
 import { findGearUpPhases } from '@/gear-retraction.js';
 import {
   findLateralEnvelopeMaxWeight,
@@ -15,9 +19,18 @@ import type { AnyLateralEnvelope } from '@/schemas/lateral-envelope.js';
 import type { Load } from '@/schemas/load.js';
 import { checkStationWeights } from '@/station-checks.js';
 
-/** A phase's weight at or below its maximum by no more than the threshold. `margin` is the maximum minus the weight. */
+/** A phase's weight at or below its maximum by no more than the threshold. `actual` is the weight on the landing gear, which leaves out external loads on a profile with a maximum external-load gross weight. `margin` is the maximum minus the weight. */
 export interface PhaseWeightCaution {
   code: 'nearMaxWeight';
+  phase: LoadingPhaseName;
+  limit: number;
+  actual: number;
+  margin: number;
+}
+
+/** A takeoff or landing weight, external load included, at or below the maximum external-load gross weight by no more than the threshold. `margin` is the maximum minus the weight. */
+export interface ExternalLoadGrossWeightCaution {
+  code: 'nearMaxExternalLoadGrossWeight';
   phase: LoadingPhaseName;
   limit: number;
   actual: number;
@@ -67,6 +80,7 @@ export interface CombinedLimitCaution {
 /** A limit that holds with no more room than its threshold. */
 export type Caution =
   | PhaseWeightCaution
+  | ExternalLoadGrossWeightCaution
   | EnvelopeCaution
   | LateralEnvelopeCaution
   | StationWeightCaution
@@ -82,7 +96,7 @@ const phaseNames: readonly LoadingPhaseName[] = [
   'landing',
 ];
 
-/** Returns every limit that holds with a margin no greater than its threshold, in the order findViolations uses: for each phase in flight order, its maximum weight and then each envelope's maximum weight, forward limit and aft limit in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each lateral envelope's left and right limits in profile order, and at takeoff and landing with the gear retracted, those of each lateral envelope in weight bands again; then each station and each combined limit in profile order. A loading on a limit has a margin of zero. A broken limit is a violation, not a caution. The ramp has no caution for an envelope's maximum weight, and a ramp weight above an envelope's or a lateral envelope's top is checked against the limits there. A lateral envelope's top has no caution. Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes and a lateral threshold is given. */
+/** Returns every limit that holds with a margin no greater than its threshold, in the order findViolations uses: for each phase in flight order, its maximum weight, at takeoff and landing the maximum external-load gross weight, and then each envelope's maximum weight, forward limit and aft limit in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each lateral envelope's left and right limits in profile order, and at takeoff and landing with the gear retracted, those of each lateral envelope in weight bands again; then each station and each combined limit in profile order. A loading on a limit has a margin of zero. A broken limit is a violation, not a caution. The ramp has no caution for an envelope's maximum weight, and a ramp weight above an envelope's or a lateral envelope's top is checked against the limits there; so is any phase with an external load on a profile with a maximum external-load gross weight, gear up too. A lateral envelope's top has no caution. Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes and a lateral threshold is given. */
 export function findCautions(
   profile: AircraftProfile,
   phases: LoadingPhases,
@@ -105,6 +119,8 @@ export function findCautions(
   for (const phase of phaseNames) {
     const { weight, arm } = phases[phase];
     const check = phaseChecks[phase];
+    const isAtTop =
+      phase === 'ramp' || isCheckedAtEnvelopeTop(profile, phases[phase]);
 
     if (
       isNear(check.weightMargin, phaseWeight) &&
@@ -114,8 +130,21 @@ export function findCautions(
         code: 'nearMaxWeight',
         phase,
         limit: check.maxWeight,
-        actual: weight,
+        actual: findWeightOnLandingGear(profile, phases[phase]),
         margin: check.weightMargin,
+      });
+    }
+
+    if (
+      check.externalLoad !== undefined &&
+      isNear(check.externalLoad.grossWeightMargin, phaseWeight)
+    ) {
+      cautions.push({
+        code: 'nearMaxExternalLoadGrossWeight',
+        phase,
+        limit: check.externalLoad.maxGrossWeight,
+        actual: weight,
+        margin: check.externalLoad.grossWeightMargin,
       });
     }
 
@@ -140,8 +169,7 @@ export function findCautions(
         });
       }
 
-      const checkedWeight =
-        phase === 'ramp' ? Math.min(weight, maxWeight) : weight;
+      const checkedWeight = isAtTop ? Math.min(weight, maxWeight) : weight;
       cautions.push(
         ...findCgLimitCautions(envelope, phase, checkedWeight, arm, cgArm),
       );
@@ -156,7 +184,9 @@ export function findCautions(
         for (const caution of findCgLimitCautions(
           envelope,
           phase,
-          gearUp.weight,
+          isAtTop
+            ? Math.min(gearUp.weight, findEnvelopeMaxWeight(envelope))
+            : gearUp.weight,
           gearUp.arm,
           cgArm,
         )) {
@@ -170,10 +200,9 @@ export function findCautions(
       const lateralArm = assertLateralArm(phases[phase].lateralArm);
 
       for (const envelope of lateralEnvelopes) {
-        const checkedWeight =
-          phase === 'ramp'
-            ? Math.min(weight, findLateralEnvelopeMaxWeight(envelope))
-            : weight;
+        const checkedWeight = isAtTop
+          ? Math.min(weight, findLateralEnvelopeMaxWeight(envelope))
+          : weight;
         cautions.push(
           ...findLateralLimitCautions(
             envelope,
@@ -199,7 +228,9 @@ export function findCautions(
           for (const caution of findLateralLimitCautions(
             envelope,
             phase,
-            gearUp.weight,
+            isAtTop
+              ? Math.min(gearUp.weight, findLateralEnvelopeMaxWeight(envelope))
+              : gearUp.weight,
             gearUp.arm,
             gearUpLateralArm,
             lateralThreshold,

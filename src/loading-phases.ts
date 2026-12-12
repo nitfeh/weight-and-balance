@@ -2,6 +2,7 @@ import {
   findBasicOperatingWeight,
   hasLateralData,
 } from '@/aircraft-profile.js';
+import { findExternalLoadWeight, hasCargoHook } from '@/external-load.js';
 import {
   type FuelUsedProblem,
   findFuelMoment,
@@ -13,13 +14,14 @@ import { findLoadProblems } from '@/loads.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type { Loading } from '@/schemas/loading.js';
 
-/** The weight, moment and CG arm at one point of a flight. On a profile with lateral data, also the lateral moment and the lateral CG arm, positive right of butt line zero. */
+/** The weight, moment and CG arm at one point of a flight. On a profile with lateral data, also the lateral moment and the lateral CG arm, positive right of butt line zero. On a profile with a cargo hook, also `externalLoadWeight`, the weight on the hooks, which `weight` includes. */
 export interface LoadingPhase {
   weight: number;
   moment: number;
   arm: number;
   lateralMoment?: number;
   lateralArm?: number;
+  externalLoadWeight?: number;
 }
 
 /** The loading at zero fuel, ramp, takeoff and landing. */
@@ -33,7 +35,7 @@ export interface LoadingPhases {
 /** The name of a loading phase: `zeroFuel`, `ramp`, `takeoff` or `landing`. */
 export type LoadingPhaseName = keyof LoadingPhases;
 
-/** Returns the weight, moment and CG arm at zero fuel, ramp, takeoff and landing, and on a profile with lateral data the lateral moment and lateral CG arm. Fuel used comes out of the tanks by the loading's burn sequence, or else the profile's, or else from every tank in proportion to its usable fuel, and each tank's moment comes from its arm or its moment table; its lateral moment from its lateral arm. Throws a RangeError for the first problem with the loads, the fuel loads, the installed equipment or the fuel used, and for a part with no lateral arm on a profile with lateral data. */
+/** Returns the weight, moment and CG arm at zero fuel, ramp, takeoff and landing, on a profile with lateral data the lateral moment and lateral CG arm, and on a profile with a cargo hook the weight on the hooks. Fuel used comes out of the tanks by the loading's burn sequence, or else the profile's, or else from every tank in proportion to its usable fuel, and each tank's moment comes from its arm or its moment table; its lateral moment from its lateral arm. Throws a RangeError for the first problem with the loads, the fuel loads, the installed equipment or the fuel used, and for a part with no lateral arm on a profile with lateral data. */
 export function findLoadingPhases(
   profile: AircraftProfile,
   loading: Loading,
@@ -59,7 +61,7 @@ export function findLoadingPhases(
   };
 }
 
-/** Returns the weight, moment and CG arm after an amount of fuel used, from none at the ramp to the start and taxi fuel plus the fuel burned at landing, and on a profile with lateral data the lateral moment and lateral CG arm. Fuel comes out of the tanks as in findLoadingPhases. Throws a RangeError for any problem findLoadingPhases throws for, and for fuel used outside that range. */
+/** Returns the weight, moment and CG arm after an amount of fuel used, from none at the ramp to the start and taxi fuel plus the fuel burned at landing, on a profile with lateral data the lateral moment and lateral CG arm, and on a profile with a cargo hook the weight on the hooks. Fuel comes out of the tanks as in findLoadingPhases. Throws a RangeError for any problem findLoadingPhases throws for, and for fuel used outside that range. */
 export function findLoadingAtFuelUsed(
   profile: AircraftProfile,
   loading: Loading,
@@ -141,6 +143,9 @@ function prepareLoading(
   const tanks = new Map(profile.fuelTanks.map((tank) => [tank.id, tank]));
   const burnSequence = loading.burnSequence ?? profile.burnSequence;
   const isLateral = hasLateralData(profile);
+  const externalLoadWeight = hasCargoHook(profile)
+    ? findExternalLoadWeight(profile, loading.loads)
+    : undefined;
   const findPhaseAfter = (
     weight: number,
     fuelUsed: number | undefined,
@@ -166,10 +171,15 @@ function prepareLoading(
       lateralMoment += fuelLateralMoment;
     }
 
-    const phase = { weight, moment, arm: moment / weight };
-    return isLateral
-      ? { ...phase, lateralMoment, lateralArm: lateralMoment / weight }
-      : phase;
+    const phase: LoadingPhase = { weight, moment, arm: moment / weight };
+    if (isLateral) {
+      phase.lateralMoment = lateralMoment;
+      phase.lateralArm = lateralMoment / weight;
+    }
+    if (externalLoadWeight !== undefined) {
+      phase.externalLoadWeight = externalLoadWeight;
+    }
+    return phase;
   };
 
   return { zeroFuelWeight, fuelWeight, findPhaseAfter };

@@ -187,8 +187,19 @@ describe('aircraftProfileSchema', () => {
     expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
   });
 
+  // MD 500 RFM, CSP-HE/HS-1, p. 9-6: 3,000 lb rotorcraft-load combination.
+  it('accepts a maximum external-load gross weight', () => {
+    const profile = { ...c172s, maxExternalLoadGrossWeight: 3000 };
+    expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+  });
+
   it.each([
     ['a zero weight', { basicEmptyWeight: 0 }],
+    ['a zero external-load gross weight', { maxExternalLoadGrossWeight: 0 }],
+    [
+      'an external-load gross weight of NaN',
+      { maxExternalLoadGrossWeight: Number.NaN },
+    ],
     ['a negative weight', { maxTakeoffWeight: -2550 }],
     ['a zero-fuel limit of NaN', { maxZeroFuelWeight: Number.NaN }],
     ['an infinite arm', { basicEmptyArm: Number.POSITIVE_INFINITY }],

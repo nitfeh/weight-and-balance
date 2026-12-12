@@ -456,3 +456,82 @@ describe('checkLoadingPhases: lateral envelopes', () => {
     ).toThrow(RangeError);
   });
 });
+
+describe('checkLoadingPhases: external loads', () => {
+  // The cargo hook kit (MD 500 RFM, sec. 9-5, p. 9-6): 3,000 lb in all, and
+  // the limits for 2,550 lb above it.
+  const md500WithHook: AircraftProfile = {
+    ...md500,
+    maxExternalLoadGrossWeight: 3000,
+    stations: [
+      {
+        type: 'cargoHook',
+        id: 'hook',
+        arm: 99.3,
+        lateralArm: 0,
+        maxWeight: 1800,
+      },
+    ],
+  };
+  const withHookLoad = (
+    phase: LoadingPhase,
+    externalLoadWeight: number,
+  ): LoadingPhase => ({ ...phase, externalLoadWeight });
+  const everyPhaseWithHookLoad = (
+    externalLoadWeight: number,
+  ): LoadingPhases => {
+    const at = withHookLoad(lateralPhase(2700, 104.5, 3.2), externalLoadWeight);
+    return { zeroFuel: at, ramp: at, takeoff: at, landing: at };
+  };
+
+  it('checks every phase above the envelope top against the limits there', () => {
+    const { zeroFuel } = checkLoadingPhases(
+      md500WithHook,
+      everyPhaseWithHookLoad(300),
+    );
+
+    expect(zeroFuel.maxWeight).toBe(2550);
+    expect(zeroFuel.weightMargin).toBe(150);
+    expect(zeroFuel).not.toHaveProperty('externalLoad');
+    expect(zeroFuel.envelopes).toEqual([
+      {
+        category: 'normal',
+        status: 'within',
+        cgMargins: { forward: 7.5, aft: 1.5 },
+      },
+    ]);
+    const [lateral] = zeroFuel.lateralEnvelopes ?? [];
+    expect(lateral?.status).toBe('rightOfLimit');
+    expect(lateral).not.toHaveProperty('weightMargin');
+    expect(lateral?.lateralMargins?.right).toBeCloseTo(-0.2, 10);
+  });
+
+  it('checks takeoff and landing against the external-load gross weight', () => {
+    const { ramp, takeoff, landing } = checkLoadingPhases(
+      md500WithHook,
+      everyPhaseWithHookLoad(300),
+    );
+
+    const externalLoad = {
+      weight: 300,
+      maxGrossWeight: 3000,
+      grossWeightMargin: 300,
+      isWithinMaxGrossWeight: true,
+    };
+    expect(takeoff.externalLoad).toEqual(externalLoad);
+    expect(landing.externalLoad).toEqual(externalLoad);
+    expect(ramp).not.toHaveProperty('externalLoad');
+  });
+
+  it('checks a phase with no external load above the top as before', () => {
+    const { zeroFuel, takeoff } = checkLoadingPhases(
+      md500WithHook,
+      everyPhaseWithHookLoad(0),
+    );
+
+    expect(zeroFuel.weightMargin).toBe(-150);
+    expect(zeroFuel.envelopes[0]?.status).toBe('aboveEnvelope');
+    expect(takeoff.lateralEnvelopes?.[0]?.status).toBe('aboveEnvelope');
+    expect(takeoff.externalLoad?.weight).toBe(0);
+  });
+});

@@ -67,6 +67,19 @@ describe('findLoadProblems', () => {
     expect(findLoadProblems(profile, [])).toEqual([]);
   });
 
+  it('reports a person on a cargo hook', () => {
+    const withHook: AircraftProfile = {
+      ...profile,
+      stations: [
+        ...profile.stations,
+        { type: 'cargoHook', id: 'hook', arm: 99.3, maxWeight: 1800 },
+      ],
+    };
+    expect(
+      findLoadProblems(withHook, [object('hook', 600), person('hook')]),
+    ).toEqual([{ code: 'personNotOnSeat', loadIndex: 1, stationId: 'hook' }]);
+  });
+
   it('reports a station id that names no station', () => {
     expect(findLoadProblems(profile, [object('wing-locker')])).toEqual([
       { code: 'unknownStation', loadIndex: 0, stationId: 'wing-locker' },

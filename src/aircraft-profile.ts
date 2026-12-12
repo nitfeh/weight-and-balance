@@ -122,7 +122,7 @@ export function findBasicOperatingWeight(
   let lateralMoment = empty.lateralMoment ?? 0;
 
   for (const station of profile.stations) {
-    if (station.type !== 'seatRow' && station.fixedWeight !== undefined) {
+    if ('fixedWeight' in station && station.fixedWeight !== undefined) {
       weight += station.fixedWeight;
       moment += station.fixedWeight * station.arm;
       lateralMoment += station.fixedWeight * (station.lateralArm ?? 0);

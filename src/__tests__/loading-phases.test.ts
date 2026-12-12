@@ -850,6 +850,48 @@ describe('lateral moments and CG', () => {
     expect(ramp.lateralArm).toBeCloseTo(0.48, 2);
   });
 
+  it('gives the weight on a cargo hook only on a profile with one', () => {
+    // MD 500 RFM, CSP-HE/HS-1, Table 9-3 (p. 9-10): hook at 99.3 in.
+    const loading: Loading = {
+      installedEquipmentIds: [],
+      loads: [
+        { stationId: 'pilot', kind: 'person', weight: 170 },
+        { stationId: 'hook', kind: 'object', weight: 600 },
+      ],
+      fuelLoads: [{ tankId: 'main', weight: 400, basis: 'usable' }],
+      startAndTaxiFuel: 0,
+      fuelBurned: 100,
+    };
+    const withHook: AircraftProfile = {
+      ...md500,
+      stations: [
+        ...md500.stations,
+        {
+          type: 'cargoHook',
+          id: 'hook',
+          arm: 99.3,
+          lateralArm: 0,
+          maxWeight: 1800,
+        },
+      ],
+    };
+
+    const { zeroFuel, landing } = findLoadingPhases(withHook, loading);
+    expect(zeroFuel.weight).toBe(1138 + 170 + 600);
+    expect(zeroFuel.moment).toBeCloseTo(125965 + 12495 + 59580, 8);
+    expect(zeroFuel.externalLoadWeight).toBe(600);
+    expect(landing.externalLoadWeight).toBe(600);
+    expect(
+      findLoadingAtFuelUsed(withHook, loading, 50).externalLoadWeight,
+    ).toBe(600);
+
+    const withoutHook = findLoadingPhases(md500, {
+      ...loading,
+      loads: loading.loads.slice(0, 1),
+    });
+    expect(withoutHook.zeroFuel).not.toHaveProperty('externalLoadWeight');
+  });
+
   it('moves the lateral CG right as a left tank burns first', () => {
     const twoSides: AircraftProfile = {
       ...helicopter,

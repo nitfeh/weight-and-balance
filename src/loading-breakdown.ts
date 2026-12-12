@@ -97,7 +97,7 @@ export function findLoadingBreakdown(
 
   const stations = profile.stations.map((station): StationBreakdown => {
     const fixedWeight =
-      station.type === 'seatRow' ? undefined : station.fixedWeight;
+      'fixedWeight' in station ? station.fixedWeight : undefined;
     const weight =
       fixedWeight ??
       loading.loads

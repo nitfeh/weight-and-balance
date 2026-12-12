@@ -252,6 +252,21 @@ describe('findAdverseLoadings: every combination', () => {
 });
 
 describe('findAdverseLoadings: weight cap and limits', () => {
+  it('leaves a cargo hook empty', () => {
+    // Ours: a hook aft of everything would be the aft loading's first pick.
+    const options = { pilotStationId: 'front', metoHorsepower: 230 };
+    const withHook = withStations(fig76, {
+      type: 'cargoHook',
+      id: 'hook',
+      arm: 150,
+      maxWeight: 500,
+    });
+
+    expect(findAdverseLoadings(withHook, options)).toEqual(
+      findAdverseLoadings(fig76, options),
+    );
+  });
+
   it('stops at maximum takeoff weight, the last item partly filled', () => {
     // Ours: Fig. 7-6 with 200 lb occupants is 3,164 lb in full, so the fuel
     // stops at 464 lb and 3,100 lb sits 0.2 in aft of +46.0.

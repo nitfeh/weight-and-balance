@@ -17,6 +17,14 @@ const cargo: Station = {
   maxWeight: 120,
 };
 const aircraftItem: Station = { type: 'aircraftItem', id: 'oil', arm: -14 };
+// MD 500 RFM, CSP-HE/HS-1: hook at 99.3 in (Table 9-3), rated 1,800 lb (p. 9-6).
+const cargoHook: Station = {
+  type: 'cargoHook',
+  id: 'hook',
+  arm: 99.3,
+  lateralArm: 0,
+  maxWeight: 1800,
+};
 
 describe('stationSchema', () => {
   it.each([
@@ -24,6 +32,7 @@ describe('stationSchema', () => {
     ['a row of seats', seatRow],
     ['a cargo area', cargo],
     ['an aircraft item', aircraftItem],
+    ['a cargo hook', cargoHook],
   ])('accepts %s', (_, station) => {
     expect(stationSchema.parse(station)).toEqual(station);
   });
@@ -106,6 +115,13 @@ describe('stationSchema', () => {
       { ...seat, lateralArm: Number.NEGATIVE_INFINITY },
     ],
     ['a lateral arm as text', { ...seat, lateralArm: '13.5' }],
+    [
+      'a cargo hook with no rating',
+      { type: 'cargoHook', id: 'hook', arm: 99.3 },
+    ],
+    ['a zero hook rating', { ...cargoHook, maxWeight: 0 }],
+    ['a fixed weight on a cargo hook', { ...cargoHook, fixedWeight: 50 }],
+    ['contents on a cargo hook', { ...cargoHook, contents: 'oil' }],
   ])('rejects %s', (_, station) => {
     expect(stationSchema.safeParse(station).success).toBe(false);
   });

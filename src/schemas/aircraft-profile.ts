@@ -17,7 +17,7 @@ import { weightSchema } from '@/schemas/weight.js';
 export const oilInEmptyWeightSchema = z.enum(['full', 'undrainable']);
 export type OilInEmptyWeight = z.infer<typeof oilInEmptyWeightSchema>;
 
-/** An aircraft's fixed data. Weight is what ICAO calls mass. Arms are positive aft of the datum. `basicEmptyLateralArm` is the basic empty weight's lateral arm, positive right of butt line zero; with it the profile has lateral data, and every station, fuel tank and optional equipment item needs a `lateralArm`. `lateralEnvelopes` are the lateral CG limits, each named by the category of a CG envelope. `gearRetractionMomentChange` is the full moment the landing gear adds when it retracts, positive aft. */
+/** An aircraft's fixed data. Weight is what ICAO calls mass. Arms are positive aft of the datum. `basicEmptyLateralArm` is the basic empty weight's lateral arm, positive right of butt line zero; with it the profile has lateral data, and every station, fuel tank and optional equipment item needs a `lateralArm`. `lateralEnvelopes` are the lateral CG limits, each named by the category of a CG envelope. `gearRetractionMomentChange` is the full moment the landing gear adds when it retracts, positive aft. `maxExternalLoadGrossWeight` is the maximum weight with a load on a cargo hook; with it, the other maximums apply to the weight less the hook loads. */
 export const aircraftProfileSchema = z.strictObject({
   aircraftCategory: aircraftCategorySchema.optional(),
   weightUnit: weightUnitSchema,
@@ -31,6 +31,7 @@ export const aircraftProfileSchema = z.strictObject({
   maxTakeoffWeight: weightSchema,
   maxLandingWeight: weightSchema,
   maxZeroFuelWeight: weightSchema.optional(),
+  maxExternalLoadGrossWeight: weightSchema.optional(),
   stations: z.array(stationSchema),
   fuelTanks: z.array(fuelTankSchema),
   burnSequence: burnSequenceSchema.optional(),

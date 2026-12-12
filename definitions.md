@@ -16,7 +16,7 @@ This package says "weight" throughout. ICAO calls the same thing "mass".
 In this package: `arm`, `basicEmptyArm`.
 
 **Station** (GAMA, p. G‑5). "A location along the airplane fuselage usually given in terms of distance from the reference datum."
-In this package, a `Station` is a place a load goes: a seat, a row of seats, a cargo area or an aircraft item, each at an arm. A seat, cargo area or aircraft item with a `fixedWeight` has that weight on board on every flight and takes no load. Each station's `id` is its own: two stations with one id are a profile problem, and so is a combined limit naming an id no station has. `findLoadingBreakdown` gives every station's weight, arm and moment for a loading, and every tank's fuel at ramp, takeoff and landing.
+In this package, a `Station` is a place a load goes: a seat, a row of seats, a cargo area, an aircraft item or a cargo hook, each at an arm. A seat, cargo area or aircraft item with a `fixedWeight` has that weight on board on every flight and takes no load. Each station's `id` is its own: two stations with one id are a profile problem, and so is a combined limit naming an id no station has. `findLoadingBreakdown` gives every station's weight, arm and moment for a loading, and every tank's fuel at ramp, takeoff and landing.
 
 **Structural station** (p. G‑5). "A location in the aircraft, such as a bulkhead, that is identified by a number designating its distance in inches or percent MAC from the datum. The datum is, therefore, identified as station zero. The stations and arms are identical. An item located at station +50 would have an arm of 50 inches."
 
@@ -98,6 +98,12 @@ In this package: `maxLandingWeight`.
 
 **Maximum zero fuel weight** (p. G‑4). "The maximum authorized weight of an aircraft without fuel. This is the total weight for a particular flight minus the fuel. It includes the aircraft and everything that is carried on the flight except the weight of the fuel."
 In this package: `maxZeroFuelWeight`. When a profile has none, this package uses maximum takeoff weight.
+
+**External load** (14 CFR 1.1). "A load that is carried, or extends, outside of the aircraft fuselage."
+In this package, an external load is a load on a `cargoHook` station, whose `maxWeight` is the hook's rating. Other loads outside the fuselage, such as a pod's, sit at ordinary stations. `findExternalLoadWeight` sums the hook loads, and each loading phase gives them as `externalLoadWeight`.
+
+**Rotorcraft-load combination** (14 CFR 1.1). "The combination of a rotorcraft and an external-load, including the external-load attaching means."
+In this package: `maxExternalLoadGrossWeight`, the maximum weight with loads on the hooks, which a rotorcraft's manual may set above its other maximums. With it, the ramp, takeoff, landing and zero-fuel maximums apply to the weight on the landing gear, the phase's weight less its hook loads (`findWeightOnLandingGear`), and takeoff and landing also check their whole weight against it. A phase with hook loads above an envelope's top is checked against the limits at the top. Without it, hook loads count toward the other maximums like any load.
 
 ## Fuel and oil
 

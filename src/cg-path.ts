@@ -3,6 +3,7 @@ import {
   findEnvelopeMaxWeight,
   findEnvelopeStatus,
 } from '@/cg-envelope.js';
+import { isCheckedAtEnvelopeTop } from '@/external-load.js';
 import {
   findMomentTableRange,
   findRemainingFuel,
@@ -45,12 +46,15 @@ export function findCgPath(
   }));
 }
 
-/** Checks the CG path against each envelope, in profile order, giving every stretch of fuel used over which it is outside. Before takeoff, a weight above an envelope's maximum weight is checked against the CG limits at that maximum weight, as the ramp is. A point on a limit is within. Throws a RangeError as findCgPath does. */
+/** Checks the CG path against each envelope, in profile order, giving every stretch of fuel used over which it is outside. Before takeoff, a weight above an envelope's maximum weight is checked against the CG limits at that maximum weight, as the ramp is, and all the way to landing when the loading has an external load on a profile with a maximum external-load gross weight. A point on a limit is within. Throws a RangeError as findCgPath does. */
 export function checkCgPath(
   profile: AircraftProfile,
   loading: Loading,
 ): CgPathCheck[] {
   const path = findCgPath(profile, loading);
+  const [ramp] = path;
+  const isAtTopInFlight =
+    ramp !== undefined && isCheckedAtEnvelopeTop(profile, ramp);
 
   return profile.cgEnvelopes.map((envelope) => ({
     category: envelope.category,
@@ -58,6 +62,7 @@ export function checkCgPath(
       envelope,
       path,
       loading.startAndTaxiFuel,
+      isAtTopInFlight,
     ),
   }));
 }
@@ -120,6 +125,7 @@ function findStretchesOutside(
   envelope: CgEnvelope,
   path: readonly CgPathPoint[],
   takeoffFuelUsed: number,
+  isAtTopInFlight: boolean,
 ): CgPathStretch[] {
   const [ramp] = path;
   const landing = path.at(-1);
@@ -128,14 +134,14 @@ function findStretchesOutside(
   }
 
   const maxWeight = findEnvelopeMaxWeight(envelope);
-  const findStatus = (fuelUsed: number, isTaxi: boolean) => {
+  const findStatus = (fuelUsed: number, isAtTop: boolean) => {
     const { weight, moment } = interpolatePath(path, fuelUsed);
-    const checkedWeight = isTaxi ? Math.min(weight, maxWeight) : weight;
+    const checkedWeight = isAtTop ? Math.min(weight, maxWeight) : weight;
     return findEnvelopeStatus(envelope, checkedWeight, moment / weight);
   };
 
   if (path.length === 1) {
-    const status = findStatus(0, false);
+    const status = findStatus(0, isAtTopInFlight);
     return status === 'within'
       ? []
       : [{ status, fromFuelUsed: 0, toFuelUsed: 0 }];
@@ -161,10 +167,10 @@ function findStretchesOutside(
     if (to === undefined) {
       break;
     }
-    const isTaxi = to <= takeoffFuelUsed;
+    const isAtTop = isAtTopInFlight || to <= takeoffFuelUsed;
     const subCuts = [
       from,
-      ...findLimitCrossings(envelope, path, from, to, isTaxi),
+      ...findLimitCrossings(envelope, path, from, to, isAtTop),
       to,
     ].sort((a, b) => a - b);
 
@@ -173,7 +179,7 @@ function findStretchesOutside(
       if (subTo === undefined || subTo === subFrom) {
         continue;
       }
-      const status = findStatus((subFrom + subTo) / 2, isTaxi);
+      const status = findStatus((subFrom + subTo) / 2, isAtTop);
       if (status === 'within') {
         continue;
       }
@@ -195,13 +201,13 @@ function findLimitCrossings(
   path: readonly CgPathPoint[],
   from: number,
   to: number,
-  isTaxi: boolean,
+  isAtTop: boolean,
 ): number[] {
   const start = interpolatePath(path, from);
   const end = interpolatePath(path, to);
   const maxWeight = findEnvelopeMaxWeight(envelope);
   const limitsAt = (weight: number) =>
-    findCgLimits(envelope, isTaxi ? Math.min(weight, maxWeight) : weight);
+    findCgLimits(envelope, isAtTop ? Math.min(weight, maxWeight) : weight);
   const startLimits = limitsAt(start.weight);
   const endLimits = limitsAt(end.weight);
   if (startLimits === undefined || endLimits === undefined) {

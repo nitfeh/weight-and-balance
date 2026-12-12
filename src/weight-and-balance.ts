@@ -29,6 +29,7 @@ export * from '@/cg-envelope.js';
 export * from '@/lateral-envelope.js';
 export * from '@/empty-weight-cg-range.js';
 export * from '@/loads.js';
+export * from '@/external-load.js';
 export * from '@/fuel.js';
 export * from '@/fuel-density.js';
 export * from '@/oil-density.js';

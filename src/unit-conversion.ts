@@ -103,6 +103,7 @@ export function convertProfile(
     basicEmptyLateralArm,
     emptyWeightCgRange,
     maxZeroFuelWeight,
+    maxExternalLoadGrossWeight,
     burnSequence,
     meanAerodynamicChord,
     gearRetractionMomentChange,
@@ -131,6 +132,9 @@ export function convertProfile(
     maxLandingWeight: weight(profile.maxLandingWeight),
     ...(maxZeroFuelWeight !== undefined && {
       maxZeroFuelWeight: weight(maxZeroFuelWeight),
+    }),
+    ...(maxExternalLoadGrossWeight !== undefined && {
+      maxExternalLoadGrossWeight: weight(maxExternalLoadGrossWeight),
     }),
     stations: profile.stations.map((station) =>
       convertStation(station, weight, length),

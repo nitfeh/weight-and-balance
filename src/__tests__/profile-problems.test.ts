@@ -492,6 +492,52 @@ describe('findProfileProblems: limit point above maximum weight', () => {
     ]);
   });
 
+  it('leaves lines up to the maximum external-load gross weight alone', () => {
+    // Ours: the SR20 lines with a 3,000 lb rotorcraft-load-style maximum.
+    const profile: AircraftProfile = {
+      ...withEnvelopes([sr20]),
+      basicEmptyWeight: 2110,
+      maxRampWeight: 2900,
+      maxTakeoffWeight: 2900,
+      maxExternalLoadGrossWeight: 3000,
+    };
+    expect(
+      findProfileProblems(profile).filter(
+        ({ code }) => code === 'limitPointAboveMaxWeight',
+      ),
+    ).toEqual([]);
+  });
+
+  it('warns for lines above the maximum external-load gross weight', () => {
+    const profile: AircraftProfile = {
+      ...withEnvelopes([sr20]),
+      basicEmptyWeight: 2110,
+      maxRampWeight: 2900,
+      maxTakeoffWeight: 2900,
+      maxExternalLoadGrossWeight: 2950,
+    };
+    expect(
+      findProfileProblems(profile).filter(
+        ({ code }) => code === 'limitPointAboveMaxWeight',
+      ),
+    ).toEqual([
+      {
+        ...aboveMaxWeight,
+        line: 'forward',
+        phase: 'ramp',
+        maxWeight: 2900,
+        highestWeight: 3000,
+      },
+      {
+        ...aboveMaxWeight,
+        line: 'aft',
+        phase: 'ramp',
+        maxWeight: 2900,
+        highestWeight: 3000,
+      },
+    ]);
+  });
+
   it('warns when the lines end at maximum ramp weight but above maximum takeoff weight', () => {
     // Ours: a 3,050 lb takeoff limit.
     const profile: AircraftProfile = {
@@ -2055,5 +2101,38 @@ describe('findProfileProblems: lateral envelopes', () => {
         .map(({ code }) => code)
         .filter((code) => code.endsWith('Category')),
     ).toEqual(['duplicateCategory', 'unknownLateralCategory']);
+  });
+});
+
+describe('findProfileProblems: external-load gross weight', () => {
+  // MD 500 RFM, CSP-HE/HS-1, p. 9-6: 3,000 lb with the cargo hook kit.
+  const withRelief: AircraftProfile = {
+    ...withEnvelopes([singlePoint]),
+    maxRampWeight: 2550,
+    maxTakeoffWeight: 2550,
+    maxLandingWeight: 2550,
+    maxExternalLoadGrossWeight: 3000,
+  };
+
+  it('warns about a maximum external-load gross weight with no cargo hook', () => {
+    expect(
+      findProfileProblems(withRelief).filter(
+        ({ code }) => code === 'externalLoadGrossWeightWithoutHook',
+      ),
+    ).toEqual([
+      { code: 'externalLoadGrossWeightWithoutHook', severity: 'warning' },
+    ]);
+  });
+
+  it('finds nothing with a cargo hook station', () => {
+    const profile: AircraftProfile = {
+      ...withRelief,
+      stations: [{ type: 'cargoHook', id: 'hook', arm: 40, maxWeight: 1800 }],
+    };
+    expect(
+      findProfileProblems(profile).filter(
+        ({ code }) => code === 'externalLoadGrossWeightWithoutHook',
+      ),
+    ).toEqual([]);
   });
 });

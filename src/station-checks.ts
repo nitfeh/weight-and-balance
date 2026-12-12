@@ -34,7 +34,7 @@ export function checkStationWeights(
   for (const station of profile.stations) {
     stationWeights.set(
       station.id,
-      station.type === 'seatRow' ? 0 : (station.fixedWeight ?? 0),
+      'fixedWeight' in station ? (station.fixedWeight ?? 0) : 0,
     );
   }
 

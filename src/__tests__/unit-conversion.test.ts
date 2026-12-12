@@ -354,6 +354,23 @@ describe('convertProfile', () => {
     expect(aircraftProfileSchema.parse(converted)).toEqual(converted);
   });
 
+  it('converts a maximum external-load gross weight and a cargo hook', () => {
+    // MD 500 RFM, CSP-HE/HS-1: 3,000 lb (p. 9-6), hook rated 1,800 lb at
+    // 99.3 in (Table 9-3).
+    const withHook: AircraftProfile = {
+      ...everyPart,
+      maxExternalLoadGrossWeight: 3000,
+      stations: [{ type: 'cargoHook', id: 'hook', arm: 99.3, maxWeight: 1800 }],
+    };
+    const converted = convertProfile(withHook, kgMm);
+
+    expect(converted.maxExternalLoadGrossWeight).toBeCloseTo(3000 * lb, 10);
+    const [hook] = converted.stations;
+    expect(hook?.type).toBe('cargoHook');
+    expect(hook?.arm).toBeCloseTo(99.3 * 25.4, 10);
+    expect(hook?.maxWeight).toBeCloseTo(1800 * lb, 10);
+  });
+
   it('gives the same profile in its own units', () => {
     expect(convertProfile(everyPart, lbIn)).toEqual(everyPart);
   });

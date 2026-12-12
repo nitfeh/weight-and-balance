@@ -963,3 +963,78 @@ describe('findViolations: lateral envelopes', () => {
     });
   });
 });
+
+const findPhaseAndCode = (violation: Violation) => [
+  'phase' in violation ? violation.phase : undefined,
+  violation.code,
+];
+
+describe('findViolations: external loads', () => {
+  // The cargo hook kit (MD 500 RFM, sec. 9-5, p. 9-6): 3,000 lb in all, and
+  // the limits for 2,550 lb above it. The gear moment change is ours.
+  const md500WithHook: AircraftProfile = {
+    ...md500,
+    maxExternalLoadGrossWeight: 3000,
+    gearRetractionMomentChange: 1080,
+    stations: [
+      {
+        type: 'cargoHook',
+        id: 'hook',
+        arm: 99.3,
+        lateralArm: 0,
+        maxWeight: 1800,
+      },
+    ],
+  };
+  const everyPhaseWithHookLoad = (
+    arm: number,
+    lateralArm: number,
+    externalLoadWeight: number,
+  ): LoadingPhases => {
+    const at = { ...lateralPhase(2700, arm, lateralArm), externalLoadWeight };
+    return { zeroFuel: at, ramp: at, takeoff: at, landing: at };
+  };
+
+  it('checks a gear-up CG above the envelope top against the limits there', () => {
+    // 105.8 in gear down; 105.8 + 1,080 / 2,700 = 106.2 in gear up.
+    const violations = findViolations(
+      md500WithHook,
+      everyPhaseWithHookLoad(105.8, 0, 300),
+      [],
+    );
+
+    expect(violations.map(findPhaseAndCode)).toEqual([
+      ['takeoff', 'aftOfLimit'],
+      ['landing', 'aftOfLimit'],
+    ]);
+    expect(violations[0]).toMatchObject({
+      severity: 'error',
+      category: 'normal',
+      limit: 106,
+      isGearUp: true,
+    });
+    expect((violations[0] as EnvelopeViolation).excess).toBeCloseTo(0.2, 10);
+  });
+
+  it('checks a lateral CG above the lateral envelope top against the limits there', () => {
+    const { gearRetractionMomentChange: _, ...gearFixed } = md500WithHook;
+    const violations = findViolations(
+      gearFixed,
+      everyPhaseWithHookLoad(104, -3.5, 300),
+      [],
+    );
+
+    expect(violations.map(findPhaseAndCode)).toEqual([
+      ['zeroFuel', 'leftOfLimit'],
+      ['ramp', 'leftOfLimit'],
+      ['takeoff', 'leftOfLimit'],
+      ['landing', 'leftOfLimit'],
+    ]);
+    expect(violations[0]).toMatchObject({
+      severity: 'warning',
+      limit: -3,
+      actual: -3.5,
+      excess: 0.5,
+    });
+  });
+});

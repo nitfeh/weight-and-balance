@@ -4,6 +4,7 @@ import {
   type AircraftProfile,
   type Caution,
   type CautionThresholds,
+  type EnvelopeCaution,
   type Loading,
   type LoadingPhase,
   type LoadingPhaseName,
@@ -630,5 +631,75 @@ describe('findCautions: lateral envelopes', () => {
       ['landing', 'nearLeftLimit'],
     ]);
     expect(cautions.every((caution) => 'isGearUp' in caution)).toBe(true);
+  });
+});
+
+describe('findCautions: external loads', () => {
+  // The cargo hook kit (MD 500 RFM, sec. 9-5, p. 9-6): 3,000 lb in all, and
+  // the limits for 2,550 lb above it. The gear moment change is ours.
+  const md500WithHook: AircraftProfile = {
+    ...md500,
+    maxExternalLoadGrossWeight: 3000,
+    gearRetractionMomentChange: 1080,
+    stations: [
+      {
+        type: 'cargoHook',
+        id: 'hook',
+        arm: 99.3,
+        lateralArm: 0,
+        maxWeight: 1800,
+      },
+    ],
+  };
+  // 2,700 lb at 105.4 in, 300 lb of it on the hook: 105.8 in gear up.
+  const at = { ...lateralPhase(2700, 105.4, 0), externalLoadWeight: 300 };
+  const phases: LoadingPhases = {
+    zeroFuel: at,
+    ramp: at,
+    takeoff: at,
+    landing: at,
+  };
+
+  it('checks gear-up CG above the envelope top against the limits there', () => {
+    const cautions = findCautions(md500WithHook, phases, [], { cgArm: 0.3 });
+
+    expect(cautions.map(({ code }) => code)).toEqual([
+      'nearAftLimit',
+      'nearAftLimit',
+    ]);
+    expect(cautions[0]).toMatchObject({
+      phase: 'takeoff',
+      limit: 106,
+      isGearUp: true,
+    });
+    expect((cautions[0] as EnvelopeCaution).margin).toBeCloseTo(0.2, 10);
+  });
+
+  it('gives weight cautions on the weight on the gear and the whole weight, none for the envelope top', () => {
+    const cautions = findCautions(md500WithHook, phases, [], {
+      phaseWeight: 1000,
+    });
+
+    expect(cautions.map(({ code }) => code)).toEqual([
+      'nearMaxWeight',
+      'nearMaxWeight',
+      'nearMaxExternalLoadGrossWeight',
+      'nearMaxWeight',
+      'nearMaxExternalLoadGrossWeight',
+    ]);
+    expect(cautions[0]).toEqual({
+      code: 'nearMaxWeight',
+      phase: 'ramp',
+      limit: 2550,
+      actual: 2400,
+      margin: 150,
+    });
+    expect(cautions[2]).toEqual({
+      code: 'nearMaxExternalLoadGrossWeight',
+      phase: 'takeoff',
+      limit: 3000,
+      actual: 2700,
+      margin: 300,
+    });
   });
 });
