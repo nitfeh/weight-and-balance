@@ -22,6 +22,7 @@ export * from '@/schemas/oil-density.js';
 export * from '@/schemas/fuel-plan.js';
 export * from '@/schemas/fuel-fill-order.js';
 export * from '@/schemas/loading.js';
+export * from '@/schemas/passenger-distribution.js';
 export * from '@/schemas/adverse-loading.js';
 export * from '@/schemas/caution-thresholds.js';
 export * from '@/aircraft-profile.js';

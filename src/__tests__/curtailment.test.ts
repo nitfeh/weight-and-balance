@@ -4,7 +4,11 @@ import {
   type AircraftProfile,
   type CabinZone,
   type CgEnvelope,
+  type Load,
   type LoadingPhases,
+  type PassengerDistribution,
+  type PassengerDistributionCurtailment,
+  type SeatedPassenger,
   checkCgEnvelope,
   curtailCgEnvelopes,
   findAdverseLoadings,
@@ -15,7 +19,9 @@ import {
   findCurtailmentWeight,
   findEnvelopePolygon,
   findEnvelopeStatus,
+  findLoadingPhases,
   findPassengerCurtailment,
+  findPassengerDistributionCurtailment,
   findProfileProblems,
   findRowFactor,
   findSeatingCurtailment,
@@ -790,5 +796,590 @@ describe('curtailCgEnvelopes', () => {
       limit: 200 + 7980 / 10000,
       uncurtailedLimit: 200,
     });
+  });
+});
+
+describe('findPassengerDistributionCurtailment', () => {
+  // Ours, on cabinProfile: a crew of two at 150 in, and five passengers in
+  // zone 1's six seats with row 2's right seat empty.
+  const loads: Load[] = [
+    { stationId: 'crew', kind: 'person', weight: 170 },
+    { stationId: 'crew', kind: 'person', weight: 170 },
+    { stationId: 'row-1', kind: 'person', weight: 150 },
+    { stationId: 'row-1', kind: 'person', weight: 120 },
+    { stationId: 'row-2-left', kind: 'person', weight: 210 },
+    { stationId: 'row-3', kind: 'person', weight: 180 },
+    { stationId: 'row-3', kind: 'person', weight: 95 },
+  ];
+  const cabin = ['row-1', 'row-2-left', 'row-2-right', 'row-3'];
+  const find = (
+    zones: string[][],
+    options: Omit<PassengerDistribution, 'zones'> = {},
+    seated: readonly Load[] = loads,
+    profile: AircraftProfile = cabinProfile,
+  ): PassengerDistributionCurtailment =>
+    findPassengerDistributionCurtailment(profile, seated, {
+      zones,
+      ...options,
+    });
+
+  // As loaded: 270 × 198 + 210 × 228 + 275 × 258 = 172,290 lb-in. Heaviest
+  // forward-most: 390 × 198 + 270 × 228 + 95 × 258 = 163,290. Heaviest
+  // aft-most: 390 × 258 + 270 × 228 + 95 × 198 = 180,990.
+  it('seats the heaviest forward-most and aft-most', () => {
+    expect(find([cabin])).toEqual({
+      forwardMoment: 9000,
+      aftMoment: 8700,
+      loadedMoment: 172290,
+      forwardMostSeating: [
+        { loadIndex: 4, weight: 210, stationId: 'row-1', arm: 198 },
+        { loadIndex: 5, weight: 180, stationId: 'row-1', arm: 198 },
+        { loadIndex: 2, weight: 150, stationId: 'row-2-left', arm: 228 },
+        { loadIndex: 3, weight: 120, stationId: 'row-2-right', arm: 228 },
+        { loadIndex: 6, weight: 95, stationId: 'row-3', arm: 258 },
+      ],
+      forwardMostMoment: 163290,
+      aftMostSeating: [
+        { loadIndex: 4, weight: 210, stationId: 'row-3', arm: 258 },
+        { loadIndex: 5, weight: 180, stationId: 'row-3', arm: 258 },
+        { loadIndex: 2, weight: 150, stationId: 'row-2-left', arm: 228 },
+        { loadIndex: 3, weight: 120, stationId: 'row-2-right', arm: 228 },
+        { loadIndex: 6, weight: 95, stationId: 'row-1', arm: 198 },
+      ],
+      aftMostMoment: 180990,
+      unzonedPersons: [0, 1],
+      unzonedSeats: [],
+    });
+    expect(find([cabin], { zoneControl: 'passenger' })).toEqual(find([cabin]));
+  });
+
+  // Rows 1 and 2 hold three, row 3 two. Counted by zone, the forward-most
+  // seats are 198, 198 and 228 and both of row 3's: 77,220 + 34,200 + 215 ×
+  // 258 = 166,890. Kept to their zones, rows 1 and 2 give 101,340 as loaded,
+  // 98,640 forward and 105,840 aft, and row 3 is full.
+  it('keeps zones by count or by passenger', () => {
+    const zones = [['row-1', 'row-2-left', 'row-2-right'], ['row-3']];
+    expect(find(zones)).toMatchObject({
+      forwardMoment: 5400,
+      aftMoment: 8700,
+      forwardMostMoment: 166890,
+    });
+    expect(find(zones, { zoneControl: 'passenger' })).toMatchObject({
+      forwardMoment: 2700,
+      aftMoment: 4500,
+    });
+  });
+
+  // Two in row 1 and two in row 3, each zone full. Counted by zone, 210 and
+  // 180 may be the two forward: as loaded 215 × 198 + 390 × 258 = 143,190,
+  // forward 390 × 198 + 215 × 258 = 132,690.
+  it('moves the heavy passengers between zones counted by zone', () => {
+    const counted: Load[] = [
+      { stationId: 'row-1', kind: 'person', weight: 120 },
+      { stationId: 'row-1', kind: 'person', weight: 95 },
+      { stationId: 'row-3', kind: 'person', weight: 210 },
+      { stationId: 'row-3', kind: 'person', weight: 180 },
+    ];
+    const zones = [['row-1'], ['row-3']];
+    expect(find(zones, {}, counted)).toMatchObject({
+      forwardMoment: 10500,
+      aftMoment: 0,
+    });
+    expect(find(zones, { zoneControl: 'passenger' }, counted)).toMatchObject({
+      forwardMoment: 0,
+      aftMoment: 0,
+    });
+  });
+
+  // Kept to their zones: rows 1 and 2's left seat are full, but 210 and 150
+  // forward of 120 is 98,640, 2,700 under 101,340 as loaded. Row 2's right
+  // seat and row 3 hold 180 and 95: 180 forward is 180 × 228 + 95 × 258 =
+  // 65,550, 5,400 under 70,950 as loaded.
+  it('tells seats at one arm apart by station', () => {
+    const zones = [
+      ['row-1', 'row-2-left'],
+      ['row-2-right', 'row-3'],
+    ];
+    const kept = find(zones, { zoneControl: 'passenger' });
+    expect(kept).toMatchObject({ forwardMoment: 8100, aftMoment: 0 });
+    expect(kept.forwardMostSeating.slice(3)).toEqual([
+      { loadIndex: 5, weight: 180, stationId: 'row-2-right', arm: 228 },
+      { loadIndex: 6, weight: 95, stationId: 'row-3', arm: 258 },
+    ]);
+    // Counted: forward as in one zone; aft 390 × 258 + 150 × 228 + 215 × 198.
+    expect(find(zones)).toMatchObject({ forwardMoment: 9000, aftMoment: 5100 });
+  });
+
+  // A pilot of 170 lb and a passenger of 200 lb on the crew bench at 150 in,
+  // 150 lb in row 3. With the pilot fixed, the passenger may sit aft: 200 ×
+  // 108 = 21,600. With the pilot free too, 23,760; with the bench left out,
+  // nothing, though the passenger can move.
+  it('keeps fixed persons in their seats', () => {
+    const bench: Load[] = [
+      { stationId: 'crew', kind: 'person', weight: 170 },
+      { stationId: 'crew', kind: 'person', weight: 200 },
+      { stationId: 'row-3', kind: 'person', weight: 150 },
+    ];
+    expect(
+      find([['crew', 'row-3']], { fixedLoadIndexes: [0] }, bench),
+    ).toMatchObject({
+      forwardMoment: 0,
+      aftMoment: 21600,
+      loadedMoment: 68700,
+      unzonedPersons: [],
+    });
+    expect(find([['crew', 'row-3']], {}, bench)).toMatchObject({
+      aftMoment: 23760,
+    });
+    expect(find([['row-3']], {}, bench)).toMatchObject({
+      forwardMoment: 0,
+      aftMoment: 0,
+      unzonedPersons: [0, 1],
+    });
+  });
+
+  // 190 lb in each of the same five seats: 190 × 1,140 as loaded, 190 ×
+  // 1,110 forward and 190 × 1,170 aft.
+  it('works standard weights the same way', () => {
+    const standard = loads.map((load) =>
+      load.stationId === 'crew' ? load : { ...load, weight: 190 },
+    );
+    expect(find([cabin], {}, standard)).toMatchObject({
+      forwardMoment: 5700,
+      aftMoment: 5700,
+    });
+  });
+
+  // Every seat taken, 170 lb in row 2's right seat: as loaded 211,050,
+  // forward 205,650, aft 216,150.
+  it('curtails a full cabin of unequal weights', () => {
+    const full: Load[] = [
+      ...loads,
+      { stationId: 'row-2-right', kind: 'person', weight: 170 },
+    ];
+    expect(find([cabin], {}, full)).toMatchObject({
+      forwardMoment: 5400,
+      aftMoment: 5100,
+    });
+    const equal = full.map((load) => ({ ...load, weight: 180 }));
+    expect(find([cabin], {}, equal)).toMatchObject({
+      forwardMoment: 0,
+      aftMoment: 0,
+    });
+  });
+
+  it('gives nothing with no passengers or no zones', () => {
+    expect(find([cabin], {}, loads.slice(0, 2))).toEqual({
+      forwardMoment: 0,
+      aftMoment: 0,
+      loadedMoment: 0,
+      forwardMostSeating: [],
+      forwardMostMoment: 0,
+      aftMostSeating: [],
+      aftMostMoment: 0,
+      unzonedPersons: [0, 1],
+      unzonedSeats: [],
+    });
+    expect(find([])).toMatchObject({
+      forwardMoment: 0,
+      aftMoment: 0,
+      unzonedPersons: [0, 1, 2, 3, 4, 5, 6],
+    });
+    expect(
+      find([['row-3']], {}, [
+        { stationId: 'row-3', kind: 'person', weight: 180 },
+      ]),
+    ).toMatchObject({ forwardMoment: 0, aftMoment: 0 });
+  });
+
+  // A 0 lb passenger is an empty seat: 150 lb alone is 29,700 as loaded and
+  // forward, and 150 × 258 = 38,700 aft.
+  it('treats a zero weight as an empty seat', () => {
+    expect(
+      find([cabin], {}, [
+        { stationId: 'row-1', kind: 'person', weight: 150 },
+        { stationId: 'row-3', kind: 'person', weight: 0 },
+      ]),
+    ).toMatchObject({ forwardMoment: 0, aftMoment: 9000 });
+  });
+
+  it('leaves objects where they are, taking no seat', () => {
+    const withObjects: Load[] = [
+      ...loads,
+      { stationId: 'row-1', kind: 'object', weight: 15 },
+      { stationId: 'row-2-right', kind: 'object', weight: 40 },
+      { stationId: 'baggage', kind: 'object', weight: 100 },
+    ];
+    expect(find([cabin], {}, withObjects)).toEqual(find([cabin]));
+  });
+
+  // 210 lb becomes 110: as loaded 270 × 198 + 110 × 228 + 275 × 258 =
+  // 149,490; forward-most 330 × 198 + 230 × 228 + 95 × 258 = 142,290; aft-most
+  // 330 × 258 + 230 × 228 + 95 × 198 = 156,390.
+  it('gives a curtailment for the loads it is given', () => {
+    const lighter = loads.map((load) =>
+      load.weight === 210 ? { ...load, weight: 110 } : load,
+    );
+    expect(find([cabin], {}, lighter)).toMatchObject({
+      forwardMoment: 7200,
+      aftMoment: 6900,
+      loadedMoment: 149490,
+    });
+  });
+
+  // A pilot of 170 lb alone on the crew bench, fixed, 210 lb in row 1 and
+  // 150 lb in row 2's left seat, zoned with only those two stations. Held to
+  // them, 210 aft is 210 × 228 + 150 × 198 = 77,580, 1,800 over 75,780 as
+  // loaded; with the whole cabin zoned, both in row 3 is 360 × 258 = 92,880,
+  // 17,100 over. The bench's free seat, row 2's right seat and row 3 are
+  // listed.
+  it('lists the free seats in no zone', () => {
+    const partial: Load[] = [
+      { stationId: 'crew', kind: 'person', weight: 170 },
+      { stationId: 'row-1', kind: 'person', weight: 210 },
+      { stationId: 'row-2-left', kind: 'person', weight: 150 },
+    ];
+    expect(
+      find([['row-1', 'row-2-left']], { fixedLoadIndexes: [0] }, partial),
+    ).toMatchObject({
+      forwardMoment: 4500,
+      aftMoment: 1800,
+      unzonedPersons: [],
+      unzonedSeats: ['crew', 'row-2-right', 'row-3'],
+    });
+    expect(find([cabin], { fixedLoadIndexes: [0] }, partial)).toMatchObject({
+      forwardMoment: 4500,
+      aftMoment: 17100,
+      unzonedSeats: ['crew'],
+    });
+    expect(
+      find([['crew', ...cabin]], { fixedLoadIndexes: [0] }, partial),
+    ).toMatchObject({ unzonedSeats: [] });
+    expect(find([cabin]).unzonedSeats).toEqual([]);
+
+    const withFixedWeight: AircraftProfile = {
+      ...cabinProfile,
+      stations: [
+        ...cabinProfile.stations,
+        { type: 'seat', id: 'attendant', arm: 280, fixedWeight: 180 },
+      ],
+    };
+    expect(find([cabin], {}, loads, withFixedWeight).unzonedSeats).toEqual([]);
+  });
+
+  // Ours, in kg and mm: ten single seats either side of the datum, each with
+  // 88.5 kg. Every seating has the same moment, zero, but summed in load
+  // order it rounds to 1.2e-9 kg·mm under the forward-most seating's: an
+  // error of the size of the terms, 8.7 million kg·mm in all, not of the sum.
+  it('takes rounding of moments that cancel as no shift', () => {
+    const arms = [
+      -10158.8, -7711.9, -14789, 10158.8, 7711.9, -4174.7, 14789, 4174.7,
+      12173.3, -12173.3,
+    ];
+    const metric: AircraftProfile = {
+      ...cabinProfile,
+      weightUnit: 'kg',
+      lengthUnit: 'mm',
+      stations: arms.map((arm, index) => ({
+        type: 'seat',
+        id: `seat-${index}`,
+        arm,
+      })),
+    };
+    const seated: Load[] = arms.map((_, index) => ({
+      stationId: `seat-${index}`,
+      kind: 'person',
+      weight: 88.5,
+    }));
+    const ids = arms.map((_, index) => `seat-${index}`);
+    expect(find([ids], {}, seated, metric)).toMatchObject({
+      forwardMoment: 0,
+      aftMoment: 0,
+    });
+  });
+
+  it('throws for more passengers than seats, a station in two zones or a fixed load that is not a person', () => {
+    const lapChild: Load[] = [
+      ...loads,
+      { stationId: 'row-1', kind: 'person', weight: 20 },
+    ];
+    expect(() => find([cabin], {}, lapChild)).toThrow(RangeError);
+    expect(() =>
+      find([
+        ['row-1', 'row-2-left'],
+        ['row-2-left', 'row-3'],
+      ]),
+    ).toThrow(RangeError);
+    expect(() => find([cabin], { fixedLoadIndexes: [7] })).toThrow(RangeError);
+    expect(() =>
+      find([cabin], { fixedLoadIndexes: [7] }, [
+        ...loads,
+        { stationId: 'row-1', kind: 'object', weight: 15 },
+      ]),
+    ).toThrow(RangeError);
+  });
+
+  it('throws as findCabinZone does', () => {
+    expect(() => find([['row-1', 'row-1']])).toThrow(RangeError);
+    expect(() => find([['row-4']])).toThrow(RangeError);
+    expect(() => find([['baggage']])).toThrow(RangeError);
+  });
+
+  // Ours: single seats at 2 and 3 m. 80 kg at 2 m and 60 kg at 3 m is
+  // 340 kg·m as loaded and forward; 80 × 3 + 60 × 2 = 360 aft.
+  it('works in the units it is given', () => {
+    const metric: AircraftProfile = {
+      ...cabinProfile,
+      weightUnit: 'kg',
+      lengthUnit: 'm',
+      stations: [
+        { type: 'seat', id: 'front', arm: 2 },
+        { type: 'seat', id: 'back', arm: 3 },
+      ],
+    };
+    expect(
+      find(
+        [['front', 'back']],
+        {},
+        [
+          { stationId: 'front', kind: 'person', weight: 80 },
+          { stationId: 'back', kind: 'person', weight: 60 },
+        ],
+        metric,
+      ),
+    ).toMatchObject({ forwardMoment: 0, aftMoment: 20 });
+  });
+
+  // Zone 1's App. D curtailment at 133 lb is 7,980 each side.
+  it('adds to the standard-weights curtailment', () => {
+    const withSeating = curtailCgEnvelopes(
+      cabinProfile,
+      findSeatingCurtailment([zone1], 133),
+    );
+    expect(
+      curtailCgEnvelopes(withSeating, find([cabin])).cgEnvelopes[0]
+        ?.curtailment,
+    ).toEqual({ forwardMoment: 16980, aftMoment: 16680 });
+  });
+
+  // Every seating of random passengers in random zones lies between the two
+  // seatings, and both are reached. Some persons are fixed, some stations are
+  // in no zone, and objects sit on seats and in the hold.
+  it('bounds every seating the zones allow', () => {
+    let state = 20261213;
+    const random = (below: number): number => {
+      state = (state * 1103515245 + 12345) % 2147483648;
+      return Math.floor((state / 2147483648) * below);
+    };
+    const weightsToPick = [0, 95, 120, 150, 150, 180, 210, 77.3];
+
+    for (let trial = 0; trial < 300; trial += 1) {
+      const seatStations = Array.from({ length: 2 + random(4) }, (_, index) => {
+        const arm = 150 + 10 * random(12);
+        return random(2) === 0
+          ? { type: 'seat' as const, id: `s${index}`, arm, seats: 1 }
+          : {
+              type: 'seatRow' as const,
+              id: `s${index}`,
+              arm,
+              seats: 1 + random(2),
+            };
+      });
+      const profile: AircraftProfile = {
+        ...cabinProfile,
+        stations: [
+          ...seatStations.map((station) =>
+            station.type === 'seat'
+              ? { type: station.type, id: station.id, arm: station.arm }
+              : station,
+          ),
+          { type: 'cargo', id: 'hold', arm: 300 },
+        ],
+      };
+      const zoneOfStation = new Map(
+        seatStations.map(({ id }) => [id, random(3) - 1]),
+      );
+      const zones = [0, 1]
+        .map((zoneIndex) =>
+          seatStations
+            .filter(({ id }) => zoneOfStation.get(id) === zoneIndex)
+            .map(({ id }) => id),
+        )
+        .filter((zone) => zone.length > 0);
+      const zoneOf = (id: string): number =>
+        zones.findIndex((zone) => zone.includes(id));
+
+      const seats = seatStations.flatMap((station) =>
+        Array.from({ length: station.seats }, () => station),
+      );
+      const persons: Load[] = seats
+        .filter(() => random(4) !== 0)
+        .slice(0, 6)
+        .map(({ id }) => ({
+          stationId: id,
+          kind: 'person',
+          weight: weightsToPick[random(weightsToPick.length)] ?? 0,
+        }));
+      const trialLoads: Load[] = persons.flatMap((load) =>
+        random(4) === 0
+          ? [{ stationId: load.stationId, kind: 'object', weight: 30 }, load]
+          : [load],
+      );
+      trialLoads.push({ stationId: 'hold', kind: 'object', weight: 50 });
+      const fixedLoadIndexes = trialLoads.flatMap((load, index) =>
+        load.kind === 'person' && random(4) === 0 ? [index] : [],
+      );
+
+      const isMovable = (load: Load, index: number): boolean =>
+        load.kind === 'person' &&
+        zoneOf(load.stationId) >= 0 &&
+        !fixedLoadIndexes.includes(index);
+      const movable = trialLoads.filter(isMovable);
+      const freeSeats = seats.filter(
+        (seat, seatIndex) =>
+          zoneOf(seat.id) >= 0 &&
+          seats.slice(0, seatIndex).filter(({ id }) => id === seat.id).length >=
+            trialLoads.filter(
+              (load, index) =>
+                load.stationId === seat.id && fixedLoadIndexes.includes(index),
+            ).length,
+      );
+      const counts = zones.map(
+        (_, zoneIndex) =>
+          movable.filter(({ stationId }) => zoneOf(stationId) === zoneIndex)
+            .length,
+      );
+      const personsAt = (id: string): number =>
+        trialLoads.filter(
+          (load) => load.stationId === id && load.kind === 'person',
+        ).length;
+
+      for (const zoneControl of ['count', 'passenger'] as const) {
+        let least = Infinity;
+        let most = -Infinity;
+        const place = (taken: readonly number[], moment: number): void => {
+          const next = movable[taken.length];
+          if (next === undefined) {
+            const occupied = zones.map(
+              (_, zoneIndex) =>
+                taken.filter(
+                  (seatIndex) =>
+                    zoneOf(freeSeats[seatIndex]?.id ?? '') === zoneIndex,
+                ).length,
+            );
+            if (
+              occupied.every((count, zoneIndex) => count === counts[zoneIndex])
+            ) {
+              least = Math.min(least, moment);
+              most = Math.max(most, moment);
+            }
+            return;
+          }
+          freeSeats.forEach((seat, seatIndex) => {
+            const sameZone = zoneOf(seat.id) === zoneOf(next.stationId);
+            if (
+              !taken.includes(seatIndex) &&
+              (zoneControl === 'count' || sameZone)
+            ) {
+              place([...taken, seatIndex], moment + next.weight * seat.arm);
+            }
+          });
+        };
+        place([], 0);
+
+        const result = find(
+          zones,
+          { zoneControl, fixedLoadIndexes },
+          trialLoads,
+          profile,
+        );
+        expect(result.loadedMoment).toBeCloseTo(
+          movable.reduce(
+            (sum, { stationId, weight }) =>
+              sum +
+              weight *
+                (seatStations.find(({ id }) => id === stationId)?.arm ?? 0),
+            0,
+          ),
+          6,
+        );
+        expect(result.forwardMostMoment).toBeCloseTo(least, 6);
+        expect(result.aftMostMoment).toBeCloseTo(most, 6);
+        expect(result.forwardMoment).toBeCloseTo(
+          result.loadedMoment - least,
+          6,
+        );
+        expect(result.aftMoment).toBeCloseTo(most - result.loadedMoment, 6);
+        expect(result.unzonedPersons).toEqual(
+          trialLoads.flatMap((load, index) =>
+            load.kind === 'person' &&
+            zoneOf(load.stationId) < 0 &&
+            !fixedLoadIndexes.includes(index)
+              ? [index]
+              : [],
+          ),
+        );
+        expect(result.unzonedSeats).toEqual(
+          seatStations
+            .filter(
+              ({ id, seats: count }) => zoneOf(id) < 0 && count > personsAt(id),
+            )
+            .map(({ id }) => id),
+        );
+      }
+    }
+  });
+
+  // With fuel burned between takeoff and landing, the curtailed check passes
+  // a loading exactly when both worst seatings pass the manufacturer's
+  // envelope, at takeoff and at landing.
+  it('checks the worst seatings through the envelope in every phase', () => {
+    const fuelled: AircraftProfile = {
+      ...cabinProfile,
+      fuelTanks: [{ id: 'main', capacity: 1000, unusableFuel: 10, arm: 235 }],
+    };
+    const curtailment = find([cabin]);
+    const reseat = (seating: readonly SeatedPassenger[]): Load[] => [
+      ...loads.slice(0, 2),
+      ...seating.map(({ stationId, weight }) => ({
+        stationId,
+        kind: 'person' as const,
+        weight,
+      })),
+    ];
+    const phasesOf = (profile: AircraftProfile, seated: Load[]) =>
+      findLoadingPhases(profile, {
+        installedEquipmentIds: [],
+        loads: seated,
+        fuelLoads: [{ tankId: 'main', weight: 800, basis: 'total' }],
+        startAndTaxiFuel: 20,
+        fuelBurned: 600,
+      });
+
+    let curtailedOnly = 0;
+    for (let arm = 195.03; arm <= 216; arm += 0.17) {
+      const profile = { ...fuelled, basicEmptyArm: arm };
+      const [envelope] = profile.cgEnvelopes as [CgEnvelope];
+      const [curtailedEnvelope] = curtailCgEnvelopes(profile, curtailment)
+        .cgEnvelopes as [CgEnvelope];
+      const loaded = phasesOf(profile, loads);
+      const forward = phasesOf(profile, reseat(curtailment.forwardMostSeating));
+      const aft = phasesOf(profile, reseat(curtailment.aftMostSeating));
+
+      for (const phase of ['takeoff', 'landing'] as const) {
+        const isWithin = (
+          envelopeToCheck: CgEnvelope,
+          { weight, arm: cgArm }: { weight: number; arm: number },
+        ) => findEnvelopeStatus(envelopeToCheck, weight, cgArm) === 'within';
+        const bothWithin =
+          isWithin(envelope, forward[phase]) && isWithin(envelope, aft[phase]);
+        const curtailedWithin = isWithin(curtailedEnvelope, loaded[phase]);
+        expect(curtailedWithin).toBe(bothWithin);
+        if (!curtailedWithin && isWithin(envelope, loaded[phase])) {
+          curtailedOnly += 1;
+        }
+      }
+    }
+    expect(curtailedOnly).toBeGreaterThan(0);
   });
 });
