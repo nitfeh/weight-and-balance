@@ -361,6 +361,7 @@ describe('checkCgPath', () => {
     expect(stretch?.status).toBe('aftOfLimit');
     expect(stretch?.fromFuelUsed).toBe(0);
     expect(stretch?.toFuelUsed).toBeCloseTo(56 / 19.2, 10);
+    expect(stretch?.isBeforeTakeoff).toBe(true);
   });
 
   it('gives a stretch of no length when no fuel is used', () => {
@@ -1018,5 +1019,194 @@ describe('checkCgPath with no CG range', () => {
 
   it('throws on an aircraft that has a CG range', () => {
     expect(() => checkCgPath(airplane, crewAndHourOfFuel)).toThrow(noRange);
+  });
+});
+
+// Ours: 2,000 lb at +85 with limits from +80 to +90, a forward tank of 200 lb
+// at +50 burned first, then an aft tank of 250 lb at +120, 400 lb burned.
+const forwardFirst: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 2000,
+  basicEmptyArm: 85,
+  maxRampWeight: 3000,
+  maxTakeoffWeight: 3000,
+  maxLandingWeight: 3000,
+  stations: [],
+  fuelTanks: [
+    { id: 'fwd', arm: 50, capacity: 200, unusableFuel: 0 },
+    { id: 'aft', arm: 120, capacity: 250, unusableFuel: 0 },
+  ],
+  burnSequence: [{ tankIds: ['fwd'] }, { tankIds: ['aft'] }],
+  cgEnvelopes: [constantEnvelope('normal', 80, 90, 3000)],
+};
+const forwardFirstLoading: Loading = {
+  installedEquipmentIds: [],
+  loads: [],
+  fuelLoads: [
+    { tankId: 'fwd', weight: 200, basis: 'usable' },
+    { tankId: 'aft', weight: 250, basis: 'usable' },
+  ],
+  startAndTaxiFuel: 0,
+  fuelBurned: 400,
+};
+
+describe('checkCgPath with the landing gear retracted', () => {
+  // Gear up adds 5,000 lb-in: +87.76 at takeoff and +88.29 at landing, both
+  // within. With u used from the forward tank, (215,000 − 50u) / (2,450 − u)
+  // = 90 at u = 137.5; with v used from the aft tank after it,
+  // (205,000 − 120v) / (2,250 − v) = 90 at v = 83 1/3.
+  const gearUp: AircraftProfile = {
+    ...forwardFirst,
+    gearRetractionMomentChange: 5000,
+  };
+
+  it('finds the CG aft of the limit in flight, gear up, between two points within', () => {
+    const [check] = checkCgPath(gearUp, forwardFirstLoading);
+    expect(check?.stretchesOutside).toHaveLength(1);
+    const [stretch] = check?.stretchesOutside ?? [];
+    expect(stretch?.status).toBe('aftOfLimit');
+    expect(stretch?.isGearUp).toBe(true);
+    expect(stretch?.fromFuelUsed).toBeCloseTo(137.5, 10);
+    expect(stretch?.toFuelUsed).toBeCloseTo(283 + 1 / 3, 10);
+  });
+
+  it('finds nothing gear down', () => {
+    expect(checkCgPath(forwardFirst, forwardFirstLoading)).toEqual([
+      { category: 'normal', stretchesOutside: [] },
+    ]);
+  });
+
+  // With 10 lb of start and taxi fuel the gear-up path starts at takeoff:
+  // +90 is reached at 137.5 as before, and the taxi before it stays gear down.
+  it('checks gear up from takeoff on only', () => {
+    const [check] = checkCgPath(gearUp, {
+      ...forwardFirstLoading,
+      startAndTaxiFuel: 10,
+      fuelBurned: 390,
+    });
+    const [stretch] = check?.stretchesOutside ?? [];
+    expect(check?.stretchesOutside).toHaveLength(1);
+    expect(stretch?.fromFuelUsed).toBeCloseTo(137.5, 10);
+    expect(stretch?.isBeforeTakeoff).toBeUndefined();
+  });
+
+  // A gear moment of +80,000 lb-in puts even the ramp aft of the limit gear
+  // up, but the ramp is gear down: the gear-up stretch starts at takeoff.
+  it('starts a gear-up stretch at takeoff, not the ramp', () => {
+    const [check] = checkCgPath(
+      { ...forwardFirst, gearRetractionMomentChange: 80000 },
+      { ...forwardFirstLoading, startAndTaxiFuel: 10, fuelBurned: 390 },
+    );
+    expect(check?.stretchesOutside).toEqual([
+      {
+        status: 'aftOfLimit',
+        fromFuelUsed: 10,
+        toFuelUsed: 400,
+        isGearUp: true,
+      },
+    ]);
+  });
+});
+
+describe('checkCgPath against a lateral envelope', () => {
+  // Ours: 2,000 lb at +85 on the centreline, 200 lb tanks at 100 left and
+  // right, 150 lb burned from the left, then 150 lb from the right, and
+  // lateral limits ±5. The lateral CG is on the centreline at takeoff and
+  // landing; with u used from the left, 100u / (2,400 − u) = 5 at
+  // u = 12,000 / 105, and with v from the right after it,
+  // (15,000 − 100v) / (2,250 − v) = 5 at v = 3,750 / 95.
+  const leftThenRight: AircraftProfile = {
+    ...forwardFirst,
+    basicEmptyLateralArm: 0,
+    fuelTanks: [
+      { id: 'L', arm: 85, lateralArm: -100, capacity: 200, unusableFuel: 0 },
+      { id: 'R', arm: 85, lateralArm: 100, capacity: 200, unusableFuel: 0 },
+    ],
+    burnSequence: [
+      { tankIds: ['L'], weight: 150 },
+      { tankIds: ['R'], weight: 150 },
+    ],
+    lateralEnvelopes: [
+      {
+        category: 'normal',
+        leftLimits: [
+          { weight: 1500, lateralArm: -5 },
+          { weight: 3000, lateralArm: -5 },
+        ],
+        rightLimits: [
+          { weight: 1500, lateralArm: 5 },
+          { weight: 3000, lateralArm: 5 },
+        ],
+      },
+    ],
+  };
+  const leftThenRightLoading: Loading = {
+    ...forwardFirstLoading,
+    fuelLoads: [
+      { tankId: 'L', weight: 200, basis: 'usable' },
+      { tankId: 'R', weight: 200, basis: 'usable' },
+    ],
+    fuelBurned: 300,
+  };
+
+  it('finds the lateral CG right of the limit in flight, between two points within', () => {
+    const phases = findLoadingPhases(leftThenRight, leftThenRightLoading);
+    expect(phases.takeoff.lateralArm).toBe(0);
+    expect(phases.landing.lateralArm).toBe(0);
+
+    const [check] = checkCgPath(leftThenRight, leftThenRightLoading);
+    expect(check?.stretchesOutside).toEqual([]);
+    expect(check?.lateralStretchesOutside).toHaveLength(1);
+    const [stretch] = check?.lateralStretchesOutside ?? [];
+    expect(stretch?.status).toBe('rightOfLimit');
+    expect(stretch?.fromFuelUsed).toBeCloseTo(12000 / 105, 9);
+    expect(stretch?.toFuelUsed).toBeCloseTo(150 + 3750 / 95, 9);
+  });
+
+  it('has no lateral stretches without a lateral envelope', () => {
+    const { lateralEnvelopes: _lateral, ...noLateral } = leftThenRight;
+    expect(checkCgPath(noLateral, leftThenRightLoading)).toEqual([
+      { category: 'normal', stretchesOutside: [] },
+    ]);
+  });
+
+  // In one weight band, the right limit runs from +5 at +84 to +3 at +86.
+  // The CG arm stays +85, where the limit is +4, until the gear comes up and
+  // adds 2,400 lb-in: +86 at 2,400 lb, where it is +3. Gear down, the lateral
+  // CG reaches +4 at u = 9,600 / 104; gear up, +3 at u = 7,200 / 103.
+  it('checks a lateral envelope in weight bands gear up too', () => {
+    const banded: AircraftProfile = {
+      ...leftThenRight,
+      gearRetractionMomentChange: 2400,
+      lateralEnvelopes: [
+        {
+          category: 'normal',
+          bands: [
+            {
+              maxWeight: 3000,
+              leftLimits: [{ arm: 85, lateralArm: -5 }],
+              rightLimits: [
+                { arm: 84, lateralArm: 5 },
+                { arm: 86, lateralArm: 3 },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const [check] = checkCgPath(banded, leftThenRightLoading);
+    const stretches = check?.lateralStretchesOutside ?? [];
+    expect(stretches.map(({ isGearUp }) => isGearUp)).toEqual([
+      true,
+      undefined,
+    ]);
+    expect(stretches[0]?.fromFuelUsed).toBeCloseTo(7200 / 103, 6);
+    expect(stretches[1]?.fromFuelUsed).toBeCloseTo(9600 / 104, 9);
+  });
+
+  it('throws on a profile with lateral envelopes but no lateral data', () => {
+    const { basicEmptyLateralArm: _arm, ...noData } = leftThenRight;
+    expect(() => checkCgPath(noData, leftThenRightLoading)).toThrow(RangeError);
   });
 });

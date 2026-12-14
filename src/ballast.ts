@@ -14,9 +14,14 @@ import {
   findEnvelopeStatus,
 } from '@/cg-envelope.js';
 import {
+  type PathValues,
+  assertLateralMoment,
+  findEnvelopePathStretches,
   findExhaustedPath,
+  findGearUpRuns,
   findLandingPath,
-  findStretchesOutside,
+  findLateralPathCuts,
+  findLateralPathStretches,
   interpolatePath,
 } from '@/cg-path-stretches.js';
 import type { CgPathPoint } from '@/cg-path.js';
@@ -34,6 +39,7 @@ import {
   findLateralEnvelopeMaxWeight,
   findLateralEnvelopeStatus,
   findLateralLimits,
+  isLateralBandEnvelope,
 } from '@/lateral-envelope.js';
 import {
   type LoadingPhase,
@@ -107,7 +113,7 @@ export interface PermanentBallast {
 }
 
 /**
- * Returns the least temporary ballast at a station that brings a loading within one envelope category's limits for a goal, with the loading carrying it as an object load. `withinFlightLimits` clears every error, and the CG path from takeoff to the last landing, the farthest destination alternate's when the loading has alternates; `withinAllLimits` clears every warning as well, and the whole CG path to the last landing. Envelope and lateral-envelope violations of other categories are left out. Each weight is judged by findViolations and checkCgPath; the least is a weight they pass, with none found below it that passes, its boundary narrowed until the next floating-point number down fails. Within the checks' rounding, a few dozen units in the last place, passing and failing can alternate, so a weight a little lower may pass too.
+ * Returns the least temporary ballast at a station that brings a loading within one envelope category's limits for a goal, with the loading carrying it as an object load. `withinFlightLimits` clears every error, and the CG path from takeoff to the last landing, the farthest destination alternate's when the loading has alternates; `withinAllLimits` clears every warning as well, and the whole CG path to the last landing. The CG path is checked as checkCgPath checks it: gear down, gear up from takeoff on, and against the category's lateral envelope. Envelope and lateral-envelope violations of other categories are left out. Each weight is judged by findViolations and checkCgPath; the least is a weight they pass, with none found below it that passes, its boundary narrowed until the next floating-point number down fails. Within the checks' rounding, a few dozen units in the last place, passing and failing can alternate, so a weight a little lower may pass too.
  * Returns `blocked` with the violations the ballast can't change when another station, a combined limit without the station, another station's average floor load or a load's floor load is over its maximum, or a seat is below its minimum: ballast is an object, which a seat's minimum doesn't count. Ballast counts in zero fuel weight, so it can clear the minimum weight. The ballast load has no contact area, so its own floor load is not checked; its weight counts in the station's average floor load.
  * Throws a RangeError for any problem findLoadingPhases throws for, when the category has no envelope, and when the station is unknown, isn't a seat, seat row or cargo station, has a fixed weight, or is a seat or seat row with no free seat.
  */
@@ -194,7 +200,7 @@ export function findTemporaryBallast(
 }
 
 /**
- * Returns the least ballast fuel, shared among the given tanks in proportion to their usable capacity, that keeps a loading within one envelope category's limits all the way to flight fuel exhausted: every error, at each destination alternate's landing and its aerodrome too, every violation at zero fuel, the CG at zero fuel with the landing gear retracted on a profile with a gear retraction moment change, as at takeoff and landing, the zero fuel weight against the maximum landing weight line on a profile with one, as at landing, and the CG path from takeoff until no usable fuel is left, as checkCgPath checks it with `toFuelExhausted`. Past the destination's landing the fuel burns by the burn sequence, each step burning at most what its tanks hold, and then from every tank together. Where a tank's fuel, with its ballast fuel, is below its moment table's lowest row, the table gives no moment, so the path there is checked only where the tank reaches that row and where it is empty; a weight with a tank below its table where a step ends, or before landing, doesn't meet the goal. Ballast fuel is added to any the loading already lists. Each weight is judged by findViolations and the CG path's stretches outside each envelope; the least is a weight they pass, with none found below it that passes, its boundary narrowed until the next floating-point number down fails. Within the checks' rounding, a few dozen units in the last place, passing and failing can alternate, so a weight a little lower may pass too.
+ * Returns the least ballast fuel, shared among the given tanks in proportion to their usable capacity, that keeps a loading within one envelope category's limits all the way to flight fuel exhausted: every error, at each destination alternate's landing and its aerodrome too, every violation at zero fuel, the CG at zero fuel with the landing gear retracted on a profile with a gear retraction moment change, as at takeoff and landing, the zero fuel weight against the maximum landing weight line on a profile with one, as at landing, and the CG path from takeoff until no usable fuel is left, as checkCgPath checks it with `toFuelExhausted`. Past the destination's landing the fuel burns by the burn sequence, each step burning at most what its tanks hold, and then from every tank together. Where a tank's fuel, with its ballast fuel, is below its moment table's lowest row, the table gives no moment, so the path there is checked only where the tank reaches that row and where it is empty; a weight with a tank below its table where a step ends, or before landing, doesn't meet the goal. Ballast fuel is added to any the loading already lists. Each weight is judged by findViolations and the CG path's stretches outside the category's envelope and lateral envelope, gear down and gear up, as checkCgPath finds them; the least is a weight they pass, with none found below it that passes, its boundary narrowed until the next floating-point number down fails. Within the checks' rounding, a few dozen units in the last place, passing and failing can alternate, so a weight a little lower may pass too.
  * Returns `blocked` with the violations ballast fuel can't change when a station, a combined limit, a station's average floor load or a load's floor load is over its maximum, or a seat is below its minimum. Ballast fuel counts in zero fuel weight, so it clears the minimum weight.
  * Throws a RangeError for any problem findLoadingPhases throws for, when the category has no envelope, and when no tank is given or a tank is unknown or given twice.
  */
@@ -515,25 +521,33 @@ function isWithinGoal(
       return false;
     }
     const runs = findGoalPath(profile, loading, goal);
-    const ramp = runs[0]?.[0];
     // To fuel exhausted each point is checked on its own as well: the stretches between points can leave out a point that alone is outside, such as where a run starts.
     const checked = goal.isToFuelExhausted
       ? [...runs, ...runs.flat().map((point) => [point])]
       : runs;
-    return profile.cgEnvelopes.every(
-      (envelope) =>
-        envelope.category !== goal.category ||
-        checked.every((run) =>
-          findStretchesOutside(
+    const isPassed = ({ toFuelUsed }: { toFuelUsed: number }): boolean =>
+      goal.isFlightPathOnly && toFuelUsed <= loading.startAndTaxiFuel;
+    return (
+      profile.cgEnvelopes.every(
+        (envelope) =>
+          envelope.category !== goal.category ||
+          findEnvelopePathStretches(
+            profile,
             envelope,
-            run,
+            checked,
             loading.startAndTaxiFuel,
-            isAtTopInFlight(profile, ramp, envelope),
-          ).every(
-            ({ toFuelUsed }) =>
-              goal.isFlightPathOnly && toFuelUsed <= loading.startAndTaxiFuel,
-          ),
-        ),
+          ).every(isPassed),
+      ) &&
+      (profile.lateralEnvelopes ?? []).every(
+        (envelope) =>
+          envelope.category !== goal.category ||
+          findLateralPathStretches(
+            profile,
+            envelope,
+            checked,
+            loading.startAndTaxiFuel,
+          ).every(isPassed),
+      )
     );
   } catch (error) {
     if (error instanceof RangeError) {
@@ -772,6 +786,11 @@ function findGoalMargins(
 
     const runs = findGoalPath(profile, loading, goal);
     const ramp = runs[0]?.[0];
+    const momentChange = profile.gearRetractionMomentChange;
+    const gearUpRuns =
+      momentChange === undefined
+        ? []
+        : findGearUpRuns(runs, momentChange, loading.startAndTaxiFuel);
     profile.cgEnvelopes.forEach((envelope, index) => {
       if (envelope.category !== goal.category) {
         return;
@@ -784,6 +803,55 @@ function findGoalMargins(
           run,
           isAtTopInFlight(profile, ramp, envelope),
           goal.isFlightPathOnly ? loading.startAndTaxiFuel : 0,
+          loading.startAndTaxiFuel,
+        );
+      }
+      for (const run of gearUpRuns) {
+        addPathMargins(
+          margins,
+          `pathGearUp:${index}`,
+          envelope,
+          run,
+          isAtTopInFlight(profile, ramp, envelope),
+          loading.startAndTaxiFuel,
+          loading.startAndTaxiFuel,
+        );
+      }
+    });
+    (profile.lateralEnvelopes ?? []).forEach((envelope, index) => {
+      if (envelope.category !== goal.category) {
+        return;
+      }
+      const isHeld =
+        ramp !== undefined &&
+        isCheckedAtEnvelopeTop(
+          profile,
+          ramp,
+          findLateralEnvelopeMaxWeight(envelope),
+          Math.max(profile.maxTakeoffWeight, profile.maxLandingWeight),
+        );
+      for (const run of runs) {
+        addLateralPathMargins(
+          margins,
+          `lateralPath:${index}`,
+          envelope,
+          run,
+          isHeld,
+          goal.isFlightPathOnly ? loading.startAndTaxiFuel : 0,
+          loading.startAndTaxiFuel,
+        );
+      }
+      if (!isLateralBandEnvelope(envelope)) {
+        return;
+      }
+      for (const run of gearUpRuns) {
+        addLateralPathMargins(
+          margins,
+          `lateralPathGearUp:${index}`,
+          envelope,
+          run,
+          isHeld,
+          loading.startAndTaxiFuel,
           loading.startAndTaxiFuel,
         );
       }
@@ -876,24 +944,85 @@ function addPathMargins(
   takeoffFuelUsed: number,
 ): void {
   const [first] = run;
-  const last = run.at(-1);
-  if (first === undefined || last === undefined) {
+  if (first === undefined) {
     return;
   }
-  const maxWeight = findEnvelopeMaxWeight(envelope);
   const limitWeights = [
-    maxWeight,
+    findEnvelopeMaxWeight(envelope),
     ...envelope.forwardLimits.map(({ weight }) => weight),
     ...envelope.aftLimits.map(({ weight }) => weight),
   ];
-  const cuts = [
-    ...new Set([
+  addRunMargins(
+    margins,
+    run,
+    isAtTopInFlight,
+    fromFuelUsed,
+    takeoffFuelUsed,
+    [
       ...run.map(({ fuelUsed }) => fuelUsed),
       fromFuelUsed,
       takeoffFuelUsed,
       ...limitWeights.map((weight) => first.fuelUsed + (first.weight - weight)),
-    ]),
-  ]
+    ],
+    (pointMargins, point, isHeld) => {
+      addCgMargins(pointMargins, key, envelope, point, isHeld);
+    },
+  );
+}
+
+/** The least margin to each side of a lateral envelope along a run of the CG path from an amount of fuel used on, held at its top as checkCgPath holds it, kept when less than the margin already there from another run. */
+function addLateralPathMargins(
+  margins: Map<string, number>,
+  key: string,
+  envelope: AnyLateralEnvelope,
+  run: readonly CgPathPoint[],
+  isAtTopInFlight: boolean,
+  fromFuelUsed: number,
+  takeoffFuelUsed: number,
+): void {
+  addRunMargins(
+    margins,
+    run,
+    isAtTopInFlight,
+    fromFuelUsed,
+    takeoffFuelUsed,
+    findLateralPathCuts(envelope, run, [fromFuelUsed, takeoffFuelUsed]),
+    (pointMargins, point, isHeld) => {
+      addLateralMargins(
+        pointMargins,
+        key,
+        envelope,
+        {
+          weight: point.weight,
+          arm: point.moment / point.weight,
+          lateralMoment: assertLateralMoment(point),
+        },
+        isHeld,
+      );
+    },
+  );
+}
+
+/** The least of each margin `addPointMargins` gives along a run, from an amount of fuel used on, over the pieces between `cuts`, within each of which every margin is a quadratic in fuel used. */
+function addRunMargins(
+  margins: Map<string, number>,
+  run: readonly CgPathPoint[],
+  isAtTopInFlight: boolean,
+  fromFuelUsed: number,
+  takeoffFuelUsed: number,
+  allCuts: readonly number[],
+  addPointMargins: (
+    pointMargins: Map<string, number>,
+    point: PathValues,
+    isHeld: boolean,
+  ) => void,
+): void {
+  const [first] = run;
+  const last = run.at(-1);
+  if (first === undefined || last === undefined) {
+    return;
+  }
+  const cuts = [...new Set(allCuts)]
     .filter(
       (fuelUsed) =>
         fuelUsed >= Math.max(fromFuelUsed, first.fuelUsed) &&
@@ -905,7 +1034,7 @@ function addPathMargins(
   const addAt = (fuelUsed: number, isHeld: boolean): Map<string, number> => {
     const point = interpolatePath(run, fuelUsed);
     const pointMargins = new Map<string, number>();
-    addCgMargins(pointMargins, key, envelope, point, isHeld);
+    addPointMargins(pointMargins, point, isHeld);
     for (const [side, margin] of pointMargins) {
       least.set(side, Math.min(least.get(side) ?? margin, margin));
     }

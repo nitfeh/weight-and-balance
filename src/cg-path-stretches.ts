@@ -3,7 +3,12 @@ import {
   findEnvelopeMaxWeight,
   findEnvelopeStatus,
 } from '@/cg-envelope.js';
-import type { CgPathPoint, CgPathStretch } from '@/cg-path.js';
+import type {
+  CgPathPoint,
+  CgPathStretch,
+  LateralCgPathStretch,
+} from '@/cg-path.js';
+import { isCheckedAtEnvelopeTop } from '@/external-load.js';
 import {
   findFuelMoment,
   findMomentTableRange,
@@ -12,11 +17,109 @@ import {
   hasMomentTable,
   resolveUsableFuel,
 } from '@/fuel.js';
+import {
+  findLateralEnvelopeMaxWeight,
+  findLateralEnvelopeStatus,
+  findLateralLimits,
+  isLateralBandEnvelope,
+} from '@/lateral-envelope.js';
 import { findLoadingAtFuelUsed, findLoadingPhases } from '@/loading-phases.js';
 import { findQuadraticRoots } from '@/quadratic.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type { CgCurtailment, CgEnvelope } from '@/schemas/cg-envelope.js';
+import type { AnyLateralEnvelope } from '@/schemas/lateral-envelope.js';
 import type { Loading } from '@/schemas/loading.js';
+
+/** Returns every stretch of a CG path's runs over which it is outside an envelope, in order of fuel used: the path as findStretchesOutside checks it, gear down, and on a profile with a gear retraction moment change the path from takeoff on again with the gear retracted, forward or aft of a limit, marked `isGearUp`. Before takeoff, or all the way with an external load as checkCgPath holds it, a weight above the envelope's maximum weight is checked at that maximum weight. A stretch that ends before takeoff, or at it from before it, is marked `isBeforeTakeoff`. */
+export function findEnvelopePathStretches(
+  profile: AircraftProfile,
+  envelope: CgEnvelope,
+  runs: readonly (readonly CgPathPoint[])[],
+  takeoffFuelUsed: number,
+): CgPathStretch[] {
+  const ramp = runs[0]?.[0];
+  const isAtTopInFlight =
+    ramp !== undefined &&
+    isCheckedAtEnvelopeTop(
+      profile,
+      ramp,
+      findEnvelopeMaxWeight(envelope),
+      Math.max(profile.maxTakeoffWeight, profile.maxLandingWeight),
+    );
+  const findIn = (path: readonly CgPathPoint[]) =>
+    findStretchesOutside(envelope, path, takeoffFuelUsed, isAtTopInFlight);
+  const momentChange = profile.gearRetractionMomentChange;
+  const gearUp =
+    momentChange === undefined
+      ? []
+      : findGearUpRuns(runs, momentChange, takeoffFuelUsed).flatMap((run) =>
+          findIn(run)
+            .filter(({ status }) => status !== 'aboveEnvelope')
+            .map((stretch): CgPathStretch => ({ ...stretch, isGearUp: true })),
+        );
+  return markBeforeTakeoff(
+    [...runs.flatMap(findIn), ...gearUp],
+    takeoffFuelUsed,
+  );
+}
+
+/** Returns every stretch of a CG path's runs over which its lateral CG is outside a lateral envelope, in order of fuel used, as findEnvelopePathStretches does for an envelope: gear down, and for a lateral envelope in weight bands, whose limits move with the CG arm, gear up from takeoff on, left or right of a limit. Throws a RangeError for a point with no lateral moment. */
+export function findLateralPathStretches(
+  profile: AircraftProfile,
+  envelope: AnyLateralEnvelope,
+  runs: readonly (readonly CgPathPoint[])[],
+  takeoffFuelUsed: number,
+): LateralCgPathStretch[] {
+  const ramp = runs[0]?.[0];
+  const isAtTopInFlight =
+    ramp !== undefined &&
+    isCheckedAtEnvelopeTop(
+      profile,
+      ramp,
+      findLateralEnvelopeMaxWeight(envelope),
+      Math.max(profile.maxTakeoffWeight, profile.maxLandingWeight),
+    );
+  const findIn = (path: readonly CgPathPoint[]) =>
+    findLateralStretchesOutside(
+      envelope,
+      path,
+      takeoffFuelUsed,
+      isAtTopInFlight,
+    );
+  const momentChange = profile.gearRetractionMomentChange;
+  const gearUp =
+    momentChange === undefined || !isLateralBandEnvelope(envelope)
+      ? []
+      : findGearUpRuns(runs, momentChange, takeoffFuelUsed).flatMap((run) =>
+          findIn(run)
+            .filter(({ status }) => status !== 'aboveEnvelope')
+            .map((stretch): LateralCgPathStretch => ({
+              ...stretch,
+              isGearUp: true,
+            })),
+        );
+  return markBeforeTakeoff(
+    [...runs.flatMap(findIn), ...gearUp],
+    takeoffFuelUsed,
+  );
+}
+
+function markBeforeTakeoff<
+  Stretch extends {
+    fromFuelUsed: number;
+    toFuelUsed: number;
+    isBeforeTakeoff?: true;
+  },
+>(stretches: Stretch[], takeoffFuelUsed: number): Stretch[] {
+  return stretches
+    .map((stretch) =>
+      stretch.fromFuelUsed < takeoffFuelUsed &&
+      stretch.toFuelUsed <= takeoffFuelUsed
+        ? { ...stretch, isBeforeTakeoff: true as const }
+        : stretch,
+    )
+    .sort((a, b) => a.fromFuelUsed - b.fromFuelUsed);
+}
 
 /** Returns every stretch of a CG path over which it is outside an envelope, from its first point to its last, which needn't be the ramp and landing. Weight and moment change in a straight line between neighbouring points, and weight falls by the fuel used. Before takeoff, or all the way when `isAtTopInFlight`, a weight above the envelope's maximum weight is checked against the CG limits at that maximum weight. A point on a limit is within. */
 export function findStretchesOutside(
@@ -179,11 +282,18 @@ function findUncurtailedPairs(
   ];
 }
 
-/** Returns the weight and moment of a CG path at an amount of fuel used, in a straight line between neighbouring points. Throws a RangeError past the path's last point. */
+/** The weight and moment of a CG path at an amount of fuel used, and the lateral moment when the path's points have one. */
+export interface PathValues {
+  weight: number;
+  moment: number;
+  lateralMoment?: number;
+}
+
+/** Returns the weight, moment and lateral moment of a CG path at an amount of fuel used, in a straight line between neighbouring points. Throws a RangeError past the path's last point. */
 export function interpolatePath(
   path: readonly CgPathPoint[],
   fuelUsed: number,
-): { weight: number; moment: number } {
+): PathValues {
   const upperIndex = path.findIndex((point) => point.fuelUsed >= fuelUsed);
   const upper = path[upperIndex];
   const lower = path[upperIndex - 1];
@@ -191,13 +301,261 @@ export function interpolatePath(
     throw new RangeError(`Fuel used ${fuelUsed} is past the end of the path`);
   }
   if (upper.fuelUsed === fuelUsed || lower === undefined) {
-    return { weight: upper.weight, moment: upper.moment };
+    return {
+      weight: upper.weight,
+      moment: upper.moment,
+      ...(upper.lateralMoment !== undefined && {
+        lateralMoment: upper.lateralMoment,
+      }),
+    };
   }
   const t = (fuelUsed - lower.fuelUsed) / (upper.fuelUsed - lower.fuelUsed);
   return {
     weight: lower.weight + t * (upper.weight - lower.weight),
     moment: lower.moment + t * (upper.moment - lower.moment),
+    ...(lower.lateralMoment !== undefined &&
+      upper.lateralMoment !== undefined && {
+        lateralMoment:
+          lower.lateralMoment + t * (upper.lateralMoment - lower.lateralMoment),
+      }),
   };
+}
+
+/** Returns the runs of a CG path from takeoff on with the landing gear retracted: each point's moment plus `momentChange`, its weight and lateral moment unchanged. A run that starts before takeoff starts at takeoff, at a point found between its neighbours; a run that ends before takeoff is left out. */
+export function findGearUpRuns(
+  runs: readonly (readonly CgPathPoint[])[],
+  momentChange: number,
+  takeoffFuelUsed: number,
+): CgPathPoint[][] {
+  return runs
+    .map((run) => {
+      const inFlight = run.filter(
+        ({ fuelUsed }) => fuelUsed >= takeoffFuelUsed,
+      );
+      const [first] = inFlight;
+      const [runStart] = run;
+      if (
+        first !== undefined &&
+        runStart !== undefined &&
+        runStart.fuelUsed < takeoffFuelUsed &&
+        first.fuelUsed > takeoffFuelUsed
+      ) {
+        inFlight.unshift({
+          ...first,
+          ...toPoint(takeoffFuelUsed, interpolatePath(run, takeoffFuelUsed)),
+        });
+      }
+      return inFlight.map((point) => ({
+        ...point,
+        ...toPoint(point.fuelUsed, {
+          weight: point.weight,
+          moment: point.moment + momentChange,
+          ...(point.lateralMoment !== undefined && {
+            lateralMoment: point.lateralMoment,
+          }),
+        }),
+      }));
+    })
+    .filter((run) => run.length > 0);
+}
+
+function toPoint(
+  fuelUsed: number,
+  { weight, moment, lateralMoment }: PathValues,
+): Omit<CgPathPoint, 'externalLoadWeight'> {
+  return {
+    fuelUsed,
+    weight,
+    moment,
+    arm: moment / weight,
+    ...(lateralMoment !== undefined && {
+      lateralMoment,
+      lateralArm: lateralMoment / weight,
+    }),
+  };
+}
+
+/** Returns every stretch of a CG path over which its lateral CG is outside a lateral envelope, as findStretchesOutside does for an envelope: weight, moment and lateral moment change in a straight line between neighbouring points, weight falls by the fuel used, and before takeoff, or all the way when `isAtTopInFlight`, a weight above the envelope's maximum weight is checked against the lateral limits at that maximum weight. A point on a limit is within. Throws a RangeError for a point with no lateral moment. */
+export function findLateralStretchesOutside(
+  envelope: AnyLateralEnvelope,
+  path: readonly CgPathPoint[],
+  takeoffFuelUsed: number,
+  isAtTopInFlight: boolean,
+): LateralCgPathStretch[] {
+  const [first] = path;
+  if (first === undefined) {
+    return [];
+  }
+
+  const findStatus = (fuelUsed: number, isAtTop: boolean) => {
+    const point = interpolatePath(path, fuelUsed);
+    const { weight, moment } = point;
+    return findLateralEnvelopeStatus(
+      envelope,
+      isAtTop
+        ? Math.min(weight, findLateralEnvelopeMaxWeight(envelope))
+        : weight,
+      moment / weight,
+      assertLateralMoment(point) / weight,
+    );
+  };
+
+  if (path.length === 1) {
+    const status = findStatus(first.fuelUsed, isAtTopInFlight);
+    return status === 'within'
+      ? []
+      : [{ status, fromFuelUsed: first.fuelUsed, toFuelUsed: first.fuelUsed }];
+  }
+
+  const stretches: LateralCgPathStretch[] = [];
+  const pieces = findLateralPathCuts(envelope, path, [takeoffFuelUsed]);
+  for (const [index, from] of pieces.entries()) {
+    const to = pieces[index + 1];
+    if (to === undefined) {
+      break;
+    }
+    const isAtTop = isAtTopInFlight || to <= takeoffFuelUsed;
+    const subCuts = [
+      from,
+      ...findLateralMarginRoots(envelope, path, from, to, isAtTop),
+      to,
+    ].sort((a, b) => a - b);
+
+    for (const [subIndex, subFrom] of subCuts.entries()) {
+      const subTo = subCuts[subIndex + 1];
+      if (subTo === undefined || subTo === subFrom) {
+        continue;
+      }
+      const status = findStatus((subFrom + subTo) / 2, isAtTop);
+      if (status === 'within') {
+        continue;
+      }
+      const previous = stretches.at(-1);
+      if (previous?.status === status && previous.toFuelUsed === subFrom) {
+        previous.toFuelUsed = subTo;
+      } else {
+        stretches.push({ status, fromFuelUsed: subFrom, toFuelUsed: subTo });
+      }
+    }
+  }
+
+  return stretches;
+}
+
+/** Returns the fuel used, from a path's first point to its last, at which its lateral limits change form: the path's points, the extra cuts given, where the weight reaches the envelope's maximum weight, a limit point's weight or a band's maximum weight, and for weight bands where the CG arm reaches a band limit point's arm. Between neighbouring cuts each lateral margin times the weight is a quadratic in fuel used, or a straight line. */
+export function findLateralPathCuts(
+  envelope: AnyLateralEnvelope,
+  path: readonly CgPathPoint[],
+  extraCuts: readonly number[],
+): number[] {
+  const [first] = path;
+  const last = path.at(-1);
+  if (first === undefined || last === undefined) {
+    return [];
+  }
+  const limitWeights = isLateralBandEnvelope(envelope)
+    ? envelope.bands.map(({ maxWeight }) => maxWeight)
+    : [
+        findLateralEnvelopeMaxWeight(envelope),
+        ...envelope.leftLimits.map(({ weight }) => weight),
+        ...envelope.rightLimits.map(({ weight }) => weight),
+      ];
+  const limitArms = isLateralBandEnvelope(envelope)
+    ? envelope.bands.flatMap(({ leftLimits, rightLimits }) =>
+        [...leftLimits, ...rightLimits].map(({ arm }) => arm),
+      )
+    : [];
+  const armCuts = path.flatMap((lower, index) => {
+    const upper = path[index + 1];
+    if (upper === undefined) {
+      return [];
+    }
+    return limitArms.flatMap((arm) =>
+      findQuadraticRoots(
+        0,
+        upper.moment - lower.moment - arm * (upper.weight - lower.weight),
+        lower.moment - arm * lower.weight,
+      )
+        .filter((t) => t > 0 && t < 1)
+        .map((t) => lower.fuelUsed + t * (upper.fuelUsed - lower.fuelUsed)),
+    );
+  });
+
+  return [
+    ...new Set([
+      ...path.map(({ fuelUsed }) => fuelUsed),
+      ...extraCuts,
+      ...limitWeights.map((weight) => first.fuelUsed + (first.weight - weight)),
+      ...armCuts,
+    ]),
+  ]
+    .filter(
+      (fuelUsed) => fuelUsed >= first.fuelUsed && fuelUsed <= last.fuelUsed,
+    )
+    .sort((a, b) => a - b);
+}
+
+/** Returns the lateral moment of a path point, or throws a RangeError when it has none, as on a profile with lateral envelopes but no lateral data. */
+export function assertLateralMoment(point: PathValues): number {
+  if (point.lateralMoment === undefined) {
+    throw new RangeError(
+      'The profile has lateral envelopes but the CG path has no lateral CG',
+    );
+  }
+  return point.lateralMoment;
+}
+
+/** The fuel used strictly inside a piece at which the lateral CG arm equals a lateral limit. Within a piece each margin times the weight is a quadratic in fuel used, found from its value at a quarter, a half and three quarters of the way: weight bands' limits jump where a band ends, so a piece's ends can belong to its neighbours. */
+function findLateralMarginRoots(
+  envelope: AnyLateralEnvelope,
+  path: readonly CgPathPoint[],
+  from: number,
+  to: number,
+  isAtTop: boolean,
+): number[] {
+  const maxWeight = findLateralEnvelopeMaxWeight(envelope);
+  const marginsAt = (fraction: number): [number, number] | undefined => {
+    const point = interpolatePath(path, from + fraction * (to - from));
+    const { weight, moment } = point;
+    const limits = findLateralLimits(
+      envelope,
+      isAtTop ? Math.min(weight, maxWeight) : weight,
+      moment / weight,
+    );
+    if (limits === undefined) {
+      return undefined;
+    }
+    const lateralMoment = assertLateralMoment(point);
+    return [
+      lateralMoment - limits.leftArm * weight,
+      limits.rightArm * weight - lateralMoment,
+    ];
+  };
+  const quarter = marginsAt(0.25);
+  const half = marginsAt(0.5);
+  const threeQuarters = marginsAt(0.75);
+  if (
+    quarter === undefined ||
+    half === undefined ||
+    threeQuarters === undefined
+  ) {
+    return [];
+  }
+
+  return [0, 1].flatMap((side) => {
+    const a = quarter[side] ?? 0;
+    const b = half[side] ?? 0;
+    const c = threeQuarters[side] ?? 0;
+    // The quadratic through the three, in the fraction of the way t: with u = 4t − 2, b + (c − a) u / 2 + (a + c − 2b) u² / 2.
+    const curvature = a + c - 2 * b;
+    return findQuadraticRoots(
+      8 * curvature,
+      2 * (c - a) - 8 * curvature,
+      b - (c - a) + 2 * curvature,
+    )
+      .filter((t) => t > 0 && t < 1)
+      .map((t) => from + t * (to - from));
+  });
 }
 
 /** Returns findCgPath's points. */
@@ -267,6 +625,7 @@ export function findExhaustedPath(
   ): CgPathPoint => {
     let fuelWeight = 0;
     let fuelMoment = 0;
+    let fuelLateralMoment = 0;
     for (const [tankId, weight] of fuelLeft) {
       const tank = tanks.get(tankId);
       if (tank === undefined) {
@@ -279,14 +638,23 @@ export function findExhaustedPath(
           ? findFuelMoment(tank, weight + ballastWeight) -
             findFuelMoment(tank, ballastWeight)
           : findFuelMoment(tank, weight);
+      fuelLateralMoment += weight * (tank.lateralArm ?? 0);
     }
     const weight = zeroFuel.weight + fuelWeight;
     const moment = zeroFuel.moment + fuelMoment;
+    const lateralMoment =
+      zeroFuel.lateralMoment === undefined
+        ? undefined
+        : zeroFuel.lateralMoment + fuelLateralMoment;
     return {
       fuelUsed,
       weight,
       moment,
       arm: moment / weight,
+      ...(lateralMoment !== undefined && {
+        lateralMoment,
+        lateralArm: lateralMoment / weight,
+      }),
       ...(zeroFuel.externalLoadWeight !== undefined && {
         externalLoadWeight: zeroFuel.externalLoadWeight,
       }),

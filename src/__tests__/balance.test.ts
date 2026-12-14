@@ -6,6 +6,7 @@ import {
   type Loading,
   type LoadingPhase,
   type LoadingPhases,
+  checkCgPath,
   findCategoryBalances,
   findLoadingPhases,
   findViolations,
@@ -689,5 +690,142 @@ describe('findCategoryBalances with no CG range', () => {
         crewAndHourOfFuel.loads,
       ),
     ).toThrow(noRange);
+  });
+});
+
+describe('findCategoryBalances with the CG path', () => {
+  // Ours: 1,500 lb at +40, a 170 lb pilot at +37 and 120 lb of baggage at +95,
+  // 150 lb in a nose tank at 0 burned first and 200 lb in a tank at +80, 250 lb
+  // burned. Takeoff is +43.78 and landing +45.34, within +35 to +47, but the
+  // CG passes +47 while the nose tank empties: 47.08 at 150 lb used.
+  const noseFirst: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1500,
+    basicEmptyArm: 40,
+    maxRampWeight: 2500,
+    maxTakeoffWeight: 2500,
+    maxLandingWeight: 2500,
+    stations: [
+      { type: 'seat', id: 'pilot', arm: 37 },
+      { type: 'cargo', id: 'baggage', arm: 95 },
+    ],
+    fuelTanks: [
+      { id: 'nose', arm: 0, capacity: 300, unusableFuel: 0 },
+      { id: 'tail', arm: 80, capacity: 300, unusableFuel: 0 },
+    ],
+    burnSequence: [{ tankIds: ['nose'] }, { tankIds: ['tail'] }],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1000, arm: 35 },
+          { weight: 2500, arm: 35 },
+        ],
+        aftLimits: [
+          { weight: 1000, arm: 47 },
+          { weight: 2500, arm: 47 },
+        ],
+      },
+    ],
+  };
+  const noseFirstLoading: Loading = {
+    installedEquipmentIds: [],
+    loads: [
+      { stationId: 'pilot', kind: 'person', weight: 170 },
+      { stationId: 'baggage', kind: 'object', weight: 120 },
+    ],
+    fuelLoads: [
+      { tankId: 'nose', weight: 150, basis: 'usable' },
+      { tankId: 'tail', weight: 200, basis: 'usable' },
+    ],
+    startAndTaxiFuel: 0,
+    fuelBurned: 250,
+  };
+
+  it('finds a loading out of balance when its CG leaves the limits in flight', () => {
+    expect(findCategoryBalances(noseFirst, noseFirstLoading)).toEqual([
+      { category: 'normal', isInBalance: false },
+    ]);
+  });
+
+  it('agrees from the violations and the CG path checks', () => {
+    const phases = findLoadingPhases(noseFirst, noseFirstLoading);
+    const violations = findViolations(
+      noseFirst,
+      phases,
+      noseFirstLoading.loads,
+    );
+    expect(violations).toEqual([]);
+    expect(
+      findCategoryBalances(
+        noseFirst,
+        violations,
+        checkCgPath(noseFirst, noseFirstLoading),
+      ),
+    ).toEqual([{ category: 'normal', isInBalance: false }]);
+  });
+
+  // The forms without the path judge the phases alone, and say so.
+  it('leaves the path out from the phases or the violations alone', () => {
+    const phases = findLoadingPhases(noseFirst, noseFirstLoading);
+    expect(
+      findCategoryBalances(noseFirst, phases, noseFirstLoading.loads),
+    ).toEqual([{ category: 'normal', isInBalance: true }]);
+  });
+
+  it('finds a loading that stays within in balance', () => {
+    expect(
+      findCategoryBalances(noseFirst, {
+        ...noseFirstLoading,
+        loads: [{ stationId: 'pilot', kind: 'person', weight: 170 }],
+      }),
+    ).toEqual([{ category: 'normal', isInBalance: true }]);
+  });
+
+  // With 60 lb of baggage the ramp is +42.30, aft of a +42 limit. Burning
+  // the tail tank at +80 first, in taxi, brings the CG forward to +42 after
+  // (moment − 42 × weight) / 38 lb, so a little more start and taxi fuel than
+  // that takes off within: a stretch in taxi alone is a warning, as the ramp
+  // is, and leaves the loading in balance.
+  it('leaves a stretch in taxi alone in balance, as the ramp is', () => {
+    const loading: Loading = {
+      ...noseFirstLoading,
+      loads: [
+        { stationId: 'pilot', kind: 'person', weight: 170 },
+        { stationId: 'baggage', kind: 'object', weight: 60 },
+      ],
+      burnSequence: [{ tankIds: ['tail'] }, { tankIds: ['nose'] }],
+      fuelBurned: 0,
+    };
+    const ramp = findLoadingPhases(noseFirst, loading).ramp;
+    const aftLimit = 42;
+    const taxiFuel = (ramp.moment - aftLimit * ramp.weight) / (80 - aftLimit);
+    const profile: AircraftProfile = {
+      ...noseFirst,
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 1000, arm: 35 },
+            { weight: 2500, arm: 35 },
+          ],
+          aftLimits: [
+            { weight: 1000, arm: aftLimit },
+            { weight: 2500, arm: aftLimit },
+          ],
+        },
+      ],
+    };
+    const withTaxi: Loading = {
+      ...loading,
+      startAndTaxiFuel: taxiFuel * 1.001,
+    };
+    const [check] = checkCgPath(profile, withTaxi);
+    expect(check?.stretchesOutside).toHaveLength(1);
+    expect(check?.stretchesOutside[0]?.isBeforeTakeoff).toBe(true);
+    expect(findCategoryBalances(profile, withTaxi)).toEqual([
+      { category: 'normal', isInBalance: true },
+    ]);
   });
 });

@@ -2767,3 +2767,163 @@ describe('ballast with no CG range', () => {
     ).toThrow(noNormal);
   });
 });
+
+describe('findTemporaryBallast with the landing gear retracted in flight', () => {
+  // Ours: 2,000 lb at +85 with limits from +80 to +90 and 5,000 lb-in of gear
+  // moment. A 200 lb forward tank at +50 burns first, then a 250 lb aft tank
+  // at +120, 400 lb in all. Gear up, the CG is aft of +90 in flight, worst
+  // when the forward tank runs empty: 205,000 lb-in at 2,250 lb. Ballast at
+  // the datum brings it to +90 at 205,000 / 90 − 2,250 = 250 / 9 lb.
+  const profile: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 2000,
+    basicEmptyArm: 85,
+    maxRampWeight: 3000,
+    maxTakeoffWeight: 3000,
+    maxLandingWeight: 3000,
+    gearRetractionMomentChange: 5000,
+    stations: [{ type: 'cargo', id: 'nose', arm: 0 }],
+    fuelTanks: [
+      { id: 'fwd', arm: 50, capacity: 200, unusableFuel: 0 },
+      { id: 'aft', arm: 120, capacity: 250, unusableFuel: 0 },
+    ],
+    burnSequence: [{ tankIds: ['fwd'] }, { tankIds: ['aft'] }],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1500, arm: 80 },
+          { weight: 3000, arm: 80 },
+        ],
+        aftLimits: [
+          { weight: 1500, arm: 90 },
+          { weight: 3000, arm: 90 },
+        ],
+      },
+    ],
+  };
+  const loading: Loading = {
+    installedEquipmentIds: [],
+    loads: [],
+    fuelLoads: [
+      { tankId: 'fwd', weight: 200, basis: 'usable' },
+      { tankId: 'aft', weight: 250, basis: 'usable' },
+    ],
+    startAndTaxiFuel: 0,
+    fuelBurned: 400,
+  };
+
+  it('finds the ballast that keeps the gear-up CG path within', () => {
+    const result = findTemporaryBallast(
+      profile,
+      loading,
+      'nose',
+      'normal',
+      'withinFlightLimits',
+    );
+    expect(result.status).toBe('found');
+    if (result.status !== 'found') {
+      return;
+    }
+    expect(result.weight).toBeCloseTo(250 / 9, 9);
+    expect(checkCgPath(profile, result.loading)).toEqual([
+      { category: 'normal', stretchesOutside: [] },
+    ]);
+    const less = {
+      ...result.loading,
+      loads: [
+        {
+          stationId: 'nose',
+          kind: 'object' as const,
+          weight: result.weight * 0.999,
+        },
+      ],
+    };
+    expect(checkCgPath(profile, less)[0]?.stretchesOutside).toHaveLength(1);
+  });
+});
+
+describe('findTemporaryBallast with a lateral excursion in flight', () => {
+  // Ours: 2,000 lb at +85 on the centreline, 200 lb tanks 100 left and right,
+  // 150 lb burned from the left and then 150 lb from the right, lateral limits
+  // ±5. The lateral CG is worst when the left burn ends: 15,000 lb-in right at
+  // 2,250 lb. Ballast 30 left brings it to +5 at 3,750 / 35 lb.
+  it('finds the ballast that keeps the lateral CG path within', () => {
+    const profile: AircraftProfile = {
+      weightUnit: 'lb',
+      lengthUnit: 'in',
+      basicEmptyWeight: 2000,
+      basicEmptyArm: 85,
+      basicEmptyLateralArm: 0,
+      maxRampWeight: 3000,
+      maxTakeoffWeight: 3000,
+      maxLandingWeight: 3000,
+      stations: [{ type: 'cargo', id: 'locker', arm: 85, lateralArm: -30 }],
+      fuelTanks: [
+        { id: 'L', arm: 85, lateralArm: -100, capacity: 200, unusableFuel: 0 },
+        { id: 'R', arm: 85, lateralArm: 100, capacity: 200, unusableFuel: 0 },
+      ],
+      burnSequence: [
+        { tankIds: ['L'], weight: 150 },
+        { tankIds: ['R'], weight: 150 },
+      ],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 1500, arm: 80 },
+            { weight: 3000, arm: 80 },
+          ],
+          aftLimits: [
+            { weight: 1500, arm: 90 },
+            { weight: 3000, arm: 90 },
+          ],
+        },
+      ],
+      lateralEnvelopes: [
+        {
+          category: 'normal',
+          leftLimits: [
+            { weight: 1500, lateralArm: -5 },
+            { weight: 3000, lateralArm: -5 },
+          ],
+          rightLimits: [
+            { weight: 1500, lateralArm: 5 },
+            { weight: 3000, lateralArm: 5 },
+          ],
+        },
+      ],
+    };
+    const loading: Loading = {
+      installedEquipmentIds: [],
+      loads: [],
+      fuelLoads: [
+        { tankId: 'L', weight: 200, basis: 'usable' },
+        { tankId: 'R', weight: 200, basis: 'usable' },
+      ],
+      startAndTaxiFuel: 0,
+      fuelBurned: 300,
+    };
+
+    const result = findTemporaryBallast(
+      profile,
+      loading,
+      'locker',
+      'normal',
+      'withinFlightLimits',
+    );
+    expect(result.status).toBe('found');
+    if (result.status !== 'found') {
+      return;
+    }
+    expect(result.weight).toBeCloseTo(3750 / 35, 9);
+    expect(checkCgPath(profile, result.loading)).toEqual([
+      {
+        category: 'normal',
+        stretchesOutside: [],
+        lateralStretchesOutside: [],
+      },
+    ]);
+  });
+});
