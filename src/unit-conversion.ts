@@ -1,5 +1,6 @@
-import { hasMomentTable } from '@/fuel.js';
+import { findMomentTableRange, hasMomentTable } from '@/fuel.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
+import type { BallastFuel } from '@/schemas/ballast.js';
 import type { BurnSequence } from '@/schemas/burn-sequence.js';
 import type { CgLimitPoint } from '@/schemas/cg-envelope.js';
 import type { FuelDensity } from '@/schemas/fuel-density.js';
@@ -204,7 +205,7 @@ export function convertProfileFile(
   return { ...file, profile: convertProfile(file.profile, units) };
 }
 
-/** Returns a loading for `profile` with every weight in `units`. A fuel load that fills its tank, as usable or total fuel, fills the converted tank exactly. */
+/** Returns a loading for `profile` with every weight in `units`. A fuel load that fills its tank, as usable or total fuel, fills the converted tank exactly. Ballast fuel that fills the tank, or its moment table, with the tank's fuel load is converted as the converted room left above that load, to the last floating-point number that still fits. */
 export function convertLoading(
   profile: AircraftProfile,
   loading: Loading,
@@ -239,7 +240,56 @@ export function convertLoading(
     };
   };
 
-  const { burnSequence } = loading;
+  const fuelLoads = loading.fuelLoads.map(convertFuelLoad);
+  const convertBallastFuel = (entry: BallastFuel): BallastFuel => {
+    const tank = tanks.get(entry.tankId);
+    const loadIndex = loading.fuelLoads.findIndex(
+      ({ tankId }) => tankId === entry.tankId,
+    );
+    const fuelLoad = loading.fuelLoads[loadIndex];
+    const convertedLoad = fuelLoads[loadIndex];
+    if (tank === undefined || entry.weight === 0) {
+      return { ...entry, weight: weight(entry.weight) };
+    }
+
+    // The tank's usable capacity, or the top of its moment table, which the fuel load and the ballast fuel fill together.
+    const tops: [number, number][] = [
+      [
+        tank.capacity - tank.unusableFuel,
+        weight(tank.capacity) - weight(tank.unusableFuel),
+      ],
+    ];
+    if (hasMomentTable(tank)) {
+      const { highestWeight } = findMomentTableRange(tank);
+      tops.push([highestWeight, weight(highestWeight)]);
+    }
+    const usable = (
+      load: FuelLoad | undefined,
+      unusableFuel: number,
+    ): number =>
+      load === undefined
+        ? 0
+        : load.basis === 'usable'
+          ? load.weight
+          : load.weight - unusableFuel;
+    const inTank = usable(fuelLoad, tank.unusableFuel) + entry.weight;
+    const filled = tops
+      .filter(([top]) => top === inTank)
+      .map(([, convertedTop]) => convertedTop);
+    if (filled.length === 0) {
+      return { ...entry, weight: weight(entry.weight) };
+    }
+    const top = Math.min(...filled);
+    const convertedUsable = usable(convertedLoad, weight(tank.unusableFuel));
+    let ballastWeight = top - convertedUsable;
+    // The sum can round past the top by a number or so; step back until it doesn't.
+    while (convertedUsable + ballastWeight > top) {
+      ballastWeight -= convertedUsable + ballastWeight - top;
+    }
+    return { ...entry, weight: ballastWeight };
+  };
+
+  const { burnSequence, ballastFuel } = loading;
 
   return {
     ...loading,
@@ -248,11 +298,14 @@ export function convertLoading(
       ...load,
       weight: weight(load.weight),
     })),
-    fuelLoads: loading.fuelLoads.map(convertFuelLoad),
+    fuelLoads,
     startAndTaxiFuel: weight(loading.startAndTaxiFuel),
     fuelBurned: weight(loading.fuelBurned),
     ...(burnSequence && {
       burnSequence: convertBurnSequence(burnSequence, weight),
+    }),
+    ...(ballastFuel && {
+      ballastFuel: ballastFuel.map(convertBallastFuel),
     }),
   };
 }

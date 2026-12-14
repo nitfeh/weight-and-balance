@@ -5,9 +5,12 @@ import {
 import { findExternalLoadWeight, hasCargoHook } from '@/external-load.js';
 import {
   type FuelUsedProblem,
+  findBallastFuelProblems,
   findFuelMoment,
   findFuelUsedProblems,
   findRemainingFuel,
+  findTankBallastFuel,
+  hasMomentTable,
   resolveUsableFuel,
 } from '@/fuel.js';
 import { findLoadProblems } from '@/loads.js';
@@ -35,7 +38,7 @@ export interface LoadingPhases {
 /** The name of a loading phase: `zeroFuel`, `ramp`, `takeoff` or `landing`. */
 export type LoadingPhaseName = keyof LoadingPhases;
 
-/** Returns the weight, moment and CG arm at zero fuel, ramp, takeoff and landing, on a profile with lateral data the lateral moment and lateral CG arm, and on a profile with a cargo hook the weight on the hooks. Fuel used comes out of the tanks by the loading's burn sequence, or else the profile's, or else from every tank in proportion to its usable fuel, and each tank's moment comes from its arm or its moment table; its lateral moment from its lateral arm. Throws a RangeError for the first problem with the loads, the fuel loads, the installed equipment or the fuel used, and for a part with no lateral arm on a profile with lateral data. */
+/** Returns the weight, moment and CG arm at zero fuel, ramp, takeoff and landing, on a profile with lateral data the lateral moment and lateral CG arm, and on a profile with a cargo hook the weight on the hooks. Fuel used comes out of the tanks by the loading's burn sequence, or else the profile's, or else from every tank in proportion to its usable fuel, and each tank's moment comes from its arm or its moment table; its lateral moment from its lateral arm. Ballast fuel is never used: it counts in every phase, zero fuel included, and a variable-arm tank's fuel load sits on top of its ballast fuel in the moment table. Throws a RangeError for the first problem with the loads, the fuel loads, the ballast fuel, the installed equipment or the fuel used, and for a part with no lateral arm on a profile with lateral data. */
 export function findLoadingPhases(
   profile: AircraftProfile,
   loading: Loading,
@@ -133,6 +136,23 @@ function prepareLoading(
   const usableFuel = resolveUsableFuel(profile, loading.fuelLoads);
   const fuelWeight = usableFuel.reduce((sum, { weight }) => sum + weight, 0);
 
+  const [ballastProblem] = findBallastFuelProblems(profile, loading);
+  if (ballastProblem !== undefined) {
+    throw new RangeError(
+      `Ballast fuel ${ballastProblem.ballastIndex} in tank "${ballastProblem.tankId}": ${ballastProblem.code}`,
+    );
+  }
+  const tanks = new Map(profile.fuelTanks.map((tank) => [tank.id, tank]));
+  const ballast = findTankBallastFuel(loading);
+  for (const [tankId, weight] of ballast) {
+    const tank = tanks.get(tankId);
+    if (tank !== undefined && weight > 0) {
+      zeroFuelWeight += weight;
+      zeroFuelMoment += findFuelMoment(tank, weight);
+      zeroFuelLateralMoment += weight * (tank.lateralArm ?? 0);
+    }
+  }
+
   const [fuelUsedProblem] = findFuelUsedProblems(profile, loading);
   if (fuelUsedProblem !== undefined) {
     throw new RangeError(
@@ -140,7 +160,6 @@ function prepareLoading(
     );
   }
 
-  const tanks = new Map(profile.fuelTanks.map((tank) => [tank.id, tank]));
   const burnSequence = loading.burnSequence ?? profile.burnSequence;
   const isLateral = hasLateralData(profile);
   const externalLoadWeight = hasCargoHook(profile)
@@ -163,7 +182,13 @@ function prepareLoading(
       )) {
         const tank = tanks.get(remaining.tankId);
         if (tank !== undefined) {
-          fuelMoment += findFuelMoment(tank, remaining.weight);
+          const ballastWeight = ballast.get(tank.id) ?? 0;
+          // A moment table gives the fuel on top of the ballast fuel the moment between them.
+          fuelMoment +=
+            ballastWeight > 0 && hasMomentTable(tank)
+              ? findFuelMoment(tank, remaining.weight + ballastWeight) -
+                findFuelMoment(tank, ballastWeight)
+              : findFuelMoment(tank, remaining.weight);
           fuelLateralMoment += remaining.weight * (tank.lateralArm ?? 0);
         }
       }

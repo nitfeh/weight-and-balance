@@ -133,6 +133,75 @@ function findFuelProblemCode(
     : 'outsideMomentTable';
 }
 
+/** Why ballast fuel can't be in its tank. */
+export type BallastFuelProblemCode =
+  'unknownTank' | 'tankListedTwice' | 'overCapacity' | 'outsideMomentTable';
+
+/** Ballast fuel that can't be in its tank, by its index in the loading's ballast fuel list. */
+export interface BallastFuelProblem {
+  code: BallastFuelProblemCode;
+  ballastIndex: number;
+  tankId: string;
+}
+
+/** Returns every problem with a loading's ballast fuel, in list order: a tank the profile doesn't have, a tank listed twice, ballast fuel and the tank's usable fuel load together above its usable capacity, and ballast fuel outside a variable-arm tank's moment table, alone or with the tank's usable fuel load. A fuel load findFuelProblems flags counts as none. An empty list means every entry fits its tank. */
+export function findBallastFuelProblems(
+  profile: AircraftProfile,
+  loading: Loading,
+): BallastFuelProblem[] {
+  const tanks = new Map<string, FuelTank>(
+    profile.fuelTanks.map((tank) => [tank.id, tank]),
+  );
+  const flagged = new Set(
+    findFuelProblems(profile, loading.fuelLoads).map(
+      ({ loadIndex }) => loadIndex,
+    ),
+  );
+  const usableFuel = new Map(
+    resolveUsableFuel(
+      profile,
+      loading.fuelLoads.filter((_, loadIndex) => !flagged.has(loadIndex)),
+    ).map(({ tankId, weight }) => [tankId, weight]),
+  );
+  const listedTankIds = new Set<string>();
+  const problems: BallastFuelProblem[] = [];
+
+  (loading.ballastFuel ?? []).forEach(({ tankId, weight }, ballastIndex) => {
+    const tank = tanks.get(tankId);
+    let code: BallastFuelProblemCode | undefined;
+    if (tank === undefined) {
+      code = 'unknownTank';
+    } else if (listedTankIds.has(tankId)) {
+      code = 'tankListedTwice';
+    } else {
+      listedTankIds.add(tankId);
+      const inTank = (usableFuel.get(tankId) ?? 0) + weight;
+      if (inTank > tank.capacity - tank.unusableFuel) {
+        code = 'overCapacity';
+      } else if (
+        !isWithinMomentTable(tank, weight) ||
+        !isWithinMomentTable(tank, inTank)
+      ) {
+        code = 'outsideMomentTable';
+      }
+    }
+    if (code !== undefined) {
+      problems.push({ code, ballastIndex, tankId });
+    }
+  });
+
+  return problems;
+}
+
+/** Returns the ballast fuel in each tank a loading lists, summed by tank. */
+export function findTankBallastFuel(loading: Loading): Map<string, number> {
+  const ballast = new Map<string, number>();
+  for (const { tankId, weight } of loading.ballastFuel ?? []) {
+    ballast.set(tankId, (ballast.get(tankId) ?? 0) + weight);
+  }
+  return ballast;
+}
+
 /** Usable fuel in a tank, and how much unusable fuel was taken off a total to get it. */
 export interface UsableFuel {
   tankId: string;
@@ -298,7 +367,7 @@ export interface FuelUsedOverFuelProblem {
   code: 'startAndTaxiFuelOverUsableFuel' | 'fuelBurnedOverRemainingFuel';
 }
 
-/** Fuel left in a tank at takeoff or landing that is above zero and below the lowest row of its moment table. */
+/** Fuel left in a tank at takeoff or landing that, with the tank's ballast fuel, is above zero and below the lowest row of its moment table. `weight` is the fuel left, ballast fuel not included. */
 export interface RemainingFuelBelowMomentTableProblem {
   code: 'remainingFuelBelowMomentTable';
   phase: FuelUsedPhase;
@@ -335,7 +404,7 @@ export type FuelUsedProblem =
 /** Why the fuel used can't come out of the fuel loaded. */
 export type FuelUsedProblemCode = FuelUsedProblem['code'];
 
-/** Returns the problems with the fuel used. Only fuel loads findFuelProblems doesn't flag count as loaded, and the loading's burn sequence replaces the profile's. Fuel used beyond the usable fuel gives one problem. Otherwise, when fuel is used, every problem findBurnSequenceProblems finds with the burn sequence. Otherwise, the first step that asks for more than its tanks hold, or fuel used beyond the sequence, at takeoff and then at landing, gives one. Otherwise, each tank whose fuel at takeoff, then at landing, falls below its moment table gives one, tanks in fuel load order. An empty list means the fuel used fits the usable fuel. */
+/** Returns the problems with the fuel used. Only fuel loads findFuelProblems doesn't flag count as loaded, and the loading's burn sequence replaces the profile's. Fuel used beyond the usable fuel gives one problem. Otherwise, when fuel is used, every problem findBurnSequenceProblems finds with the burn sequence. Otherwise, the first step that asks for more than its tanks hold, or fuel used beyond the sequence, at takeoff and then at landing, gives one. Otherwise, each tank whose fuel at takeoff, then at landing, with its ballast fuel, falls below its moment table gives one, tanks in fuel load order. An empty list means the fuel used fits the usable fuel. */
 export function findFuelUsedProblems(
   profile: AircraftProfile,
   loading: Loading,
@@ -369,6 +438,7 @@ export function findFuelUsedProblems(
   if (burnSequence === undefined) {
     return findBelowMomentTableProblems(
       profile,
+      loading,
       phases.map(([phase, fuelUsed]) => [
         phase,
         findRemainingFuel(usableFuel, fuelUsed),
@@ -390,16 +460,18 @@ export function findFuelUsedProblems(
     }
     remaining.push([phase, burn]);
   }
-  return findBelowMomentTableProblems(profile, remaining);
+  return findBelowMomentTableProblems(profile, loading, remaining);
 }
 
 function findBelowMomentTableProblems(
   profile: AircraftProfile,
+  loading: Loading,
   remaining: readonly [FuelUsedPhase, RemainingFuel[]][],
 ): RemainingFuelBelowMomentTableProblem[] {
   const tanks = new Map<string, FuelTank>(
     profile.fuelTanks.map((tank) => [tank.id, tank]),
   );
+  const ballast = findTankBallastFuel(loading);
 
   return remaining.flatMap(([phase, remainingFuel]) =>
     remainingFuel.flatMap(
@@ -408,7 +480,7 @@ function findBelowMomentTableProblems(
         if (
           tank === undefined ||
           !hasMomentTable(tank) ||
-          isWithinMomentTable(tank, weight)
+          isWithinMomentTable(tank, weight + (ballast.get(tankId) ?? 0))
         ) {
           return [];
         }

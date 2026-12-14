@@ -82,6 +82,31 @@ export function findCgAfterWeightChange(
   return { weight: newWeight, moment, arm: moment / newWeight };
 }
 
+/** Returns the ballast weight that moves the CG to a desired arm, for a fixed desired arm: the weight times the distance from its CG to the desired arm, divided by the distance from the desired arm to the ballast's arm. Zero when the CG is at the desired arm. Throws a RangeError when the weight isn't positive, a value isn't finite, the ballast is at the desired arm, or the ballast is on the same side of the desired arm as the CG, where no weight moves it there. */
+export function findBallastWeight(
+  weight: number,
+  arm: number,
+  desiredArm: number,
+  ballastArm: number,
+): number {
+  assertPositive('Weight', weight);
+  assertFinite('Arm', arm);
+  assertFinite('Desired arm', desiredArm);
+  assertFinite('Ballast arm', ballastArm);
+  if (ballastArm === desiredArm) {
+    throw new RangeError(`Ballast arm ${ballastArm} is the desired arm`);
+  }
+  if (arm === desiredArm) {
+    return 0;
+  }
+  if (Math.sign(desiredArm - arm) !== Math.sign(ballastArm - desiredArm)) {
+    throw new RangeError(
+      `Ballast at ${ballastArm} can't move the CG from ${arm} to ${desiredArm}`,
+    );
+  }
+  return (weight * (desiredArm - arm)) / (ballastArm - desiredArm);
+}
+
 function assertShiftedWeight(weightShifted: number, totalWeight: number): void {
   assertAmount('Weight shifted', weightShifted);
   assertPositive('Total weight', totalWeight);

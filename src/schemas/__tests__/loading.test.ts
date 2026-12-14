@@ -24,6 +24,10 @@ describe('loadingSchema', () => {
       },
     ],
     ['no fuel used', { ...loading, startAndTaxiFuel: 0, fuelBurned: 0 }],
+    [
+      'ballast fuel',
+      { ...loading, ballastFuel: [{ tankId: 'main', weight: 40 }] },
+    ],
   ])('accepts %s', (_, value) => {
     expect(loadingSchema.parse(value)).toEqual(value);
   });
@@ -52,6 +56,10 @@ describe('loadingSchema', () => {
     ],
     ['a missing field', { ...loading, fuelBurned: undefined }],
     ['a misspelled key', { ...loading, taxiFuel: 24 }],
+    [
+      'negative ballast fuel',
+      { ...loading, ballastFuel: [{ tankId: 'main', weight: -1 }] },
+    ],
   ])('rejects %s', (_, value) => {
     expect(loadingSchema.safeParse(value).success).toBe(false);
   });

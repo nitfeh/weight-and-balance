@@ -7,6 +7,7 @@ import {
   type FuelLoad,
   type Loading,
   type VariableArmFuelTank,
+  findBallastFuelProblems,
   findBurnSequenceProblems,
   findFuelMoment,
   findFuelProblems,
@@ -849,5 +850,116 @@ describe('findFuelUsedProblems with a burn sequence', () => {
         },
       ]);
     });
+  });
+});
+
+// Ours: a variable-arm main tank (+20 to 100 lb, +30 to 200 lb, +40 for the
+// last 100 lb) and a fixed-arm aux tank at +60, with fuel kept as ballast in
+// both. Fuel comes out of both in proportion, 3 to 1.
+const ballastTanks: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1000,
+  basicEmptyArm: 50,
+  maxRampWeight: 2000,
+  maxTakeoffWeight: 2000,
+  maxLandingWeight: 2000,
+  stations: [],
+  fuelTanks: [
+    {
+      id: 'main',
+      capacity: 300,
+      unusableFuel: 0,
+      momentTable: [
+        { weight: 0, moment: 0 },
+        { weight: 100, moment: 2000 },
+        { weight: 200, moment: 5000 },
+        { weight: 300, moment: 9000 },
+      ],
+    },
+    { id: 'aux', arm: 60, capacity: 100, unusableFuel: 0 },
+  ],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [{ weight: 2000, arm: 30 }],
+      aftLimits: [{ weight: 2000, arm: 70 }],
+    },
+  ],
+};
+
+const withBallastFuel: Loading = {
+  installedEquipmentIds: [],
+  loads: [],
+  fuelLoads: [
+    { tankId: 'main', weight: 150, basis: 'usable' },
+    { tankId: 'aux', weight: 50, basis: 'usable' },
+  ],
+  startAndTaxiFuel: 10,
+  fuelBurned: 100,
+  ballastFuel: [
+    { tankId: 'main', weight: 80 },
+    { tankId: 'aux', weight: 20 },
+  ],
+};
+
+describe('findBallastFuelProblems', () => {
+  it('finds none for ballast fuel that fits', () => {
+    expect(findBallastFuelProblems(ballastTanks, withBallastFuel)).toEqual([]);
+  });
+
+  it('finds unknown tanks, tanks listed twice and fuel over capacity, in list order', () => {
+    expect(
+      findBallastFuelProblems(ballastTanks, {
+        ...withBallastFuel,
+        ballastFuel: [
+          { tankId: 'ghost', weight: 1 },
+          { tankId: 'main', weight: 80 },
+          { tankId: 'main', weight: 10 },
+          { tankId: 'aux', weight: 60 },
+        ],
+      }),
+    ).toEqual([
+      { code: 'unknownTank', ballastIndex: 0, tankId: 'ghost' },
+      { code: 'tankListedTwice', ballastIndex: 2, tankId: 'main' },
+      { code: 'overCapacity', ballastIndex: 3, tankId: 'aux' },
+    ]);
+  });
+
+  it('finds ballast fuel outside the moment table, alone or with the fuel load', () => {
+    const fromHundred: AircraftProfile = {
+      ...ballastTanks,
+      fuelTanks: [
+        {
+          id: 'main',
+          capacity: 350,
+          unusableFuel: 0,
+          momentTable: [
+            { weight: 100, moment: 2000 },
+            { weight: 300, moment: 9000 },
+          ],
+        },
+      ],
+    };
+    const loading = (weight: number): Loading => ({
+      ...withBallastFuel,
+      fuelLoads: [{ tankId: 'main', weight: 150, basis: 'usable' }],
+      ballastFuel: [{ tankId: 'main', weight }],
+    });
+    expect(findBallastFuelProblems(fromHundred, loading(50))).toEqual([
+      { code: 'outsideMomentTable', ballastIndex: 0, tankId: 'main' },
+    ]);
+    expect(findBallastFuelProblems(fromHundred, loading(160))).toEqual([
+      { code: 'outsideMomentTable', ballastIndex: 0, tankId: 'main' },
+    ]);
+    expect(findBallastFuelProblems(fromHundred, loading(100))).toEqual([]);
+    // The fuel left plus the ballast stays in the table where the fuel alone
+    // would fall below it.
+    const burned = { ...loading(100), fuelBurned: 130 };
+    expect(findFuelUsedProblems(fromHundred, burned)).toEqual([]);
+    const { ballastFuel: _ballastFuel, ...without } = burned;
+    expect(findFuelUsedProblems(fromHundred, without)).toMatchObject([
+      { code: 'remainingFuelBelowMomentTable', phase: 'landing' },
+    ]);
   });
 });

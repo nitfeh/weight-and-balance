@@ -683,3 +683,70 @@ describe('checkCgPath against a curtailed envelope', () => {
     expect(stretch?.toFuelUsed).toBeCloseTo(900 / 101, 9);
   });
 });
+
+// Ours: a variable-arm main tank (+20 to 100 lb, +30 to 200 lb, +40 for the
+// last 100 lb) and a fixed-arm aux tank at +60, with fuel kept as ballast in
+// both. Fuel comes out of both in proportion, 3 to 1.
+const ballastTanks: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1000,
+  basicEmptyArm: 50,
+  maxRampWeight: 2000,
+  maxTakeoffWeight: 2000,
+  maxLandingWeight: 2000,
+  stations: [],
+  fuelTanks: [
+    {
+      id: 'main',
+      capacity: 300,
+      unusableFuel: 0,
+      momentTable: [
+        { weight: 0, moment: 0 },
+        { weight: 100, moment: 2000 },
+        { weight: 200, moment: 5000 },
+        { weight: 300, moment: 9000 },
+      ],
+    },
+    { id: 'aux', arm: 60, capacity: 100, unusableFuel: 0 },
+  ],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [{ weight: 2000, arm: 30 }],
+      aftLimits: [{ weight: 2000, arm: 70 }],
+    },
+  ],
+};
+
+const withBallastFuel: Loading = {
+  installedEquipmentIds: [],
+  loads: [],
+  fuelLoads: [
+    { tankId: 'main', weight: 150, basis: 'usable' },
+    { tankId: 'aux', weight: 50, basis: 'usable' },
+  ],
+  startAndTaxiFuel: 10,
+  fuelBurned: 100,
+  ballastFuel: [
+    { tankId: 'main', weight: 80 },
+    { tankId: 'aux', weight: 20 },
+  ],
+};
+
+describe('findCgPath with ballast fuel', () => {
+  it('reads the moment table at the fuel left plus the ballast fuel', () => {
+    // The main tank goes from 222.5 to 147.5 lb with its ballast between
+    // takeoff and landing, crossing the 200 lb row at 40 lb used. Without the
+    // ballast it crosses the 100 lb row at 66.67 lb used.
+    expect(
+      findCgPath(ballastTanks, withBallastFuel).map(({ fuelUsed }) => fuelUsed),
+    ).toEqual([0, 10, 40, 110]);
+    const { ballastFuel: _ballastFuel, ...without } = withBallastFuel;
+    const cuts = findCgPath(ballastTanks, without).map(
+      ({ fuelUsed }) => fuelUsed,
+    );
+    expect(cuts).toHaveLength(4);
+    expect(cuts[2]).toBeCloseTo(200 / 3, 12);
+  });
+});

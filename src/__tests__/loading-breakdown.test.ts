@@ -590,3 +590,88 @@ describe('findLoadingBreakdown with lateral data', () => {
     expect(plain.fuelTanks[0]?.ramp).not.toHaveProperty('lateralMoment');
   });
 });
+
+// Ours: a variable-arm main tank (+20 to 100 lb, +30 to 200 lb, +40 for the
+// last 100 lb) and a fixed-arm aux tank at +60, with fuel kept as ballast in
+// both. Fuel comes out of both in proportion, 3 to 1.
+const ballastTanks: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1000,
+  basicEmptyArm: 50,
+  maxRampWeight: 2000,
+  maxTakeoffWeight: 2000,
+  maxLandingWeight: 2000,
+  stations: [],
+  fuelTanks: [
+    {
+      id: 'main',
+      capacity: 300,
+      unusableFuel: 0,
+      momentTable: [
+        { weight: 0, moment: 0 },
+        { weight: 100, moment: 2000 },
+        { weight: 200, moment: 5000 },
+        { weight: 300, moment: 9000 },
+      ],
+    },
+    { id: 'aux', arm: 60, capacity: 100, unusableFuel: 0 },
+  ],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [{ weight: 2000, arm: 30 }],
+      aftLimits: [{ weight: 2000, arm: 70 }],
+    },
+  ],
+};
+
+const withBallastFuel: Loading = {
+  installedEquipmentIds: [],
+  loads: [],
+  fuelLoads: [
+    { tankId: 'main', weight: 150, basis: 'usable' },
+    { tankId: 'aux', weight: 50, basis: 'usable' },
+  ],
+  startAndTaxiFuel: 10,
+  fuelBurned: 100,
+  ballastFuel: [
+    { tankId: 'main', weight: 80 },
+    { tankId: 'aux', weight: 20 },
+  ],
+};
+
+describe('findLoadingBreakdown with ballast fuel', () => {
+  it('gives each tank its ballast fuel and the usable fuel on top of it', () => {
+    const [main, aux] = findLoadingBreakdown(
+      ballastTanks,
+      withBallastFuel,
+    ).fuelTanks;
+    expect(main?.ballastFuel).toEqual({ weight: 80, moment: 1600, arm: 20 });
+    expect(main?.ramp).toEqual({
+      weight: 150,
+      moment: 4600,
+      arm: 4600 / 150,
+    });
+    expect(aux?.ballastFuel).toEqual({ weight: 20, moment: 1200, arm: 60 });
+    expect(aux?.ramp).toEqual({ weight: 50, moment: 3000, arm: 60 });
+  });
+
+  it('adds up to the phases', () => {
+    const breakdown = findLoadingBreakdown(ballastTanks, withBallastFuel);
+    const fuelMoment = breakdown.fuelTanks.reduce(
+      (sum, tank) => sum + tank.ramp.moment + (tank.ballastFuel?.moment ?? 0),
+      0,
+    );
+    expect(breakdown.emptyWeight.moment + fuelMoment).toBeCloseTo(
+      breakdown.phases.ramp.moment,
+      9,
+    );
+  });
+
+  it('leaves ballast fuel out of a tank the loading lists none for', () => {
+    const { ballastFuel: _ballastFuel, ...without } = withBallastFuel;
+    const [main] = findLoadingBreakdown(ballastTanks, without).fuelTanks;
+    expect(main).not.toHaveProperty('ballastFuel');
+  });
+});

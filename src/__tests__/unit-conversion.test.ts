@@ -1023,3 +1023,131 @@ describe('convertProfile with lateral envelopes', () => {
     expect(codes(withLateral, loading)).not.toEqual([]);
   });
 });
+
+// Ours: a variable-arm main tank (+20 to 100 lb, +30 to 200 lb, +40 for the
+// last 100 lb) and a fixed-arm aux tank at +60, with fuel kept as ballast in
+// both. Fuel comes out of both in proportion, 3 to 1.
+const ballastTanks: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1000,
+  basicEmptyArm: 50,
+  maxRampWeight: 2000,
+  maxTakeoffWeight: 2000,
+  maxLandingWeight: 2000,
+  stations: [],
+  fuelTanks: [
+    {
+      id: 'main',
+      capacity: 300,
+      unusableFuel: 0,
+      momentTable: [
+        { weight: 0, moment: 0 },
+        { weight: 100, moment: 2000 },
+        { weight: 200, moment: 5000 },
+        { weight: 300, moment: 9000 },
+      ],
+    },
+    { id: 'aux', arm: 60, capacity: 100, unusableFuel: 0 },
+  ],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [{ weight: 2000, arm: 30 }],
+      aftLimits: [{ weight: 2000, arm: 70 }],
+    },
+  ],
+};
+
+const withBallastFuel: Loading = {
+  installedEquipmentIds: [],
+  loads: [],
+  fuelLoads: [
+    { tankId: 'main', weight: 150, basis: 'usable' },
+    { tankId: 'aux', weight: 50, basis: 'usable' },
+  ],
+  startAndTaxiFuel: 10,
+  fuelBurned: 100,
+  ballastFuel: [
+    { tankId: 'main', weight: 80 },
+    { tankId: 'aux', weight: 20 },
+  ],
+};
+
+describe('convertLoading with ballast fuel', () => {
+  it('converts each ballast fuel weight', () => {
+    const converted = convertLoading(ballastTanks, withBallastFuel, {
+      weightUnit: 'kg',
+      lengthUnit: 'in',
+    });
+    expect(converted.ballastFuel).toEqual([
+      { tankId: 'main', weight: 80 * 0.45359237 },
+      { tankId: 'aux', weight: 20 * 0.45359237 },
+    ]);
+  });
+
+  it('keeps fuel and ballast fuel that fill a tank within the converted tank', () => {
+    // Ours: a 2,000 lb tank with 20 lb unusable, filled by fuel f and ballast
+    // fuel 1,980 - f. Converted plainly, kilograms of the two can add up past
+    // the converted capacity.
+    const wingTank: AircraftProfile = {
+      ...ballastTanks,
+      maxRampWeight: 5000,
+      maxTakeoffWeight: 5000,
+      maxLandingWeight: 5000,
+      fuelTanks: [{ id: 'wing', arm: 40, capacity: 2000, unusableFuel: 20 }],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [{ weight: 5000, arm: 30 }],
+          aftLimits: [{ weight: 5000, arm: 70 }],
+        },
+      ],
+    };
+    const units = { weightUnit: 'kg', lengthUnit: 'mm' } as const;
+    const kgProfile = convertProfile(wingTank, units);
+    const usableCapacity =
+      convertWeight(2000, 'lb', 'kg') - convertWeight(20, 'lb', 'kg');
+    for (let step = 1; step < 500; step += 1) {
+      const fuel = (step * 3.97) % 1980;
+      const loading: Loading = {
+        installedEquipmentIds: [],
+        loads: [],
+        fuelLoads: [{ tankId: 'wing', weight: fuel, basis: 'usable' }],
+        startAndTaxiFuel: 0,
+        fuelBurned: 0,
+        ballastFuel: [{ tankId: 'wing', weight: 1980 - fuel }],
+      };
+      findLoadingPhases(wingTank, loading);
+      const converted = convertLoading(wingTank, loading, units);
+      expect(() => findLoadingPhases(kgProfile, converted)).not.toThrow();
+      const [fuelLoad] = converted.fuelLoads;
+      const [ballast] = converted.ballastFuel ?? [];
+      expect((fuelLoad?.weight ?? 0) + (ballast?.weight ?? 0)).toBeCloseTo(
+        usableCapacity,
+        9,
+      );
+    }
+  });
+
+  it('keeps ballast fuel that fills a moment table, or a tank on its own, within it', () => {
+    const units = { weightUnit: 'kg', lengthUnit: 'in' } as const;
+    const kgProfile = convertProfile(ballastTanks, units);
+    const full: Loading = {
+      ...withBallastFuel,
+      fuelLoads: [{ tankId: 'main', weight: 150.3, basis: 'usable' }],
+      startAndTaxiFuel: 0,
+      fuelBurned: 0,
+      ballastFuel: [
+        { tankId: 'main', weight: 300 - 150.3 },
+        { tankId: 'aux', weight: 100 },
+      ],
+    };
+    const converted = convertLoading(ballastTanks, full, units);
+    expect(() => findLoadingPhases(kgProfile, converted)).not.toThrow();
+    expect(converted.ballastFuel?.[1]).toEqual({
+      tankId: 'aux',
+      weight: convertWeight(100, 'lb', 'kg'),
+    });
+  });
+});

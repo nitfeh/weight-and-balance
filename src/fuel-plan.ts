@@ -1,5 +1,10 @@
 import { assertAmount } from '@/assertions.js';
-import { findFuelProblems, resolveUsableFuel } from '@/fuel.js';
+import {
+  findBallastFuelProblems,
+  findFuelProblems,
+  findTankBallastFuel,
+  resolveUsableFuel,
+} from '@/fuel.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type { FuelFillOrder } from '@/schemas/fuel-fill-order.js';
 import type { FuelLoad } from '@/schemas/fuel-load.js';
@@ -14,13 +19,14 @@ export function findFuelForTime(fuelFlow: number, minutes: number): number {
   return (fuelFlow * minutes) / 60;
 }
 
-/** Every amount of a fuel plan, in usable fuel: ramp fuel is takeoff fuel plus start and taxi fuel, and takeoff fuel is trip fuel plus reserve fuel. */
+/** Every amount of a fuel plan, in usable fuel: ramp fuel is takeoff fuel plus start and taxi fuel, and takeoff fuel is trip fuel plus reserve fuel. `ballastFuel`, there when a loading lists ballast fuel, is the fuel kept aboard as ballast on top of them. */
 export interface ResolvedFuelPlan {
   rampFuel: number;
   startAndTaxiFuel: number;
   takeoffFuel: number;
   tripFuel: number;
   reserveFuel: number;
+  ballastFuel?: number;
 }
 
 /** Trip fuel more than the takeoff fuel, which would leave a negative reserve. */
@@ -51,7 +57,7 @@ export interface FillOrderTankListedTwiceProblem {
   tankId: string;
 }
 
-/** Ramp fuel more than the usable fuel every tank holds together. */
+/** Ramp fuel more than the usable fuel every tank holds together, less a loading's ballast fuel. */
 export interface RampFuelOverUsableCapacityProblem {
   code: 'rampFuelOverUsableCapacity';
   rampFuel: number;
@@ -108,12 +114,18 @@ export function resolveFuelPlan(plan: FuelPlan): ResolvedFuelPlan {
   };
 }
 
-/** Returns the fuel plan a loading carries: its usable fuel as ramp fuel, its start and taxi fuel, its fuel burned as trip fuel, and the fuel left at landing as reserve fuel. Throws a RangeError for the first problem findFuelProblems finds, and when the start and taxi fuel or the fuel burned is more than the fuel left. */
+/** Returns the fuel plan a loading carries: its usable fuel as ramp fuel, its start and taxi fuel, its fuel burned as trip fuel, the fuel left at landing as reserve fuel, and the total of its ballast fuel when it lists some. Throws a RangeError for the first problem findFuelProblems finds, then for the first findBallastFuelProblems finds, and when the start and taxi fuel or the fuel burned is more than the fuel left. */
 export function findLoadingFuelPlan(
   profile: AircraftProfile,
   loading: Loading,
 ): ResolvedFuelPlan {
   const rampFuel = sumUsableFuel(profile, loading.fuelLoads);
+  const [ballastProblem] = findBallastFuelProblems(profile, loading);
+  if (ballastProblem !== undefined) {
+    throw new RangeError(
+      `Ballast fuel ${ballastProblem.ballastIndex} in tank "${ballastProblem.tankId}": ${ballastProblem.code}`,
+    );
+  }
   const takeoffFuel = rampFuel - loading.startAndTaxiFuel;
   if (takeoffFuel < 0) {
     throw new RangeError('Fuel used: startAndTaxiFuelOverUsableFuel');
@@ -123,16 +135,23 @@ export function findLoadingFuelPlan(
     throw new RangeError('Fuel used: fuelBurnedOverRemainingFuel');
   }
 
-  return {
+  const plan: ResolvedFuelPlan = {
     rampFuel,
     startAndTaxiFuel: loading.startAndTaxiFuel,
     takeoffFuel,
     tripFuel: loading.fuelBurned,
     reserveFuel,
   };
+  if (loading.ballastFuel !== undefined) {
+    plan.ballastFuel = loading.ballastFuel.reduce(
+      (sum, { weight }) => sum + weight,
+      0,
+    );
+  }
+  return plan;
 }
 
-/** Returns the problems with a fuel plan. Trip or reserve fuel more than the takeoff fuel gives one problem, and nothing else is checked. Otherwise, in order: each tank in the fill order the profile doesn't have, each tank a later group names again, ramp fuel more than every tank's usable fuel or else more than the fill order's tanks hold, and a loading whose usable fuel is less than the ramp fuel. A loading with fuel load problems isn't compared; findFuelProblems reports them. An empty list means the plan fits. */
+/** Returns the problems with a fuel plan. Trip or reserve fuel more than the takeoff fuel gives one problem, and nothing else is checked. Otherwise, in order: each tank in the fill order the profile doesn't have, each tank a later group names again, ramp fuel more than every tank's usable fuel or else more than the fill order's tanks hold, less the loading's ballast fuel in those tanks, and a loading whose usable fuel is less than the ramp fuel. A loading with fuel load problems isn't compared; findFuelProblems reports them. An empty list means the plan fits. */
 export function findFuelPlanProblems(
   profile: AircraftProfile,
   plan: FuelPlan,
@@ -163,8 +182,12 @@ export function findFuelPlanProblems(
     }
   });
 
-  const usableCapacity = sumUsableCapacity(profile.fuelTanks);
-  const fillOrderCapacity = sumUsableCapacity([...fillOrderTanks]);
+  const ballast =
+    loading === undefined
+      ? new Map<string, number>()
+      : findTankBallastFuel(loading);
+  const usableCapacity = sumUsableCapacity(profile.fuelTanks, ballast);
+  const fillOrderCapacity = sumUsableCapacity([...fillOrderTanks], ballast);
   if (rampFuel > usableCapacity) {
     problems.push({
       code: 'rampFuelOverUsableCapacity',
@@ -278,9 +301,13 @@ function sumUsableFuel(
   );
 }
 
-function sumUsableCapacity(tanks: readonly FuelTank[]): number {
+function sumUsableCapacity(
+  tanks: readonly FuelTank[],
+  ballast: ReadonlyMap<string, number> = new Map<string, number>(),
+): number {
   return tanks.reduce(
-    (sum, { capacity, unusableFuel }) => sum + capacity - unusableFuel,
+    (sum, { id, capacity, unusableFuel }) =>
+      sum + capacity - unusableFuel - (ballast.get(id) ?? 0),
     0,
   );
 }

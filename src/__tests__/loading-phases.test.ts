@@ -957,3 +957,91 @@ describe('lateral moments and CG', () => {
     expect(() => findLoadingAtFuelUsed(profile, fig84, 0)).toThrow(RangeError);
   });
 });
+
+// Ours: a variable-arm main tank (+20 to 100 lb, +30 to 200 lb, +40 for the
+// last 100 lb) and a fixed-arm aux tank at +60, with fuel kept as ballast in
+// both. Fuel comes out of both in proportion, 3 to 1.
+const ballastTanks: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1000,
+  basicEmptyArm: 50,
+  maxRampWeight: 2000,
+  maxTakeoffWeight: 2000,
+  maxLandingWeight: 2000,
+  stations: [],
+  fuelTanks: [
+    {
+      id: 'main',
+      capacity: 300,
+      unusableFuel: 0,
+      momentTable: [
+        { weight: 0, moment: 0 },
+        { weight: 100, moment: 2000 },
+        { weight: 200, moment: 5000 },
+        { weight: 300, moment: 9000 },
+      ],
+    },
+    { id: 'aux', arm: 60, capacity: 100, unusableFuel: 0 },
+  ],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [{ weight: 2000, arm: 30 }],
+      aftLimits: [{ weight: 2000, arm: 70 }],
+    },
+  ],
+};
+
+const withBallastFuel: Loading = {
+  installedEquipmentIds: [],
+  loads: [],
+  fuelLoads: [
+    { tankId: 'main', weight: 150, basis: 'usable' },
+    { tankId: 'aux', weight: 50, basis: 'usable' },
+  ],
+  startAndTaxiFuel: 10,
+  fuelBurned: 100,
+  ballastFuel: [
+    { tankId: 'main', weight: 80 },
+    { tankId: 'aux', weight: 20 },
+  ],
+};
+
+describe('findLoadingPhases with ballast fuel', () => {
+  it('counts ballast fuel at zero fuel and in every phase, never burned', () => {
+    // Zero fuel: 1,100 lb and 50,000 + 1,600 + 1,200 lb-in. The main tank's
+    // fuel sits on its 80 lb of ballast: at the ramp 230 lb reads 6,200 lb-in,
+    // 4,600 above the ballast's 1,600.
+    const phases = findLoadingPhases(ballastTanks, withBallastFuel);
+    expect(phases.zeroFuel).toEqual({ weight: 1100, moment: 52800, arm: 48 });
+    expect(phases.ramp.weight).toBe(1300);
+    expect(phases.ramp.moment).toBeCloseTo(60400, 9);
+    expect(phases.takeoff.weight).toBe(1290);
+    expect(phases.takeoff.moment).toBeCloseTo(59950, 9);
+    expect(phases.landing.weight).toBe(1190);
+    expect(phases.landing.moment).toBeCloseTo(55975, 9);
+  });
+
+  it('gives the same phases with no ballast fuel as without the list', () => {
+    const { ballastFuel: _ballastFuel, ...without } = withBallastFuel;
+    expect(
+      findLoadingPhases(ballastTanks, { ...without, ballastFuel: [] }),
+    ).toEqual(findLoadingPhases(ballastTanks, without));
+  });
+
+  it('finds the same at a fuel used as findLoadingPhases', () => {
+    expect(findLoadingAtFuelUsed(ballastTanks, withBallastFuel, 110)).toEqual(
+      findLoadingPhases(ballastTanks, withBallastFuel).landing,
+    );
+  });
+
+  it('throws for a ballast fuel problem', () => {
+    expect(() =>
+      findLoadingPhases(ballastTanks, {
+        ...withBallastFuel,
+        ballastFuel: [{ tankId: 'aux', weight: 60 }],
+      }),
+    ).toThrow(/Ballast fuel 0 in tank "aux": overCapacity/);
+  });
+});

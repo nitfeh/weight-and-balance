@@ -72,7 +72,7 @@ In this package, a `Load` is a person or an object at a station. `countPersons` 
 **Useful load** (GAMA, p. G‑5). "The difference between takeoff weight, or ramp weight if applicable, and basic empty weight."
 
 **Zero fuel weight** (p. G‑5). "The weight of an aircraft without fuel."
-In this package: `zeroFuel` from `findLoadingPhases`, basic operating weight plus every load. Unusable fuel is already in it, through empty weight.
+In this package: `zeroFuel` from `findLoadingPhases`, basic operating weight plus every load and any ballast fuel. Unusable fuel is already in it, through empty weight. Ballast fuel is counted as unusable fuel is, because it is never burned: its weight is on board at every point of the flight.
 
 **Ramp weight** (p. G‑4). "The zero fuel weight plus all of the usable fuel on board."
 In this package: `ramp` from `findLoadingPhases`. A fuel plan's `rampFuel` is the usable fuel on board at the ramp.
@@ -206,10 +206,15 @@ In this package, `findPercentMac` and `findArmFromPercentMac` convert an arm to 
 ## Ballast
 
 **Ballast** (p. G‑1). "A weight installed or carried in an aircraft to move the center of gravity to a location within its allowable limits."
+In this package, `findBallastWeight` gives the ballast that moves a CG to a fixed desired arm: the weight times the distance out of limits, divided by the distance from the ballast to the desired arm (FAA p. 7‑8). The searches below find the least ballast the engine's own checks pass instead, as limits that change with weight move when ballast is added.
 
 **Permanent ballast (fixed ballast)** (p. G‑2). "A weight permanently installed in an aircraft to bring its CG into allowable limits. Permanent ballast is part of the aircraft empty weight."
+In this package, `findPermanentBallast` gives, for ballast at an arm, the least and most weight that bring the empty-weight CG within the empty-weight CG range, the least that brings the empty weight within a category's envelopes, and the adverse loadings checked with it (FAA p. 7‑7). Its envelope result is `found` only when those adverse loadings are within the category's envelopes too. When one isn't, the result is `adverseLoadingOutside`: the empty weight is within the envelopes, but the ballast doesn't make every legal loading so.
 
 **Temporary ballast** (p. G‑2). "Weights that can be carried in a cargo compartment of an aircraft to move the location of CG for a specific flight condition. Temporary ballast must be removed when the aircraft is weighed."
+In this package, `findTemporaryBallast` gives the least object load at a seat, seat row or cargo station that brings a loading within a category's limits, for the flight (`withinFlightLimits`) or for every limit, warnings included (`withinAllLimits`).
+
+**Ballast fuel.** The glossary has no entry. In this package it is ballast (p. G‑1) carried as fuel: a loading's `ballastFuel`, fuel kept in a tank for the whole flight on top of its fuel load and never burned, which makes it, for the flight, like unusable fuel (GAMA, p. G‑5): "The fuel remaining after a test has been completed in accordance with governmental regulations." It counts in zero fuel weight, and a variable-arm tank's fuel load sits above it in the moment table. `findBallastFuel` gives the least ballast fuel, shared among tanks by usable capacity, that keeps the CG within a category's limits until no other usable fuel is left: at zero fuel, with the gear up as well as down, and along the CG path from takeoff. Where a tank's fuel is below its moment table's lowest row, the table gives no moment, so the path there is checked only where the tank reaches that row and where it is empty.
 
 ## Weighing
 

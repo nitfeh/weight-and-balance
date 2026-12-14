@@ -479,3 +479,96 @@ describe('findFuelPlanProblems', () => {
     ).toEqual([]);
   });
 });
+
+// Ours: a variable-arm main tank (+20 to 100 lb, +30 to 200 lb, +40 for the
+// last 100 lb) and a fixed-arm aux tank at +60, with fuel kept as ballast in
+// both. Fuel comes out of both in proportion, 3 to 1.
+const ballastTanks: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1000,
+  basicEmptyArm: 50,
+  maxRampWeight: 2000,
+  maxTakeoffWeight: 2000,
+  maxLandingWeight: 2000,
+  stations: [],
+  fuelTanks: [
+    {
+      id: 'main',
+      capacity: 300,
+      unusableFuel: 0,
+      momentTable: [
+        { weight: 0, moment: 0 },
+        { weight: 100, moment: 2000 },
+        { weight: 200, moment: 5000 },
+        { weight: 300, moment: 9000 },
+      ],
+    },
+    { id: 'aux', arm: 60, capacity: 100, unusableFuel: 0 },
+  ],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [{ weight: 2000, arm: 30 }],
+      aftLimits: [{ weight: 2000, arm: 70 }],
+    },
+  ],
+};
+
+const withBallastFuel: Loading = {
+  installedEquipmentIds: [],
+  loads: [],
+  fuelLoads: [
+    { tankId: 'main', weight: 150, basis: 'usable' },
+    { tankId: 'aux', weight: 50, basis: 'usable' },
+  ],
+  startAndTaxiFuel: 10,
+  fuelBurned: 100,
+  ballastFuel: [
+    { tankId: 'main', weight: 80 },
+    { tankId: 'aux', weight: 20 },
+  ],
+};
+
+describe('fuel plans with ballast fuel', () => {
+  it('gives the ballast fuel apart from the ramp fuel', () => {
+    expect(findLoadingFuelPlan(ballastTanks, withBallastFuel)).toEqual({
+      rampFuel: 200,
+      startAndTaxiFuel: 10,
+      takeoffFuel: 190,
+      tripFuel: 100,
+      reserveFuel: 90,
+      ballastFuel: 100,
+    });
+  });
+
+  it('throws for ballast fuel that cannot be in its tank', () => {
+    expect(() =>
+      findLoadingFuelPlan(ballastTanks, {
+        ...withBallastFuel,
+        ballastFuel: [{ tankId: 'centre', weight: 10 }],
+      }),
+    ).toThrow('Ballast fuel 0 in tank "centre": unknownTank');
+    expect(() =>
+      findLoadingFuelPlan(ballastTanks, {
+        ...withBallastFuel,
+        ballastFuel: [{ tankId: 'aux', weight: 60 }],
+      }),
+    ).toThrow('Ballast fuel 0 in tank "aux": overCapacity');
+  });
+
+  it("takes a loading's ballast fuel off the tanks' usable capacity", () => {
+    const plan = { startAndTaxiFuel: 10, takeoffFuel: 295, tripFuel: 100 };
+    expect(findFuelPlanProblems(ballastTanks, plan)).toEqual([]);
+    expect(
+      findFuelPlanProblems(ballastTanks, plan, { loading: withBallastFuel }),
+    ).toEqual([
+      {
+        code: 'rampFuelOverUsableCapacity',
+        rampFuel: 305,
+        usableCapacity: 300,
+      },
+      { code: 'loadingFuelBelowPlan', loadingFuel: 200, rampFuel: 305 },
+    ]);
+  });
+});

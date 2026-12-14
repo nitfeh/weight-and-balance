@@ -6,6 +6,7 @@ import {
 import {
   findFuelMoment,
   findRemainingFuel,
+  findTankBallastFuel,
   hasMomentTable,
   resolveUsableFuel,
 } from '@/fuel.js';
@@ -34,7 +35,7 @@ export interface StationBreakdown {
   lateralMoment?: number;
 }
 
-/** Usable fuel in one tank at one phase. `arm` is absent when the tank is empty and has a moment table. The lateral arm and moment are there on a profile with lateral data. */
+/** Usable fuel or ballast fuel in one tank at one phase. `arm` is absent when the fuel is none and the tank has a moment table. The lateral arm and moment are there on a profile with lateral data. */
 export interface TankFuel {
   weight: number;
   moment: number;
@@ -43,12 +44,13 @@ export interface TankFuel {
   lateralMoment?: number;
 }
 
-/** One tank's usable fuel at ramp, takeoff and landing. */
+/** One tank's usable fuel at ramp, takeoff and landing, and its ballast fuel when the loading lists some. In a tank with a moment table, the usable fuel's moment is the moment it adds on top of the ballast fuel. */
 export interface TankBreakdown {
   tankId: string;
   ramp: TankFuel;
   takeoff: TankFuel;
   landing: TankFuel;
+  ballastFuel?: TankFuel;
 }
 
 /** Each part of a loading's weight and moment, with the phase totals. `basicEmptyWeight` is the profile's, `equipmentChanges` are the optional equipment items installed or removed against it, and `emptyWeight` is the two together. */
@@ -61,7 +63,7 @@ export interface LoadingBreakdown {
   phases: LoadingPhases;
 }
 
-/** Returns the weight, arm and moment of each part of a loading, and on a profile with lateral data the lateral arm and moment: basic empty weight, each optional equipment item installed or removed against it, the empty weight they make, every station in profile order, and every tank's usable fuel at ramp, takeoff and landing, with the phase totals. Throws a RangeError for any problem findLoadingPhases throws for. */
+/** Returns the weight, arm and moment of each part of a loading, and on a profile with lateral data the lateral arm and moment: basic empty weight, each optional equipment item installed or removed against it, the empty weight they make, every station in profile order, and every tank's usable fuel at ramp, takeoff and landing and its ballast fuel, with the phase totals. Throws a RangeError for any problem findLoadingPhases throws for. */
 export function findLoadingBreakdown(
   profile: AircraftProfile,
   loading: Loading,
@@ -125,12 +127,35 @@ export function findLoadingBreakdown(
   const atTakeoff = findTankFuelAfter(startAndTaxiFuel);
   const atLanding = findTankFuelAfter(startAndTaxiFuel + fuelBurned);
 
-  const fuelTanks = profile.fuelTanks.map((tank): TankBreakdown => ({
-    tankId: tank.id,
-    ramp: toTankFuel(tank, atRamp.get(tank.id) ?? 0, isLateral),
-    takeoff: toTankFuel(tank, atTakeoff.get(tank.id) ?? 0, isLateral),
-    landing: toTankFuel(tank, atLanding.get(tank.id) ?? 0, isLateral),
-  }));
+  const ballast = findTankBallastFuel(loading);
+  const fuelTanks = profile.fuelTanks.map((tank): TankBreakdown => {
+    const ballastWeight = ballast.get(tank.id);
+    const breakdown: TankBreakdown = {
+      tankId: tank.id,
+      ramp: toTankFuel(
+        tank,
+        atRamp.get(tank.id) ?? 0,
+        isLateral,
+        ballastWeight,
+      ),
+      takeoff: toTankFuel(
+        tank,
+        atTakeoff.get(tank.id) ?? 0,
+        isLateral,
+        ballastWeight,
+      ),
+      landing: toTankFuel(
+        tank,
+        atLanding.get(tank.id) ?? 0,
+        isLateral,
+        ballastWeight,
+      ),
+    };
+    if (ballastWeight !== undefined) {
+      breakdown.ballastFuel = toTankFuel(tank, ballastWeight, isLateral);
+    }
+    return breakdown;
+  });
 
   return {
     basicEmptyWeight: {
@@ -154,8 +179,13 @@ function toTankFuel(
   tank: FuelTank,
   weight: number,
   isLateral: boolean,
+  ballastWeight = 0,
 ): TankFuel {
-  const moment = findFuelMoment(tank, weight);
+  const moment =
+    ballastWeight > 0 && hasMomentTable(tank)
+      ? findFuelMoment(tank, weight + ballastWeight) -
+        findFuelMoment(tank, ballastWeight)
+      : findFuelMoment(tank, weight);
   const lateralArm = tank.lateralArm ?? 0;
   const lateral = isLateral
     ? { lateralArm, lateralMoment: weight * lateralArm }

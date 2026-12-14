@@ -4,6 +4,7 @@ import {
   type MeanAerodynamicChord,
   findArmFromMomentIndex,
   findArmFromPercentMac,
+  findBallastWeight,
   findCgAfterWeightChange,
   findCgShift,
   findPercentMac,
@@ -285,6 +286,43 @@ describe('findCgAfterWeightChange', () => {
   ])('throws a RangeError for %s', (_, weight, arm, changed, armChanged) => {
     expect(() =>
       findCgAfterWeightChange(weight, arm, changed, armChanged),
+    ).toThrow(RangeError);
+  });
+});
+
+describe('findBallastWeight', () => {
+  it('finds p. 7-8’s 7.7 lb at station 228 for 1,876 lb at +32.2 to +33.0', () => {
+    // Fig. 7-13: 1,876 × 0.8 ÷ 195 = 7.6964. The page prints the first
+    // factor as 1.876; p. 10-7 has it as 1,876.
+    const ballast = findBallastWeight(1876, 32.2, 33, 228);
+
+    expect(ballast).toBeCloseTo(1500.8 / 195, 12);
+    expect(ballast.toFixed(1)).toBe('7.7');
+    expect(findCgAfterWeightChange(1876, 32.2, ballast, 228).arm).toBeCloseTo(
+      33,
+      12,
+    );
+  });
+
+  it('works forward as well as aft', () => {
+    // 1,000 lb at +50 to +45 with ballast at +20: 1,000 × 5 ÷ 25 = 200 lb.
+    expect(findBallastWeight(1000, 50, 45, 20)).toBe(200);
+  });
+
+  it('is zero when the CG is at the desired arm', () => {
+    expect(findBallastWeight(1876, 33, 33, 228)).toBe(0);
+  });
+
+  it.each([
+    ['ballast on the same side as the CG', 1876, 32.2, 33, 20],
+    ['ballast between the CG and the desired arm', 1876, 32.2, 33, 32.5],
+    ['ballast at the desired arm', 1876, 32.2, 33, 33],
+    ['no weight', 0, 32.2, 33, 228],
+    ['an arm of NaN', 1876, Number.NaN, 33, 228],
+    ['an infinite ballast arm', 1876, 32.2, 33, Number.POSITIVE_INFINITY],
+  ])('throws for %s', (_, weight, arm, desiredArm, ballastArm) => {
+    expect(() =>
+      findBallastWeight(weight, arm, desiredArm, ballastArm),
     ).toThrow(RangeError);
   });
 });
