@@ -60,7 +60,7 @@ export interface NoLimitPointAtMaxWeightProblem {
   highestWeight: number;
 }
 
-/** A CG limit line whose highest weight is above maximum ramp weight or, failing that, maximum takeoff weight, and above any maximum external-load gross weight. Always a warning. `phase` names which maximum, and `maxWeight` is its value. */
+/** A CG limit line whose highest weight is above maximum ramp weight or, failing that, maximum takeoff weight, and, on a profile with a cargo hook, above any maximum external-load gross weight. Always a warning. `phase` names which maximum, and `maxWeight` is its value. */
 export interface LimitPointAboveMaxWeightProblem {
   code: 'limitPointAboveMaxWeight';
   severity: ProfileProblemSeverity;
@@ -273,7 +273,7 @@ const categoriesWithoutFuel: ReadonlySet<AircraftCategory> = new Set([
   'lighterThanAir',
 ]);
 
-/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it and above any maximum external-load gross weight, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then on a profile with lateral data the stations, fuel tanks and optional equipment with no lateral arm, or without lateral data any lateral arm given, then repeated envelope categories, then lateral lines by weight with too few points, repeated lateral envelope categories, lateral envelopes whose category no CG envelope has, lateral envelopes whose maximum weight is below their category's CG envelope's, and lateral envelopes on a profile without lateral data, then combined limits naming an unknown station, then burn sequence steps naming an unknown tank and tanks the burn sequence leaves out, then fuel tanks whose moment table stops below usable capacity, then a maximum external-load gross weight with no cargo hook station, then empty station and fuel tank lists. Each check lists envelopes, lateral envelopes, stations and combined limits in profile order, the forward line before the aft line and the left before the right, the stations a limit names in the limit's order, burn sequence steps in order, and repeated values in order of first appearance. An empty list means none was found. */
+/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it and, on a profile with a cargo hook, above any maximum external-load gross weight, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then on a profile with lateral data the stations, fuel tanks and optional equipment with no lateral arm, or without lateral data any lateral arm given, then repeated envelope categories, then lateral lines by weight with too few points, repeated lateral envelope categories, lateral envelopes whose category no CG envelope has, lateral envelopes whose maximum weight is below their category's CG envelope's, and lateral envelopes on a profile without lateral data, then combined limits naming an unknown station, then burn sequence steps naming an unknown tank and tanks the burn sequence leaves out, then fuel tanks whose moment table stops below usable capacity, then a maximum external-load gross weight with no cargo hook station, then empty station and fuel tank lists. Each check lists envelopes, lateral envelopes, stations and combined limits in profile order, the forward line before the aft line and the left before the right, the stations a limit names in the limit's order, burn sequence steps in order, and repeated values in order of first appearance. An empty list means none was found. */
 export function findProfileProblems(
   profile: AircraftProfile,
 ): ProfileProblem[] {
@@ -401,7 +401,11 @@ function findPointsAboveMaxWeight(
   return lines.flatMap(([line, points]): LimitPointAboveMaxWeightProblem[] => {
     const highestWeight = Math.max(...points.map(({ weight }) => weight));
     const maxGrossWeight = profile.maxExternalLoadGrossWeight;
-    if (maxGrossWeight !== undefined && highestWeight <= maxGrossWeight) {
+    if (
+      maxGrossWeight !== undefined &&
+      hasCargoHook(profile) &&
+      highestWeight <= maxGrossWeight
+    ) {
       return [];
     }
     const base = {

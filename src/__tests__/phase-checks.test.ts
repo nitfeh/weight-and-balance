@@ -532,6 +532,6 @@ describe('checkLoadingPhases: external loads', () => {
     expect(zeroFuel.weightMargin).toBe(-150);
     expect(zeroFuel.envelopes[0]?.status).toBe('aboveEnvelope');
     expect(takeoff.lateralEnvelopes?.[0]?.status).toBe('aboveEnvelope');
-    expect(takeoff.externalLoad?.weight).toBe(0);
+    expect(takeoff).not.toHaveProperty('externalLoad');
   });
 });

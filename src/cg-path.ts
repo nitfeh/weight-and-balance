@@ -46,15 +46,13 @@ export function findCgPath(
   }));
 }
 
-/** Checks the CG path against each envelope, in profile order, giving every stretch of fuel used over which it is outside. Before takeoff, a weight above an envelope's maximum weight is checked against the CG limits at that maximum weight, as the ramp is, and all the way to landing when the loading has an external load on a profile with a maximum external-load gross weight. A point on a limit is within. Throws a RangeError as findCgPath does. */
+/** Checks the CG path against each envelope, in profile order, giving every stretch of fuel used over which it is outside. Before takeoff, a weight above an envelope's maximum weight is checked against the CG limits at that maximum weight, as the ramp is, and all the way to landing when the loading has an external load on a profile with a maximum external-load gross weight and the envelope's maximum weight is at or above both maximum takeoff and maximum landing weight; when maximum landing weight is lower, the path may show an envelope outside at landing that the landing check holds at its top. A point on a limit is within. Throws a RangeError as findCgPath does. */
 export function checkCgPath(
   profile: AircraftProfile,
   loading: Loading,
 ): CgPathCheck[] {
   const path = findCgPath(profile, loading);
   const [ramp] = path;
-  const isAtTopInFlight =
-    ramp !== undefined && isCheckedAtEnvelopeTop(profile, ramp);
 
   return profile.cgEnvelopes.map((envelope) => ({
     category: envelope.category,
@@ -62,7 +60,13 @@ export function checkCgPath(
       envelope,
       path,
       loading.startAndTaxiFuel,
-      isAtTopInFlight,
+      ramp !== undefined &&
+        isCheckedAtEnvelopeTop(
+          profile,
+          ramp,
+          findEnvelopeMaxWeight(envelope),
+          Math.max(profile.maxTakeoffWeight, profile.maxLandingWeight),
+        ),
     ),
   }));
 }

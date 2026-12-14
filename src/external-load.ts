@@ -32,13 +32,16 @@ export function findWeightOnLandingGear(
     : phase.weight - (phase.externalLoadWeight ?? 0);
 }
 
-/** Whether a phase above an envelope's top is checked against the limits there: when the profile has a maximum external-load gross weight and the phase carries an external load. */
+/** Whether a phase above an envelope's top is checked against the limits there for its external load: when the profile has a maximum external-load gross weight, the phase carries an external load, and the envelope's top is at or above the phase's maximum weight, the limit on the landing gear. */
 export function isCheckedAtEnvelopeTop(
   profile: AircraftProfile,
   phase: LoadingPhase,
+  envelopeMaxWeight: number,
+  phaseMaxWeight: number,
 ): boolean {
   return (
     profile.maxExternalLoadGrossWeight !== undefined &&
-    (phase.externalLoadWeight ?? 0) > 0
+    (phase.externalLoadWeight ?? 0) > 0 &&
+    envelopeMaxWeight >= phaseMaxWeight
   );
 }

@@ -493,7 +493,25 @@ describe('findProfileProblems: limit point above maximum weight', () => {
   });
 
   it('leaves lines up to the maximum external-load gross weight alone', () => {
-    // Ours: the SR20 lines with a 3,000 lb rotorcraft-load-style maximum.
+    // Ours: the SR20 lines with a 3,000 lb rotorcraft-load-style maximum and
+    // a cargo hook.
+    const profile: AircraftProfile = {
+      ...withEnvelopes([sr20]),
+      basicEmptyWeight: 2110,
+      maxRampWeight: 2900,
+      maxTakeoffWeight: 2900,
+      maxExternalLoadGrossWeight: 3000,
+      stations: [{ type: 'cargoHook', id: 'hook', arm: 40, maxWeight: 1800 }],
+    };
+    expect(
+      findProfileProblems(profile).filter(
+        ({ code }) => code === 'limitPointAboveMaxWeight',
+      ),
+    ).toEqual([]);
+  });
+
+  it('warns for lines up to the maximum external-load gross weight without a cargo hook', () => {
+    // Ours: as above with no hook, so no loading reaches the lines' top.
     const profile: AircraftProfile = {
       ...withEnvelopes([sr20]),
       basicEmptyWeight: 2110,
@@ -503,9 +521,27 @@ describe('findProfileProblems: limit point above maximum weight', () => {
     };
     expect(
       findProfileProblems(profile).filter(
-        ({ code }) => code === 'limitPointAboveMaxWeight',
+        ({ code }) =>
+          code === 'limitPointAboveMaxWeight' ||
+          code === 'externalLoadGrossWeightWithoutHook',
       ),
-    ).toEqual([]);
+    ).toEqual([
+      {
+        ...aboveMaxWeight,
+        line: 'forward',
+        phase: 'ramp',
+        maxWeight: 2900,
+        highestWeight: 3000,
+      },
+      {
+        ...aboveMaxWeight,
+        line: 'aft',
+        phase: 'ramp',
+        maxWeight: 2900,
+        highestWeight: 3000,
+      },
+      { code: 'externalLoadGrossWeightWithoutHook', severity: 'warning' },
+    ]);
   });
 
   it('warns for lines above the maximum external-load gross weight', () => {

@@ -6,7 +6,9 @@ import {
   type Loading,
   type LoadingPhase,
   type Violation,
+  checkCgPath,
   checkLoadingPhases,
+  findCategoryBalances,
   findCautions,
   findExternalLoadWeight,
   findLoadingPhases,
@@ -189,17 +191,31 @@ describe('findWeightOnLandingGear', () => {
 });
 
 describe('isCheckedAtEnvelopeTop', () => {
-  it('is true for a phase with an external load and a maximum external-load gross weight', () => {
-    expect(isCheckedAtEnvelopeTop(md500, phaseAt(2878, 600))).toBe(true);
+  it('is true for a phase with an external load and an envelope top at or above its maximum', () => {
+    const phase = phaseAt(2878, 600);
+    expect(isCheckedAtEnvelopeTop(md500, phase, 2550, 2550)).toBe(true);
+    expect(isCheckedAtEnvelopeTop(md500, phase, 3000, 2550)).toBe(true);
+  });
+
+  it('is false for an envelope top below the phase maximum', () => {
+    expect(isCheckedAtEnvelopeTop(md500, phaseAt(2309, 1), 2200, 2550)).toBe(
+      false,
+    );
   });
 
   it('is false with no external load', () => {
-    expect(isCheckedAtEnvelopeTop(md500, phaseAt(2600, 0))).toBe(false);
-    expect(isCheckedAtEnvelopeTop(md500, phaseAt(2600))).toBe(false);
+    expect(isCheckedAtEnvelopeTop(md500, phaseAt(2600, 0), 2550, 2550)).toBe(
+      false,
+    );
+    expect(isCheckedAtEnvelopeTop(md500, phaseAt(2600), 2550, 2550)).toBe(
+      false,
+    );
   });
 
   it('is false without a maximum external-load gross weight', () => {
-    expect(isCheckedAtEnvelopeTop(md500Swing, phaseAt(2578, 300))).toBe(false);
+    expect(
+      isCheckedAtEnvelopeTop(md500Swing, phaseAt(2578, 300), 2550, 2550),
+    ).toBe(false);
   });
 });
 
@@ -376,5 +392,230 @@ describe('MD 500 cargo hook loadings', () => {
         margin: 22,
       })),
     );
+  });
+});
+
+describe('an envelope below the limit on the landing gear, with an external load', () => {
+  // Ours: a utility category to 2,200 lb under the RFM's normal one, 100 to
+  // 103 in, with a lateral envelope in one band of +/-2.5 in.
+  const withUtility: AircraftProfile = {
+    ...md500,
+    cgEnvelopes: [
+      ...md500.cgEnvelopes,
+      {
+        category: 'utility',
+        forwardLimits: [{ weight: 2200, arm: 100 }],
+        aftLimits: [{ weight: 2200, arm: 103 }],
+      },
+    ],
+    lateralEnvelopes: [
+      ...(md500.lateralEnvelopes ?? []),
+      {
+        category: 'utility',
+        bands: [
+          {
+            maxWeight: 2200,
+            leftLimits: [{ arm: 104, lateralArm: -2.5 }],
+            rightLimits: [{ arm: 104, lateralArm: 2.5 }],
+          },
+        ],
+      },
+    ],
+  };
+  const aboveUtility = (actual: number) =>
+    (['takeoff', 'landing'] as const).flatMap((phase) => [
+      {
+        code: 'aboveEnvelope',
+        severity: 'error',
+        phase,
+        category: 'utility',
+        limit: 2200,
+        actual,
+        excess: actual - 2200,
+      },
+      {
+        code: 'aboveLateralEnvelope',
+        severity: 'error',
+        phase,
+        category: 'utility',
+        limit: 2200,
+        actual,
+        excess: actual - 2200,
+      },
+    ]);
+
+  it('finds the weight above that envelope with 1 lb on the hook as with none', () => {
+    // 430 lb of cargo: 2,308 lb on the gear.
+    expect(
+      checkLoading(withUtility, loadingWithHook(0, 430)).violations,
+    ).toEqual(aboveUtility(2308));
+    expect(
+      checkLoading(withUtility, loadingWithHook(1, 430)).violations,
+    ).toEqual(aboveUtility(2309));
+  });
+
+  it('puts that category out of balance', () => {
+    const loading = loadingWithHook(1, 430);
+    const phases = findLoadingPhases(withUtility, loading);
+
+    expect(findCategoryBalances(withUtility, phases, loading.loads)).toEqual([
+      { category: 'normal', isInBalance: true },
+      { category: 'utility', isInBalance: false },
+    ]);
+  });
+
+  it('gives that envelope a weight margin in flight and none at the ramp', () => {
+    const { ramp, takeoff } = checkLoading(
+      withUtility,
+      loadingWithHook(1, 430),
+    ).checks;
+
+    const [normal, utility] = takeoff.envelopes;
+    expect(normal).not.toHaveProperty('weightMargin');
+    expect(utility).toMatchObject({
+      status: 'aboveEnvelope',
+      weightMargin: -109,
+    });
+    const [normalLateral, utilityLateral] = takeoff.lateralEnvelopes ?? [];
+    expect(normalLateral).not.toHaveProperty('weightMargin');
+    expect(utilityLateral).toMatchObject({
+      status: 'aboveEnvelope',
+      weightMargin: -109,
+    });
+
+    expect(ramp.envelopes[1]).toMatchObject({
+      category: 'utility',
+      status: 'within',
+    });
+    expect(ramp.envelopes[1]).not.toHaveProperty('weightMargin');
+    expect(ramp.lateralEnvelopes?.[1]).not.toHaveProperty('weightMargin');
+  });
+
+  it('gives a caution near that envelope top', () => {
+    // 311 lb of cargo: 2,189 lb on the gear, 2,190 lb in all.
+    const loading = loadingWithHook(1, 311);
+    const phases = findLoadingPhases(withUtility, loading);
+
+    expect(
+      findCautions(withUtility, phases, loading.loads, { phaseWeight: 20 }),
+    ).toEqual(
+      (['takeoff', 'landing'] as const).map((phase) => ({
+        code: 'nearEnvelopeTop',
+        phase,
+        category: 'utility',
+        limit: 2200,
+        actual: 2190,
+        margin: 10,
+      })),
+    );
+  });
+
+  it('checks the gear-up CG at the whole weight, not at that envelope top', () => {
+    // Ours: 4,618 lb-in moves the CG 2 in aft at 2,309 lb, to about 103.3 in,
+    // aft of the utility limit at its top and within the normal one.
+    const geared: AircraftProfile = {
+      ...withUtility,
+      gearRetractionMomentChange: 4618,
+    };
+    expect(checkLoading(geared, loadingWithHook(1, 430)).violations).toEqual(
+      aboveUtility(2309),
+    );
+  });
+
+  it('finds the CG path above that envelope in flight, and at its top while taxiing', () => {
+    // 10 lb to start and taxi, 140 lb burned: 2,309 lb at the ramp, 2,299 lb
+    // at takeoff, 2,200 lb at 109 lb used.
+    const [normal, utility] = checkCgPath(withUtility, {
+      ...loadingWithHook(1, 430),
+      startAndTaxiFuel: 10,
+      fuelBurned: 140,
+    });
+
+    expect(normal?.stretchesOutside).toEqual([]);
+    expect(utility?.stretchesOutside).toEqual([
+      { status: 'aboveEnvelope', fromFuelUsed: 10, toFuelUsed: 109 },
+    ]);
+  });
+});
+
+describe('the maximum external-load gross weight with nothing on the hook', () => {
+  it('is not checked at takeoff and landing', () => {
+    // Ours: a 2,400 lb gross maximum, below the 2,550 lb takeoff maximum. 630
+    // lb of cargo: 2,508 lb, within the basic limits.
+    const lowGross: AircraftProfile = {
+      ...md500,
+      maxExternalLoadGrossWeight: 2400,
+    };
+    const loading = loadingWithHook(0, 630);
+    const { phases, checks, violations } = checkLoading(lowGross, loading);
+
+    expect(phases.takeoff.weight).toBe(2508);
+    expect(checks.takeoff).not.toHaveProperty('externalLoad');
+    expect(checks.landing).not.toHaveProperty('externalLoad');
+    expect(violations).toEqual([]);
+    expect(findCategoryBalances(lowGross, violations)).toEqual([
+      { category: 'normal', isInBalance: true },
+    ]);
+  });
+
+  it('gives no caution near it', () => {
+    // 672 lb of cargo: 2,550 lb, 450 lb under the gross maximum.
+    const loading = loadingWithHook(0, 672);
+    const phases = findLoadingPhases(md500, loading);
+
+    expect(
+      findCautions(md500, phases, loading.loads, { phaseWeight: 500 }).map(
+        ({ code }) => code,
+      ),
+    ).not.toContain('nearMaxExternalLoadGrossWeight');
+  });
+});
+
+describe('the CG path with takeoff and landing maximums that differ', () => {
+  // Ours: a utility envelope to 2,450 lb, 100 to 103 in, between the two
+  // maximums. 430 lb of cargo and 300 lb on the hook: 2,608 lb, 2,308 lb on
+  // the gear; 150 lb burned leaves 2,458 lb, above 2,450 lb to landing.
+  const withUtility = (
+    maxTakeoffWeight: number,
+    maxLandingWeight: number,
+  ): AircraftProfile => ({
+    ...md500,
+    maxTakeoffWeight,
+    maxLandingWeight,
+    cgEnvelopes: [
+      ...md500.cgEnvelopes,
+      {
+        category: 'utility',
+        forwardLimits: [{ weight: 2450, arm: 100 }],
+        aftLimits: [{ weight: 2450, arm: 103 }],
+      },
+    ],
+  });
+  const loading: Loading = { ...loadingWithHook(300, 430), fuelBurned: 150 };
+  const utilityStatus = (profile: AircraftProfile) => {
+    const { takeoff, landing } = checkLoadingPhases(
+      profile,
+      findLoadingPhases(profile, loading),
+    );
+    return [takeoff.envelopes[1]?.status, landing.envelopes[1]?.status];
+  };
+  const utilityPath = (profile: AircraftProfile) =>
+    checkCgPath(profile, loading)[1]?.stretchesOutside;
+  const aboveAllFlight = [
+    { status: 'aboveEnvelope', fromFuelUsed: 0, toFuelUsed: 150 },
+  ];
+
+  it('finds the path above an envelope the landing check finds above, with maximum landing weight higher', () => {
+    const profile = withUtility(2400, 2550);
+
+    expect(utilityStatus(profile)).toEqual(['within', 'aboveEnvelope']);
+    expect(utilityPath(profile)).toEqual(aboveAllFlight);
+  });
+
+  it('finds the path above an envelope only the takeoff check finds above, with maximum landing weight lower', () => {
+    const profile = withUtility(2550, 2400);
+
+    expect(utilityStatus(profile)).toEqual(['aboveEnvelope', 'within']);
+    expect(utilityPath(profile)).toEqual(aboveAllFlight);
   });
 });

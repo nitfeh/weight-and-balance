@@ -224,10 +224,13 @@ describe('checkCgPath', () => {
   });
 
   // 50 lb on a hook keeps takeoff above the 1,870 lb top until 60 lb used.
-  // With a maximum external-load gross weight the top's limits hold in flight.
+  // With a maximum external-load gross weight and the top at maximum takeoff
+  // and landing weight, the top's limits hold in flight.
   it("checks a path with an external load at the top's limits", () => {
     const withHook: AircraftProfile = {
       ...withEnvelopes(constantEnvelope('normal', 35, 50, 1870)),
+      maxTakeoffWeight: 1870,
+      maxLandingWeight: 1870,
       maxExternalLoadGrossWeight: 2500,
       stations: [
         ...twoTanks.stations,
@@ -247,6 +250,35 @@ describe('checkCgPath', () => {
       { category: 'normal', stretchesOutside: [] },
     ]);
     expect(checkCgPath(withoutRelief, hookLoading)).toEqual([
+      {
+        category: 'normal',
+        stretchesOutside: [
+          { status: 'aboveEnvelope', fromFuelUsed: 6, toFuelUsed: 60 },
+        ],
+      },
+    ]);
+  });
+
+  it('checks a path with an external load at its whole weight against a top below maximum takeoff weight', () => {
+    // As above with the 2,000 lb takeoff maximum: the 1,870 lb top is a
+    // lower limit of its own, held at its top in taxi only.
+    const withHook: AircraftProfile = {
+      ...withEnvelopes(constantEnvelope('normal', 35, 50, 1870)),
+      maxExternalLoadGrossWeight: 2500,
+      stations: [
+        ...twoTanks.stations,
+        { type: 'cargoHook', id: 'hook', arm: 40, maxWeight: 500 },
+      ],
+    };
+    const hookLoading: Loading = {
+      ...auxFirst,
+      loads: [
+        ...auxFirst.loads,
+        { stationId: 'hook', kind: 'object', weight: 50 },
+      ],
+    };
+
+    expect(checkCgPath(withHook, hookLoading)).toEqual([
       {
         category: 'normal',
         stretchesOutside: [

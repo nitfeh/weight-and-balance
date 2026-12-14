@@ -96,7 +96,7 @@ const phaseNames: readonly LoadingPhaseName[] = [
   'landing',
 ];
 
-/** Returns every limit that holds with a margin no greater than its threshold, in the order findViolations uses: for each phase in flight order, its maximum weight, at takeoff and landing the maximum external-load gross weight, and then each envelope's maximum weight, forward limit and aft limit in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each lateral envelope's left and right limits in profile order, and at takeoff and landing with the gear retracted, those of each lateral envelope in weight bands again; then each station and each combined limit in profile order. A loading on a limit has a margin of zero. A broken limit is a violation, not a caution. The ramp has no caution for an envelope's maximum weight, and a ramp weight above an envelope's or a lateral envelope's top is checked against the limits there; so is any phase with an external load on a profile with a maximum external-load gross weight, gear up too. A lateral envelope's top has no caution. Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes and a lateral threshold is given. */
+/** Returns every limit that holds with a margin no greater than its threshold, in the order findViolations uses: for each phase in flight order, its maximum weight, at takeoff and landing the maximum external-load gross weight, and then each envelope's maximum weight, forward limit and aft limit in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each lateral envelope's left and right limits in profile order, and at takeoff and landing with the gear retracted, those of each lateral envelope in weight bands again; then each station and each combined limit in profile order. A loading on a limit has a margin of zero. A broken limit is a violation, not a caution. The ramp has no caution for an envelope's maximum weight, and a ramp weight above an envelope's or a lateral envelope's top is checked against the limits there; so is any phase with an external load on a profile with a maximum external-load gross weight, gear up too, when that top is at or above the phase's maximum weight. A lateral envelope's top has no caution. Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes and a lateral threshold is given. */
 export function findCautions(
   profile: AircraftProfile,
   phases: LoadingPhases,
@@ -119,8 +119,14 @@ export function findCautions(
   for (const phase of phaseNames) {
     const { weight, arm } = phases[phase];
     const check = phaseChecks[phase];
-    const isAtTop =
-      phase === 'ramp' || isCheckedAtEnvelopeTop(profile, phases[phase]);
+    const isAtTop = (envelopeMaxWeight: number) =>
+      phase === 'ramp' ||
+      isCheckedAtEnvelopeTop(
+        profile,
+        phases[phase],
+        envelopeMaxWeight,
+        check.maxWeight,
+      );
 
     if (
       isNear(check.weightMargin, phaseWeight) &&
@@ -169,7 +175,9 @@ export function findCautions(
         });
       }
 
-      const checkedWeight = isAtTop ? Math.min(weight, maxWeight) : weight;
+      const checkedWeight = isAtTop(maxWeight)
+        ? Math.min(weight, maxWeight)
+        : weight;
       cautions.push(
         ...findCgLimitCautions(envelope, phase, checkedWeight, arm, cgArm),
       );
@@ -184,7 +192,7 @@ export function findCautions(
         for (const caution of findCgLimitCautions(
           envelope,
           phase,
-          isAtTop
+          isAtTop(findEnvelopeMaxWeight(envelope))
             ? Math.min(gearUp.weight, findEnvelopeMaxWeight(envelope))
             : gearUp.weight,
           gearUp.arm,
@@ -200,8 +208,9 @@ export function findCautions(
       const lateralArm = assertLateralArm(phases[phase].lateralArm);
 
       for (const envelope of lateralEnvelopes) {
-        const checkedWeight = isAtTop
-          ? Math.min(weight, findLateralEnvelopeMaxWeight(envelope))
+        const maxWeight = findLateralEnvelopeMaxWeight(envelope);
+        const checkedWeight = isAtTop(maxWeight)
+          ? Math.min(weight, maxWeight)
           : weight;
         cautions.push(
           ...findLateralLimitCautions(
@@ -228,7 +237,7 @@ export function findCautions(
           for (const caution of findLateralLimitCautions(
             envelope,
             phase,
-            isAtTop
+            isAtTop(findLateralEnvelopeMaxWeight(envelope))
               ? Math.min(gearUp.weight, findLateralEnvelopeMaxWeight(envelope))
               : gearUp.weight,
             gearUp.arm,

@@ -104,7 +104,7 @@ const phaseNames: readonly LoadingPhaseName[] = [
   'landing',
 ];
 
-/** Returns every broken limit: for each phase in flight order, its maximum weight, at takeoff and landing the maximum external-load gross weight, and then each envelope in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each lateral envelope in profile order, and at takeoff and landing with the gear retracted, each lateral envelope in weight bands again; then each station and each combined limit in profile order. A phase's weight is not checked at zero fuel when the profile has no maximum zero-fuel weight. A ramp weight above an envelope's or a lateral envelope's top is checked against the limits at that top, and so is any phase's weight, gear up too, with an external load on a profile with a maximum external-load gross weight. An empty list means every limit holds. Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes. */
+/** Returns every broken limit: for each phase in flight order, its maximum weight, at takeoff and landing the maximum external-load gross weight, and then each envelope in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each lateral envelope in profile order, and at takeoff and landing with the gear retracted, each lateral envelope in weight bands again; then each station and each combined limit in profile order. A phase's weight is not checked at zero fuel when the profile has no maximum zero-fuel weight. A ramp weight above an envelope's or a lateral envelope's top is checked against the limits at that top, and so is any phase's weight, gear up too, with an external load on a profile with a maximum external-load gross weight when that top is at or above the phase's maximum weight. An empty list means every limit holds. Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes. */
 export function findViolations(
   profile: AircraftProfile,
   phases: LoadingPhases,
@@ -120,8 +120,14 @@ export function findViolations(
   for (const phase of phaseNames) {
     const { weight, arm } = phases[phase];
     const check = phaseChecks[phase];
-    const isAtTop =
-      phase === 'ramp' || isCheckedAtEnvelopeTop(profile, phases[phase]);
+    const isAtTop = (envelopeMaxWeight: number) =>
+      phase === 'ramp' ||
+      isCheckedAtEnvelopeTop(
+        profile,
+        phases[phase],
+        envelopeMaxWeight,
+        check.maxWeight,
+      );
 
     if (
       !check.isWithinMaxWeight &&
@@ -176,7 +182,9 @@ export function findViolations(
         return;
       }
 
-      const checkedWeight = isAtTop ? Math.min(weight, maxWeight) : weight;
+      const checkedWeight = isAtTop(maxWeight)
+        ? Math.min(weight, maxWeight)
+        : weight;
       const violation = findCgLimitViolation(
         envelope,
         phase,
@@ -199,7 +207,7 @@ export function findViolations(
           envelope,
           phase,
           severity,
-          isAtTop
+          isAtTop(findEnvelopeMaxWeight(envelope))
             ? Math.min(gearUp.weight, findEnvelopeMaxWeight(envelope))
             : gearUp.weight,
           gearUp.arm,
@@ -216,7 +224,7 @@ export function findViolations(
 
       for (const envelope of lateralEnvelopes) {
         const maxWeight = findLateralEnvelopeMaxWeight(envelope);
-        if (!isAtTop && weight > maxWeight) {
+        if (!isAtTop(maxWeight) && weight > maxWeight) {
           violations.push({
             code: 'aboveLateralEnvelope',
             severity,
@@ -229,7 +237,9 @@ export function findViolations(
           continue;
         }
 
-        const checkedWeight = isAtTop ? Math.min(weight, maxWeight) : weight;
+        const checkedWeight = isAtTop(maxWeight)
+          ? Math.min(weight, maxWeight)
+          : weight;
         const violation = findLateralLimitViolation(
           envelope,
           phase,
@@ -257,7 +267,7 @@ export function findViolations(
             envelope,
             phase,
             severity,
-            isAtTop
+            isAtTop(findLateralEnvelopeMaxWeight(envelope))
               ? Math.min(gearUp.weight, findLateralEnvelopeMaxWeight(envelope))
               : gearUp.weight,
             gearUp.arm,
