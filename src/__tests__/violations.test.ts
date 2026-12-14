@@ -1038,3 +1038,198 @@ describe('findViolations: external loads', () => {
     });
   });
 });
+
+describe('findViolations: aerodromes and destination alternates', () => {
+  // Ours: one envelope from +40 to +43.2 between 1,500 and 2,600 lb, the
+  // maximum weight at every phase, and 100 lb of nose baggage at +20. Phases
+  // as a 2,300 lb ramp that lands at 2,210 lb, then at an alternate 50 lb of
+  // fuel on at +20, and another 15 lb.
+  const profile: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1800,
+    basicEmptyArm: 43,
+    maxRampWeight: 2600,
+    maxTakeoffWeight: 2600,
+    maxLandingWeight: 2600,
+    stations: [{ type: 'cargo', id: 'noseBaggage', arm: 20, maxWeight: 100 }],
+    fuelTanks: [],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1500, arm: 40 },
+          { weight: 2600, arm: 40 },
+        ],
+        aftLimits: [
+          { weight: 1500, arm: 43.2 },
+          { weight: 2600, arm: 43.2 },
+        ],
+      },
+    ],
+  };
+  const at = (weight: number, moment: number): LoadingPhase => ({
+    weight,
+    moment,
+    arm: moment / weight,
+  });
+  const phases: LoadingPhases = {
+    zeroFuel: at(2000, 84800),
+    ramp: at(2300, 96800),
+    takeoff: at(2290, 96600),
+    landing: at(2210, 95000),
+    alternateLandings: [at(2160, 94000), at(2195, 94700)],
+  };
+
+  it("reports each aerodrome's maximum weight and each alternate's CG, marked with the alternate", () => {
+    expect(
+      findViolations(
+        profile,
+        {
+          ...phases,
+          aerodromeMaxWeights: {
+            takeoff: 2280,
+            landing: 2200,
+            alternateLandings: [undefined, 2150],
+          },
+        },
+        [],
+      ),
+    ).toEqual([
+      {
+        code: 'overAerodromeMaxWeight',
+        severity: 'error',
+        phase: 'takeoff',
+        limit: 2280,
+        actual: 2290,
+        excess: 10,
+      },
+      {
+        code: 'overAerodromeMaxWeight',
+        severity: 'error',
+        phase: 'landing',
+        limit: 2200,
+        actual: 2210,
+        excess: 10,
+      },
+      {
+        code: 'aftOfLimit',
+        severity: 'error',
+        phase: 'landing',
+        alternateIndex: 0,
+        category: 'normal',
+        limit: 43.2,
+        actual: 94000 / 2160,
+        excess: 94000 / 2160 - 43.2,
+      },
+      {
+        code: 'overAerodromeMaxWeight',
+        severity: 'error',
+        phase: 'landing',
+        alternateIndex: 1,
+        limit: 2150,
+        actual: 2195,
+        excess: 45,
+      },
+    ]);
+  });
+
+  it('reports the alternates after the phases and before the stations', () => {
+    const codes = findViolations(profile, phases, [
+      { stationId: 'noseBaggage', kind: 'object', weight: 150 },
+    ]).map(({ code }) => code);
+    expect(codes).toEqual(['aftOfLimit', 'overStationMaxWeight']);
+  });
+
+  it("checks an alternate's CG with the landing gear retracted", () => {
+    // 94,700 + 200 lb-in at 2,195 lb is +43.2346, aft of +43.2; the
+    // destination's landing, 95,200 lb-in at 2,210 lb, is +43.0769.
+    const violations = findViolations(
+      { ...profile, gearRetractionMomentChange: 200 },
+      { ...phases, alternateLandings: [at(2195, 94700)] },
+      [],
+    );
+    expect(violations).toEqual([
+      {
+        code: 'aftOfLimit',
+        severity: 'error',
+        phase: 'landing',
+        alternateIndex: 0,
+        category: 'normal',
+        limit: 43.2,
+        actual: 94900 / 2195,
+        excess: 94900 / 2195 - 43.2,
+        isGearUp: true,
+      },
+    ]);
+  });
+
+  it("leaves an alternate above an envelope's top to the destination's landing", () => {
+    const heavy = { ...profile, maxLandingWeight: 2700 };
+    const violations = findViolations(
+      heavy,
+      {
+        ...phases,
+        landing: at(2650, 2650 * 42),
+        alternateLandings: [at(2620, 2620 * 42)],
+      },
+      [],
+    );
+    expect(violations.map(({ code }) => code)).toEqual(['aboveEnvelope']);
+    expect(violations[0]).not.toHaveProperty('alternateIndex');
+  });
+
+  it("reports an alternate's lateral CG outside", () => {
+    expect(
+      findViolations(
+        md500,
+        {
+          ...everyPhaseAt(2300, 104, 0),
+          alternateLandings: [lateralPhase(2300, 104, 3.5)],
+        },
+        [],
+      ),
+    ).toEqual([
+      {
+        code: 'rightOfLimit',
+        severity: 'error',
+        phase: 'landing',
+        alternateIndex: 0,
+        category: 'normal',
+        limit: 3,
+        actual: 3.5,
+        excess: 0.5,
+      },
+    ]);
+  });
+
+  it("reports the whole weight with an external load over an alternate's maximum weight", () => {
+    // 2,700 lb in all with 300 lb on the hook: 2,400 lb on the landing gear.
+    const hooked = { ...lateralPhase(2700, 104.5, 0), externalLoadWeight: 300 };
+    const violations = findViolations(
+      { ...md500, maxExternalLoadGrossWeight: 3000 },
+      {
+        zeroFuel: hooked,
+        ramp: hooked,
+        takeoff: hooked,
+        landing: hooked,
+        alternateLandings: [hooked],
+        aerodromeMaxWeights: { alternateLandings: [2650] },
+      },
+      [],
+    );
+    expect(
+      violations.filter(({ code }) => code === 'overAerodromeMaxWeight'),
+    ).toEqual([
+      {
+        code: 'overAerodromeMaxWeight',
+        severity: 'error',
+        phase: 'landing',
+        alternateIndex: 0,
+        limit: 2650,
+        actual: 2700,
+        excess: 50,
+      },
+    ]);
+  });
+});

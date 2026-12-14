@@ -89,6 +89,16 @@ describe('findGearUpPhases', () => {
     });
   });
 
+  it("retracts the gear at each destination alternate's landing", () => {
+    // Ours: an alternate 100 lb of fuel past the landing, at 48.0 in.
+    expect(
+      findGearUpPhases(r182, {
+        ...fig65,
+        alternateLandings: [phase(2700, 119700)],
+      }).alternateLandings,
+    ).toEqual([phase(2700, 122752)]);
+  });
+
   it('throws when the profile has no gear retraction moment change', () => {
     const { gearRetractionMomentChange: _change, ...profile } = r182;
 

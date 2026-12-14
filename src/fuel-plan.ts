@@ -6,6 +6,7 @@ import {
   resolveUsableFuel,
 } from '@/fuel.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
+import type { Alternate } from '@/schemas/alternate.js';
 import type { FuelFillOrder } from '@/schemas/fuel-fill-order.js';
 import type { FuelLoad } from '@/schemas/fuel-load.js';
 import type { FuelPlan } from '@/schemas/fuel-plan.js';
@@ -78,10 +79,19 @@ export interface LoadingFuelBelowPlanProblem {
   rampFuel: number;
 }
 
+/** A destination alternate whose alternate fuel is more than the plan's reserve fuel, the fuel its loading has left at landing. */
+export interface AlternateFuelOverReserveFuelProblem {
+  code: 'alternateFuelOverReserveFuel';
+  alternateIndex: number;
+  alternateFuel: number;
+  reserveFuel: number;
+}
+
 /** A fuel plan that can't be flown or loaded. */
 export type FuelPlanProblem =
   | TripFuelOverTakeoffFuelProblem
   | ReserveFuelOverTakeoffFuelProblem
+  | AlternateFuelOverReserveFuelProblem
   | FillOrderUnknownTankProblem
   | FillOrderTankListedTwiceProblem
   | RampFuelOverUsableCapacityProblem
@@ -151,18 +161,26 @@ export function findLoadingFuelPlan(
   return plan;
 }
 
-/** Returns the problems with a fuel plan. Trip or reserve fuel more than the takeoff fuel gives one problem, and nothing else is checked. Otherwise, in order: each tank in the fill order the profile doesn't have, each tank a later group names again, ramp fuel more than every tank's usable fuel or else more than the fill order's tanks hold, less the loading's ballast fuel in those tanks, and a loading whose usable fuel is less than the ramp fuel. A loading with fuel load problems isn't compared; findFuelProblems reports them. An empty list means the plan fits. */
+/** Returns the problems with a fuel plan. Trip or reserve fuel more than the takeoff fuel gives one problem, and nothing else is checked. Otherwise, in order: each tank in the fill order the profile doesn't have, each tank a later group names again, ramp fuel more than every tank's usable fuel or else more than the fill order's tanks hold, less the loading's ballast fuel in those tanks, and a loading whose usable fuel is less than the ramp fuel. A loading with fuel load problems isn't compared; findFuelProblems reports them. Last, when the plan and fill order alone have no problem, whatever the loading's, each destination alternate in `alternates` whose alternate fuel is more than the reserve fuel: more than the fuel left at landing in the loading findLoadingFuel gives with the fill order, as findFuelUsedProblems finds it there. The alternates are those given in `alternates`, never a loading's. An empty list means the plan fits. */
 export function findFuelPlanProblems(
   profile: AircraftProfile,
   plan: FuelPlan,
-  { fillOrder, loading }: { fillOrder?: FuelFillOrder; loading?: Loading } = {},
+  {
+    fillOrder,
+    loading,
+    alternates = [],
+  }: {
+    fillOrder?: FuelFillOrder;
+    loading?: Loading;
+    alternates?: readonly Alternate[];
+  } = {},
 ): FuelPlanProblem[] {
   const amountProblem = findAmountProblem(plan);
   if (amountProblem !== undefined) {
     return [amountProblem];
   }
 
-  const { rampFuel } = resolveFuelPlan(plan);
+  const { rampFuel, reserveFuel } = resolveFuelPlan(plan);
   const tanks = new Map<string, FuelTank>(
     profile.fuelTanks.map((tank) => [tank.id, tank]),
   );
@@ -210,6 +228,31 @@ export function findFuelPlanProblems(
     if (loadingFuel < rampFuel) {
       problems.push({ code: 'loadingFuelBelowPlan', loadingFuel, rampFuel });
     }
+  }
+
+  // The plan's own problems stop findLoadingFuel; the loading's say nothing of the alternates.
+  if (
+    alternates.length > 0 &&
+    findFuelPlanProblems(
+      profile,
+      plan,
+      fillOrder === undefined ? {} : { fillOrder },
+    ).length === 0
+  ) {
+    // The fuel findLoadingFuel loads, summed as findFuelUsedProblems sums it, so the plan and its loading agree to the last unit.
+    const fuel = findLoadingFuel(profile, plan, fillOrder);
+    const loadedFuel = sumUsableFuel(profile, fuel.fuelLoads);
+    const landingFuelUsed = fuel.startAndTaxiFuel + fuel.fuelBurned;
+    alternates.forEach(({ alternateFuel }, alternateIndex) => {
+      if (landingFuelUsed + alternateFuel > loadedFuel) {
+        problems.push({
+          code: 'alternateFuelOverReserveFuel',
+          alternateIndex,
+          alternateFuel,
+          reserveFuel,
+        });
+      }
+    });
   }
 
   return problems;

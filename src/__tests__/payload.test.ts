@@ -1095,6 +1095,47 @@ describe('findRemainingPayload', () => {
       );
     });
 
+    it("counts the whole weight with the hook load against an aerodrome's maximum weight", () => {
+      // 2,878 lb in all with 600 lb on the hook, 378 lb over 2,500 lb.
+      const loading = { ...withHook(600), aerodromeMaxLandingWeight: 2500 };
+      const result = findRemainingPayload(md500, loading, {
+        category: 'normal',
+      });
+
+      expect(result.remainingPayload).toBe(-378);
+      expect(roomsOf(result.limits)).toEqual([
+        ['maxRampWeight', 'ramp', 272, false],
+        ['maxTakeoffWeight', 'takeoff', 272, false],
+        ['maxExternalLoadGrossWeight', 'takeoff', 122, false],
+        ['maxLandingWeight', 'landing', 272, false],
+        ['aerodromeMaxWeight', 'landing', -378, true],
+        ['maxExternalLoadGrossWeight', 'landing', 122, false],
+      ]);
+      expect(result.externalLoad?.remaining).toBe(-378);
+      expect(roomsOf(result.externalLoad?.limits ?? [])).toEqual([
+        ['maxExternalLoadGrossWeight', 'takeoff', 122, false],
+        ['aerodromeMaxWeight', 'landing', -378, true],
+        ['maxExternalLoadGrossWeight', 'landing', 122, false],
+        ['cargoHookMaxWeight', 'hook', 1200, false],
+      ]);
+      expect(
+        findViolations(
+          md500,
+          findLoadingPhases(md500, loading),
+          loading.loads,
+        ).filter(({ code }) => code === 'overAerodromeMaxWeight'),
+      ).toEqual([
+        {
+          code: 'overAerodromeMaxWeight',
+          severity: 'error',
+          phase: 'landing',
+          limit: 2500,
+          actual: 2878,
+          excess: 378,
+        },
+      ]);
+    });
+
     it("stops at the hook's rating", () => {
       const lowRating: AircraftProfile = {
         ...md500,
@@ -1264,5 +1305,125 @@ describe('findRemainingPayload', () => {
         findRemainingPayload(md500, withHook(0), { category: 'acrobatic' }),
       ).toThrow(/No envelope in category "acrobatic"/);
     });
+  });
+});
+
+describe('payload with destination alternates and aerodromes', () => {
+  // FAA p. 9-10's plan, 14,000 lb of reserve fuel at landing. Ours: two
+  // destination alternates, one 6,000 lb of fuel away and one 9,000 lb away
+  // whose aerodrome allows 130,000 lb.
+  const faaPlan: FuelPlan = {
+    startAndTaxiFuel: 0,
+    takeoffFuel: 54000,
+    tripFuel: 40000,
+  };
+  const alternates = [
+    { alternateFuel: 6000 },
+    { alternateFuel: 9000, aerodromeMaxLandingWeight: 130000 },
+  ];
+
+  it("finds 24,500 lb, limited by the second alternate's aerodrome", () => {
+    // 130,000 − (14,000 − 9,000) − 100,500 = 24,500 lb.
+    const result = findMaximumPayload(faa910, {
+      ...planFor(faaPlan),
+      alternates,
+    });
+
+    expect(result.payload).toBe(24500);
+    expect(result.phaseWeights).toEqual({
+      zeroFuel: 125000,
+      ramp: 179000,
+      takeoff: 179000,
+      landing: 139000,
+    });
+    expect(result.alternateLandingWeights).toEqual([133000, 130000]);
+    expect(limitsOf(result.limits)).toEqual([
+      ['maxZeroFuelWeight', 'zeroFuel', 37500, false],
+      ['maxRampWeight', 'ramp', 30500, false],
+      ['maxTakeoffWeight', 'takeoff', 29700, false],
+      ['envelopeMaxWeight', 'takeoff', 29700, false],
+      ['maxLandingWeight', 'landing', 27500, false],
+      ['envelopeMaxWeight', 'landing', 69700, false],
+      ['aerodromeMaxWeight', 'landing', 24500, true],
+    ]);
+    expect(result.limits.at(-1)).toMatchObject({ alternateIndex: 1 });
+  });
+
+  it('agrees with the loading checks at the payload and above it', () => {
+    const loading = (payload: number): Loading => ({
+      ...loadingWith(faa910, 'cargo', payload, faaPlan),
+      alternates,
+    });
+    const violationsAt = (payload: number) =>
+      findViolations(
+        faa910,
+        findLoadingPhases(faa910, loading(payload)),
+        loading(payload).loads,
+      );
+
+    expect(violationsAt(24500)).toEqual([]);
+    expect(violationsAt(27500)).toEqual([
+      {
+        code: 'overAerodromeMaxWeight',
+        severity: 'error',
+        phase: 'landing',
+        alternateIndex: 1,
+        limit: 130000,
+        actual: 133000,
+        excess: 3000,
+      },
+    ]);
+    const result = findRemainingPayload(faa910, loading(27500), {
+      category: 'transport',
+    });
+    expect(result.remainingPayload).toBe(-3000);
+    expect(result.limits.at(-1)).toEqual({
+      limit: 'aerodromeMaxWeight',
+      phase: 'landing',
+      alternateIndex: 1,
+      maxWeight: 130000,
+      remaining: -3000,
+      isLimiting: true,
+    });
+  });
+
+  it("finds 25,500 lb at a destination allowing 140,000 lb, and checks the departure's", () => {
+    const result = findMaximumPayload(faa910, {
+      ...planFor(faaPlan),
+      aerodromeMaxTakeoffWeight: 181000,
+      aerodromeMaxLandingWeight: 140000,
+    });
+
+    expect(result.payload).toBe(25500);
+    expect(result).not.toHaveProperty('alternateLandingWeights');
+    expect(limitsOf(result.limits)).toEqual([
+      ['maxZeroFuelWeight', 'zeroFuel', 37500, false],
+      ['maxRampWeight', 'ramp', 30500, false],
+      ['maxTakeoffWeight', 'takeoff', 29700, false],
+      ['aerodromeMaxWeight', 'takeoff', 26500, false],
+      ['envelopeMaxWeight', 'takeoff', 29700, false],
+      ['maxLandingWeight', 'landing', 27500, false],
+      ['aerodromeMaxWeight', 'landing', 25500, true],
+      ['envelopeMaxWeight', 'landing', 69700, false],
+    ]);
+  });
+
+  it('throws for alternate fuel more than the reserve fuel', () => {
+    expect(() =>
+      findMaximumPayload(faa910, {
+        ...planFor(faaPlan),
+        alternates: [{ alternateFuel: 15000 }],
+      }),
+    ).toThrow(new RangeError('Fuel plan: alternateFuelOverReserveFuel'));
+  });
+
+  it('accepts alternate fuel equal to the reserve fuel', () => {
+    // The alternate lands with no fuel left: 128,000 lb at 27,500 lb aboard.
+    const result = findMaximumPayload(faa910, {
+      ...planFor(faaPlan),
+      alternates: [{ alternateFuel: 14000 }],
+    });
+    expect(result.payload).toBe(27500);
+    expect(result.alternateLandingWeights).toEqual([128000]);
   });
 });

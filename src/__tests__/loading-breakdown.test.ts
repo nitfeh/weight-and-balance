@@ -124,6 +124,16 @@ describe('findLoadingBreakdown', () => {
       expect(breakdown.phases).toEqual(findLoadingPhases(twin, fig66));
       expectRowsToMatchPhases(breakdown);
     });
+
+    it('leaves out destination alternates and aerodrome maximum weights', () => {
+      expect(
+        findLoadingBreakdown(twin, {
+          ...fig66,
+          aerodromeMaxLandingWeight: 3000,
+          alternates: [{ alternateFuel: 40, aerodromeMaxLandingWeight: 3000 }],
+        }),
+      ).toEqual(breakdown);
+    });
   });
 
   describe('FAA Fig. 5-3', () => {

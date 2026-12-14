@@ -289,7 +289,13 @@ export function convertLoading(
     return { ...entry, weight: ballastWeight };
   };
 
-  const { burnSequence, ballastFuel } = loading;
+  const {
+    burnSequence,
+    ballastFuel,
+    aerodromeMaxTakeoffWeight,
+    aerodromeMaxLandingWeight,
+    alternates,
+  } = loading;
 
   return {
     ...loading,
@@ -306,6 +312,23 @@ export function convertLoading(
     }),
     ...(ballastFuel && {
       ballastFuel: ballastFuel.map(convertBallastFuel),
+    }),
+    ...(aerodromeMaxTakeoffWeight !== undefined && {
+      aerodromeMaxTakeoffWeight: weight(aerodromeMaxTakeoffWeight),
+    }),
+    ...(aerodromeMaxLandingWeight !== undefined && {
+      aerodromeMaxLandingWeight: weight(aerodromeMaxLandingWeight),
+    }),
+    ...(alternates && {
+      alternates: alternates.map((alternate) => ({
+        ...alternate,
+        alternateFuel: weight(alternate.alternateFuel),
+        ...(alternate.aerodromeMaxLandingWeight !== undefined && {
+          aerodromeMaxLandingWeight: weight(
+            alternate.aerodromeMaxLandingWeight,
+          ),
+        }),
+      })),
     }),
   };
 }

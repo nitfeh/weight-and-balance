@@ -643,6 +643,28 @@ describe('convertLoading', () => {
     });
   });
 
+  it("converts the aerodromes' maximum weights and each alternate's fuel", () => {
+    const converted = convertLoading(
+      everyPart,
+      {
+        ...loading,
+        aerodromeMaxTakeoffWeight: 2400,
+        aerodromeMaxLandingWeight: 2300,
+        alternates: [
+          { alternateFuel: 60 },
+          { alternateFuel: 50, aerodromeMaxLandingWeight: 2250 },
+        ],
+      },
+      kgMm,
+    );
+    expect(converted.aerodromeMaxTakeoffWeight).toBe(2400 * lb);
+    expect(converted.aerodromeMaxLandingWeight).toBe(2300 * lb);
+    expect(converted.alternates).toEqual([
+      { alternateFuel: 60 * lb },
+      { alternateFuel: 50 * lb, aerodromeMaxLandingWeight: 2250 * lb },
+    ]);
+  });
+
   it('gives the same loading in the same weight unit', () => {
     expect(
       convertLoading(everyPart, loading, {

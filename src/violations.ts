@@ -14,8 +14,16 @@ import {
   findLateralLimits,
   isLateralBandEnvelope,
 } from '@/lateral-envelope.js';
-import type { LoadingPhaseName, LoadingPhases } from '@/loading-phases.js';
-import { checkLoadingPhases, isMaxWeightChecked } from '@/phase-checks.js';
+import type {
+  LoadingPhase,
+  LoadingPhaseName,
+  LoadingPhases,
+} from '@/loading-phases.js';
+import {
+  type AerodromeWeightCheck,
+  checkLoadingPhases,
+  isMaxWeightChecked,
+} from '@/phase-checks.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type { CgEnvelope } from '@/schemas/cg-envelope.js';
 import type { AnyLateralEnvelope } from '@/schemas/lateral-envelope.js';
@@ -45,11 +53,23 @@ export interface ExternalLoadGrossWeightViolation {
   excess: number;
 }
 
-/** A phase outside an envelope. Above the envelope's top, `limit` and `actual` are weights; forward or aft of a limit, they are CG arms. `excess` is how far past the limit, always positive. On a curtailed envelope, `limit` is the curtailed limit and `uncurtailedLimit` the manufacturer's. `isGearUp` marks a takeoff or landing CG out of limits with the landing gear retracted. */
+/** A takeoff or landing weight, external load included, above the aerodrome's maximum weight for this flight. `alternateIndex` marks a landing at a destination alternate. `excess` is the weight minus the maximum. */
+export interface AerodromeWeightViolation {
+  code: 'overAerodromeMaxWeight';
+  severity: ViolationSeverity;
+  phase: LoadingPhaseName;
+  alternateIndex?: number;
+  limit: number;
+  actual: number;
+  excess: number;
+}
+
+/** A phase outside an envelope. Above the envelope's top, `limit` and `actual` are weights; forward or aft of a limit, they are CG arms. `excess` is how far past the limit, always positive. On a curtailed envelope, `limit` is the curtailed limit and `uncurtailedLimit` the manufacturer's. `isGearUp` marks a takeoff or landing CG out of limits with the landing gear retracted. `alternateIndex` marks a landing at a destination alternate. */
 export interface EnvelopeViolation {
   code: 'aboveEnvelope' | 'forwardOfLimit' | 'aftOfLimit';
   severity: ViolationSeverity;
   phase: LoadingPhaseName;
+  alternateIndex?: number;
   category: string;
   limit: number;
   uncurtailedLimit?: number;
@@ -58,11 +78,12 @@ export interface EnvelopeViolation {
   isGearUp?: true;
 }
 
-/** A phase outside a lateral envelope. Above the lateral envelope's top, `limit` and `actual` are weights; left or right of a limit, they are lateral CG arms. `excess` is how far past the limit, always positive. `isGearUp` marks a takeoff or landing lateral CG out of limits with the landing gear retracted, which only weight bands check, since their limits move with the longitudinal CG. */
+/** A phase outside a lateral envelope. Above the lateral envelope's top, `limit` and `actual` are weights; left or right of a limit, they are lateral CG arms. `excess` is how far past the limit, always positive. `isGearUp` marks a takeoff or landing lateral CG out of limits with the landing gear retracted, which only weight bands check, since their limits move with the longitudinal CG. `alternateIndex` marks a landing at a destination alternate. */
 export interface LateralEnvelopeViolation {
   code: 'aboveLateralEnvelope' | 'leftOfLimit' | 'rightOfLimit';
   severity: ViolationSeverity;
   phase: LoadingPhaseName;
+  alternateIndex?: number;
   category: string;
   limit: number;
   actual: number;
@@ -93,6 +114,7 @@ export interface CombinedLimitViolation {
 /** A broken limit. */
 export type Violation =
   | PhaseWeightViolation
+  | AerodromeWeightViolation
   | ExternalLoadGrossWeightViolation
   | EnvelopeViolation
   | LateralEnvelopeViolation
@@ -109,7 +131,11 @@ const phaseNames: readonly LoadingPhaseName[] = [
   'landing',
 ];
 
-/** Returns every broken limit: for each phase in flight order, its maximum weight, at takeoff and landing the maximum external-load gross weight, and then each envelope in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each lateral envelope in profile order, and at takeoff and landing with the gear retracted, each lateral envelope in weight bands again; then each station and each combined limit in profile order. A phase's weight is not checked at zero fuel when the profile has no maximum zero-fuel weight. A ramp weight above an envelope's or a lateral envelope's top is checked against the limits at that top, and so is any phase's weight, gear up too, with an external load on a profile with a maximum external-load gross weight when that top is at or above the phase's maximum weight. An empty list means every limit holds. Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes. */
+/**
+ * Returns every broken limit: for each phase in flight order, its maximum weight, at takeoff and landing the aerodrome's maximum weight when the loading gives one and the maximum external-load gross weight, and then each envelope in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each lateral envelope in profile order, and at takeoff and landing with the gear retracted, each lateral envelope in weight bands again; then each destination alternate's landing in the loading's order, as the destination's landing but for the profile's weight limits, the external-load gross weight and the envelopes' tops, which its lighter weight never breaks first; then each station and each combined limit in profile order. A phase's weight is not checked at zero fuel when the profile has no maximum zero-fuel weight. A ramp weight above an envelope's or a lateral envelope's top is checked against the limits at that top, and so is any phase's weight, gear up too, with an external load on a profile with a maximum external-load gross weight when that top is at or above the phase's maximum weight. An empty list means every limit holds.
+ * A violation at a destination alternate's landing has `phase: 'landing'` and its `alternateIndex`: an app telling the destination's landing from an alternate's must read both.
+ * Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes.
+ */
 export function findViolations(
   profile: AircraftProfile,
   phases: LoadingPhases,
@@ -142,6 +168,17 @@ export function findViolations(
         limit: check.maxWeight,
         actual: findWeightOnLandingGear(profile, phases[phase]),
         excess: -check.weightMargin,
+      });
+    }
+
+    if (check.aerodrome !== undefined && !check.aerodrome.isWithinMaxWeight) {
+      violations.push({
+        code: 'overAerodromeMaxWeight',
+        severity: 'error',
+        phase,
+        limit: check.aerodrome.maxWeight,
+        actual: weight,
+        excess: -check.aerodrome.weightMargin,
       });
     }
 
@@ -283,6 +320,17 @@ export function findViolations(
     }
   }
 
+  phases.alternateLandings?.forEach((alternate, alternateIndex) => {
+    violations.push(
+      ...findAlternateLandingViolations(
+        profile,
+        alternate,
+        gearUpPhases?.alternateLandings?.[alternateIndex],
+        phaseChecks.alternateLandings?.[alternateIndex]?.aerodrome,
+      ).map((violation) => ({ ...violation, alternateIndex })),
+    );
+  });
+
   const stationChecks = checkStationWeights(profile, loads);
 
   for (const station of stationChecks.stations) {
@@ -308,6 +356,84 @@ export function findViolations(
         actual: combinedLimit.weight,
         excess: -combinedLimit.weightMargin,
       });
+    }
+  }
+
+  return violations;
+}
+
+/** The violations at a destination alternate's landing, before `alternateIndex` is added: its aerodrome's maximum weight, and its CG against each envelope's and lateral envelope's limits, gear down and gear up, held at an envelope's top as the destination's landing is. */
+function findAlternateLandingViolations(
+  profile: AircraftProfile,
+  alternate: LoadingPhase,
+  gearUp: LoadingPhase | undefined,
+  aerodrome: AerodromeWeightCheck | undefined,
+): Violation[] {
+  const violations: Violation[] = [];
+  const phase = 'landing';
+  const severity = 'error';
+  const { weight } = alternate;
+  const isAtTop = (envelopeMaxWeight: number) =>
+    isCheckedAtEnvelopeTop(
+      profile,
+      alternate,
+      envelopeMaxWeight,
+      profile.maxLandingWeight,
+    );
+
+  if (aerodrome !== undefined && !aerodrome.isWithinMaxWeight) {
+    violations.push({
+      code: 'overAerodromeMaxWeight',
+      severity,
+      phase,
+      limit: aerodrome.maxWeight,
+      actual: weight,
+      excess: -aerodrome.weightMargin,
+    });
+  }
+
+  const points = gearUp === undefined ? [alternate] : [alternate, gearUp];
+  for (const [index, point] of points.entries()) {
+    for (const envelope of profile.cgEnvelopes) {
+      const maxWeight = findEnvelopeMaxWeight(envelope);
+      const violation = findCgLimitViolation(
+        envelope,
+        phase,
+        severity,
+        isAtTop(maxWeight) ? Math.min(point.weight, maxWeight) : point.weight,
+        point.arm,
+      );
+      if (violation !== undefined) {
+        violations.push(
+          index === 0 ? violation : { ...violation, isGearUp: true },
+        );
+      }
+    }
+  }
+
+  const lateralEnvelopes = profile.lateralEnvelopes ?? [];
+  if (lateralEnvelopes.length > 0) {
+    for (const [index, point] of points.entries()) {
+      const lateralArm = assertLateralArm(point.lateralArm);
+      for (const envelope of lateralEnvelopes) {
+        if (index > 0 && !isLateralBandEnvelope(envelope)) {
+          continue;
+        }
+        const maxWeight = findLateralEnvelopeMaxWeight(envelope);
+        const violation = findLateralLimitViolation(
+          envelope,
+          phase,
+          severity,
+          isAtTop(maxWeight) ? Math.min(point.weight, maxWeight) : point.weight,
+          point.arm,
+          lateralArm,
+        );
+        if (violation !== undefined) {
+          violations.push(
+            index === 0 ? violation : { ...violation, isGearUp: true },
+          );
+        }
+      }
     }
   }
 

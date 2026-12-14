@@ -53,7 +53,7 @@ export interface TankBreakdown {
   ballastFuel?: TankFuel;
 }
 
-/** Each part of a loading's weight and moment, with the phase totals. `basicEmptyWeight` is the profile's, `equipmentChanges` are the optional equipment items installed or removed against it, and `emptyWeight` is the two together. */
+/** Each part of a loading's weight and moment, with the totals at zero fuel, ramp, takeoff and landing. `basicEmptyWeight` is the profile's, `equipmentChanges` are the optional equipment items installed or removed against it, and `emptyWeight` is the two together. */
 export interface LoadingBreakdown {
   basicEmptyWeight: EmptyWeight;
   equipmentChanges: EquipmentChange[];
@@ -63,12 +63,16 @@ export interface LoadingBreakdown {
   phases: LoadingPhases;
 }
 
-/** Returns the weight, arm and moment of each part of a loading, and on a profile with lateral data the lateral arm and moment: basic empty weight, each optional equipment item installed or removed against it, the empty weight they make, every station in profile order, and every tank's usable fuel at ramp, takeoff and landing and its ballast fuel, with the phase totals. Throws a RangeError for any problem findLoadingPhases throws for. */
+/** Returns the weight, arm and moment of each part of a loading, and on a profile with lateral data the lateral arm and moment: basic empty weight, each optional equipment item installed or removed against it, the empty weight they make, every station in profile order, and every tank's usable fuel at ramp, takeoff and landing and its ballast fuel, with the totals at zero fuel, ramp, takeoff and landing; destination alternates and aerodrome maximum weights are left out. Throws a RangeError for any problem findLoadingPhases throws for. */
 export function findLoadingBreakdown(
   profile: AircraftProfile,
   loading: Loading,
 ): LoadingBreakdown {
-  const phases = findLoadingPhases(profile, loading);
+  const { zeroFuel, ramp, takeoff, landing } = findLoadingPhases(
+    profile,
+    loading,
+  );
+  const phases: LoadingPhases = { zeroFuel, ramp, takeoff, landing };
   const isLateral = hasLateralData(profile);
   const lateral = (
     weight: number,

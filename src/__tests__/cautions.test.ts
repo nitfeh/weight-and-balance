@@ -703,3 +703,110 @@ describe('findCautions: external loads', () => {
     });
   });
 });
+
+describe('findCautions: destination alternates', () => {
+  // Ours: one envelope from +40 to +43.2 between 1,500 and 2,600 lb, the
+  // maximum weight at every phase. Phases as a 2,300 lb ramp that lands at
+  // 2,210 lb, then at an alternate 15 lb of fuel on at +20: 2,195 lb at
+  // +43.1435, 0.0565 in from the aft limit.
+  const profile: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1800,
+    basicEmptyArm: 43,
+    maxRampWeight: 2600,
+    maxTakeoffWeight: 2600,
+    maxLandingWeight: 2600,
+    stations: [],
+    fuelTanks: [],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1500, arm: 40 },
+          { weight: 2600, arm: 40 },
+        ],
+        aftLimits: [
+          { weight: 1500, arm: 43.2 },
+          { weight: 2600, arm: 43.2 },
+        ],
+      },
+    ],
+  };
+  const phases: LoadingPhases = {
+    zeroFuel: phase(2000, 84800),
+    ramp: phase(2300, 96800),
+    takeoff: phase(2290, 96600),
+    landing: phase(2210, 95000),
+    alternateLandings: [phase(2195, 94700)],
+  };
+
+  it("finds an alternate's CG near a limit, marked with the alternate", () => {
+    expect(findCautions(profile, phases, [], { cgArm: 0.1 })).toEqual([
+      {
+        code: 'nearAftLimit',
+        phase: 'landing',
+        alternateIndex: 0,
+        category: 'normal',
+        limit: 43.2,
+        actual: 94700 / 2195,
+        margin: 43.2 - 94700 / 2195,
+      },
+    ]);
+  });
+
+  it("finds an alternate's CG near a limit with the landing gear retracted", () => {
+    // 94,700 − 200 lb-in at 2,195 lb is +43.0524, 0.1476 in from the aft
+    // limit with the gear up; the destination stays 0.2 in or more inside.
+    expect(
+      findCautions(
+        { ...profile, gearRetractionMomentChange: -200 },
+        phases,
+        [],
+        { cgArm: 0.15 },
+      ),
+    ).toEqual([
+      {
+        code: 'nearAftLimit',
+        phase: 'landing',
+        alternateIndex: 0,
+        category: 'normal',
+        limit: 43.2,
+        actual: 94700 / 2195,
+        margin: 43.2 - 94700 / 2195,
+      },
+      {
+        code: 'nearAftLimit',
+        phase: 'landing',
+        alternateIndex: 0,
+        category: 'normal',
+        limit: 43.2,
+        actual: 94500 / 2195,
+        margin: 43.2 - 94500 / 2195,
+        isGearUp: true,
+      },
+    ]);
+  });
+
+  it("gives no weight caution at an alternate, nor one for an aerodrome's maximum weight", () => {
+    // Every phase is within 400 lb of 2,600 lb, and within 5 lb of each
+    // aerodrome's maximum weight.
+    const withAerodromes = findCautions(
+      profile,
+      {
+        ...phases,
+        aerodromeMaxWeights: { landing: 2215, alternateLandings: [2200] },
+      },
+      [],
+      { phaseWeight: 400 },
+    );
+    expect(withAerodromes).toEqual(
+      findCautions(profile, { ...phases, alternateLandings: [] }, [], {
+        phaseWeight: 400,
+      }),
+    );
+    expect(withAerodromes.some((caution) => 'alternateIndex' in caution)).toBe(
+      false,
+    );
+  });
+});

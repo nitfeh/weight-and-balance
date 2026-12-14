@@ -791,3 +791,185 @@ describe('fuel plans with ballast fuel', () => {
     ]);
   });
 });
+
+describe('findFuelPlanProblems with destination alternates', () => {
+  it('finds an alternate whose fuel is more than the reserve fuel', () => {
+    // FAA p. 6-3 leaves 72 lb at landing.
+    expect(
+      findFuelPlanProblems(twin, faaPlan, {
+        alternates: [
+          { alternateFuel: 72 },
+          { alternateFuel: 72.5 },
+          { alternateFuel: 30, aerodromeMaxLandingWeight: 3000 },
+        ],
+      }),
+    ).toEqual([
+      {
+        code: 'alternateFuelOverReserveFuel',
+        alternateIndex: 1,
+        alternateFuel: 72.5,
+        reserveFuel: 72,
+      },
+    ]);
+  });
+
+  it("reads the alternates from the options, never from the loading's", () => {
+    expect(
+      findFuelPlanProblems(twin, faaPlan, {
+        loading: { ...fig66, alternates: [{ alternateFuel: 100 }] },
+      }),
+    ).toEqual([]);
+  });
+
+  it('checks the alternates only when the plan has no other problem', () => {
+    expect(
+      findFuelPlanProblems(
+        twin,
+        { startAndTaxiFuel: 24, tripFuel: 210, reserveFuel: 400 },
+        { alternates: [{ alternateFuel: 500 }] },
+      ),
+    ).toEqual([
+      {
+        code: 'rampFuelOverUsableCapacity',
+        rampFuel: 634,
+        usableCapacity: 600,
+      },
+    ]);
+  });
+
+  it('checks the alternates when only the loading has a problem', () => {
+    // FAA-H-8083-1B, p. 9-10: 54,000 lb of takeoff fuel and 40,000 lb burned
+    // en route leave 14,000 lb. Ours: the tank, the arms and the envelope.
+    const jet: AircraftProfile = {
+      weightUnit: 'lb',
+      lengthUnit: 'in',
+      basicEmptyWeight: 100500,
+      basicEmptyArm: 580,
+      maxRampWeight: 185000,
+      maxTakeoffWeight: 184200,
+      maxLandingWeight: 142000,
+      maxZeroFuelWeight: 138000,
+      stations: [{ type: 'cargo', id: 'cargo', arm: 580 }],
+      fuelTanks: [{ id: 'main', arm: 580, capacity: 70000, unusableFuel: 0 }],
+      cgEnvelopes: [
+        {
+          category: 'transport',
+          forwardLimits: [{ weight: 184200, arm: 560 }],
+          aftLimits: [{ weight: 184200, arm: 600 }],
+        },
+      ],
+    };
+    const plan = { startAndTaxiFuel: 0, takeoffFuel: 54000, tripFuel: 40000 };
+    const loading: Loading = {
+      installedEquipmentIds: [],
+      loads: [],
+      fuelLoads: [{ tankId: 'main', weight: 50000, basis: 'usable' }],
+      startAndTaxiFuel: 0,
+      fuelBurned: 40000,
+    };
+    expect(
+      findFuelPlanProblems(jet, plan, {
+        loading,
+        alternates: [{ alternateFuel: 15000 }],
+      }),
+    ).toEqual([
+      { code: 'loadingFuelBelowPlan', loadingFuel: 50000, rampFuel: 54000 },
+      {
+        code: 'alternateFuelOverReserveFuel',
+        alternateIndex: 0,
+        alternateFuel: 15000,
+        reserveFuel: 14000,
+      },
+    ]);
+  });
+
+  it("checks the alternates when the loading's ballast fuel takes the room", () => {
+    // 195 lb of reserve fuel; the ballast fuel leaves the tanks 300 lb.
+    const plan = { startAndTaxiFuel: 10, takeoffFuel: 295, tripFuel: 100 };
+    expect(
+      findFuelPlanProblems(ballastTanks, plan, {
+        loading: withBallastFuel,
+        alternates: [{ alternateFuel: 190 }, { alternateFuel: 200 }],
+      }),
+    ).toEqual([
+      {
+        code: 'rampFuelOverUsableCapacity',
+        rampFuel: 305,
+        usableCapacity: 300,
+      },
+      { code: 'loadingFuelBelowPlan', loadingFuel: 200, rampFuel: 305 },
+      {
+        code: 'alternateFuelOverReserveFuel',
+        alternateIndex: 1,
+        alternateFuel: 200,
+        reserveFuel: 195,
+      },
+    ]);
+  });
+
+  // Ours: one tank, or three in one group, and plans in hundredths of a pound
+  // whose alternate fuel is often the reserve fuel itself, where the fuel
+  // left at landing can be a unit in the last place either side of it.
+  it('agrees with the loading findLoadingFuel gives on 8,000 random plans', () => {
+    const threeTanks: AircraftProfile = {
+      ...twoTanks,
+      maxRampWeight: 9000,
+      maxTakeoffWeight: 9000,
+      maxLandingWeight: 9000,
+      fuelTanks: [
+        { id: 'a', arm: 40, capacity: 417.3, unusableFuel: 0 },
+        { id: 'b', arm: 41, capacity: 523.9, unusableFuel: 0 },
+        { id: 'c', arm: 42, capacity: 2031.7, unusableFuel: 0 },
+      ],
+    };
+    const oneTank: AircraftProfile = {
+      ...threeTanks,
+      fuelTanks: [{ id: 'main', arm: 40, capacity: 3000, unusableFuel: 0 }],
+    };
+    let seed = 20261214;
+    const random = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    const hundredths = (max: number) => Math.round(random() * max * 100) / 100;
+
+    let problems = 0;
+    for (let index = 0; index < 8000; index += 1) {
+      const profile = index % 2 === 0 ? oneTank : threeTanks;
+      const plan = {
+        startAndTaxiFuel: hundredths(300),
+        tripFuel: hundredths(1500),
+        reserveFuel: hundredths(600),
+      };
+      const alternateFuel =
+        random() < 0.5
+          ? resolveFuelPlan(plan).reserveFuel
+          : hundredths(plan.reserveFuel * 2);
+      const alternates = [{ alternateFuel }];
+      const isPlanProblem =
+        findFuelPlanProblems(profile, plan, { alternates }).length > 0;
+      const loading: Loading = {
+        installedEquipmentIds: [],
+        loads: [],
+        ...findLoadingFuel(profile, plan),
+        alternates,
+      };
+      const isLoadingProblem = (() => {
+        try {
+          findLoadingPhases(profile, loading);
+          return false;
+        } catch (error) {
+          expect(error).toEqual(
+            new RangeError(
+              'Fuel used: alternateFuelOverRemainingFuel in alternate 0',
+            ),
+          );
+          return true;
+        }
+      })();
+      expect(isPlanProblem).toBe(isLoadingProblem);
+      problems += isPlanProblem ? 1 : 0;
+    }
+    expect(problems).toBeGreaterThan(1000);
+  });
+});

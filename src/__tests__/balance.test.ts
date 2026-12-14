@@ -429,3 +429,68 @@ describe('findCategoryBalances: lateral envelopes', () => {
     ]);
   });
 });
+
+describe('findCategoryBalances: aerodromes and destination alternates', () => {
+  // Ours: a normal envelope from +40 to +43.2 and a utility one from +40 to
+  // +43.1, both between 1,500 and 2,600 lb, the maximum weight at every
+  // phase. An alternate's landing at 2,195 lb and +43.1435 is inside the
+  // first and aft of the second.
+  const profile: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1800,
+    basicEmptyArm: 43,
+    maxRampWeight: 2600,
+    maxTakeoffWeight: 2600,
+    maxLandingWeight: 2600,
+    stations: [],
+    fuelTanks: [],
+    cgEnvelopes: [43.2, 43.1].map((aftArm, index) => ({
+      category: index === 0 ? 'normal' : 'utility',
+      forwardLimits: [
+        { weight: 1500, arm: 40 },
+        { weight: 2600, arm: 40 },
+      ],
+      aftLimits: [
+        { weight: 1500, arm: aftArm },
+        { weight: 2600, arm: aftArm },
+      ],
+    })),
+  };
+  const at = (weight: number, moment: number): LoadingPhase => ({
+    weight,
+    moment,
+    arm: moment / weight,
+  });
+  const phases: LoadingPhases = {
+    zeroFuel: at(2000, 84800),
+    ramp: at(2300, 96800),
+    takeoff: at(2290, 96600),
+    landing: at(2210, 95000),
+    alternateLandings: [at(2195, 94700)],
+  };
+
+  it("puts only the alternate's category out of balance for its CG", () => {
+    expect(findCategoryBalances(profile, phases, [])).toEqual([
+      { category: 'normal', isInBalance: true },
+      { category: 'utility', isInBalance: false },
+    ]);
+  });
+
+  it("puts every category out of balance over an aerodrome's maximum weight", () => {
+    expect(
+      findCategoryBalances(
+        profile,
+        {
+          ...phases,
+          alternateLandings: [at(2195, 2195 * 42)],
+          aerodromeMaxWeights: { alternateLandings: [2150] },
+        },
+        [],
+      ),
+    ).toEqual([
+      { category: 'normal', isInBalance: false },
+      { category: 'utility', isInBalance: false },
+    ]);
+  });
+});

@@ -28,6 +28,19 @@ describe('loadingSchema', () => {
       'ballast fuel',
       { ...loading, ballastFuel: [{ tankId: 'main', weight: 40 }] },
     ],
+    [
+      "the aerodromes' maximum weights and destination alternates",
+      {
+        ...loading,
+        aerodromeMaxTakeoffWeight: 2400,
+        aerodromeMaxLandingWeight: 2300,
+        alternates: [
+          { alternateFuel: 60 },
+          { alternateFuel: 90, aerodromeMaxLandingWeight: 2250 },
+        ],
+      },
+    ],
+    ['no destination alternates', { ...loading, alternates: [] }],
   ])('accepts %s', (_, value) => {
     expect(loadingSchema.parse(value)).toEqual(value);
   });
@@ -59,6 +72,22 @@ describe('loadingSchema', () => {
     [
       'negative ballast fuel',
       { ...loading, ballastFuel: [{ tankId: 'main', weight: -1 }] },
+    ],
+    [
+      'a maximum takeoff weight of zero',
+      { ...loading, aerodromeMaxTakeoffWeight: 0 },
+    ],
+    [
+      'a negative maximum landing weight',
+      { ...loading, aerodromeMaxLandingWeight: -1 },
+    ],
+    [
+      'negative alternate fuel',
+      { ...loading, alternates: [{ alternateFuel: -1 }] },
+    ],
+    [
+      'a misspelled key in an alternate',
+      { ...loading, alternates: [{ alternateFuel: 60, maxLandingWeight: 1 }] },
     ],
   ])('rejects %s', (_, value) => {
     expect(loadingSchema.safeParse(value).success).toBe(false);

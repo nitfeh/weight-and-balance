@@ -552,3 +552,148 @@ describe('isMaxWeightChecked', () => {
     ).toEqual([false, true, true, true]);
   });
 });
+
+describe('checkLoadingPhases: aerodromes and destination alternates', () => {
+  // Ours: one envelope from +40 to +43.2 between 1,500 and 2,600 lb, the
+  // maximum weight at every phase. Phases as a 2,300 lb ramp that lands at
+  // 2,210 lb, then at an alternate 50 lb of fuel on at +20, and another 15 lb.
+  const profile: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1800,
+    basicEmptyArm: 43,
+    maxRampWeight: 2600,
+    maxTakeoffWeight: 2600,
+    maxLandingWeight: 2600,
+    stations: [],
+    fuelTanks: [],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1500, arm: 40 },
+          { weight: 2600, arm: 40 },
+        ],
+        aftLimits: [
+          { weight: 1500, arm: 43.2 },
+          { weight: 2600, arm: 43.2 },
+        ],
+      },
+    ],
+  };
+  const at = (weight: number, moment: number): LoadingPhase => ({
+    weight,
+    moment,
+    arm: moment / weight,
+  });
+  const phases: LoadingPhases = {
+    zeroFuel: at(2000, 84800),
+    ramp: at(2300, 96800),
+    takeoff: at(2290, 96600),
+    landing: at(2210, 95000),
+    alternateLandings: [at(2160, 94000), at(2195, 94700)],
+  };
+
+  it("checks takeoff and landing against the aerodrome's maximum weight", () => {
+    const checks = checkLoadingPhases(profile, {
+      ...phases,
+      aerodromeMaxWeights: { takeoff: 2280, landing: 2200 },
+    });
+    expect(checks.takeoff.aerodrome).toEqual({
+      maxWeight: 2280,
+      weightMargin: -10,
+      isWithinMaxWeight: false,
+    });
+    expect(checks.landing.aerodrome).toEqual({
+      maxWeight: 2200,
+      weightMargin: -10,
+      isWithinMaxWeight: false,
+    });
+    expect(checks.takeoff.maxWeight).toBe(2600);
+    expect(checks.zeroFuel).not.toHaveProperty('aerodrome');
+    expect(checks.ramp).not.toHaveProperty('aerodrome');
+  });
+
+  it('counts a weight equal to the maximum as within', () => {
+    expect(
+      checkLoadingPhases(profile, {
+        ...phases,
+        aerodromeMaxWeights: { landing: 2210 },
+      }).landing.aerodrome,
+    ).toEqual({ maxWeight: 2210, weightMargin: 0, isWithinMaxWeight: true });
+  });
+
+  it("checks each alternate's CG and its aerodrome's maximum weight, with no other weight limit", () => {
+    const { alternateLandings } = checkLoadingPhases(profile, {
+      ...phases,
+      aerodromeMaxWeights: { alternateLandings: [undefined, 2150] },
+    });
+    expect(alternateLandings).toEqual([
+      {
+        envelopes: [
+          {
+            category: 'normal',
+            status: 'aftOfLimit',
+            cgMargins: { forward: 94000 / 2160 - 40, aft: 43.2 - 94000 / 2160 },
+          },
+        ],
+      },
+      {
+        aerodrome: {
+          maxWeight: 2150,
+          weightMargin: -45,
+          isWithinMaxWeight: false,
+        },
+        envelopes: [
+          {
+            category: 'normal',
+            status: 'within',
+            cgMargins: { forward: 94700 / 2195 - 40, aft: 43.2 - 94700 / 2195 },
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('leaves the checks as they are with no alternates or maximum weights', () => {
+    const { alternateLandings: _, ...withoutAlternates } = phases;
+    const checks = checkLoadingPhases(profile, withoutAlternates);
+    expect(checks).not.toHaveProperty('alternateLandings');
+    expect(checks.landing).not.toHaveProperty('aerodrome');
+  });
+
+  it('checks the whole weight with an external load', () => {
+    // 2,700 lb in all with 300 lb on the hook: 2,400 lb on the landing gear.
+    const hooked = { ...lateralPhase(2700, 104.5, 0), externalLoadWeight: 300 };
+    const { landing } = checkLoadingPhases(
+      { ...md500, maxExternalLoadGrossWeight: 3000 },
+      {
+        zeroFuel: hooked,
+        ramp: hooked,
+        takeoff: hooked,
+        landing: hooked,
+        aerodromeMaxWeights: { landing: 2650 },
+      },
+    );
+    expect(landing.weightMargin).toBe(150);
+    expect(landing.aerodrome).toEqual({
+      maxWeight: 2650,
+      weightMargin: -50,
+      isWithinMaxWeight: false,
+    });
+  });
+
+  it('checks lateral envelopes at an alternate', () => {
+    const { alternateLandings } = checkLoadingPhases(md500, {
+      ...everyPhaseAt(2300, 104, 0),
+      alternateLandings: [lateralPhase(2300, 104, 3.5)],
+    });
+    expect(alternateLandings?.[0]?.lateralEnvelopes).toEqual([
+      {
+        category: 'normal',
+        status: 'rightOfLimit',
+        lateralMargins: { left: 6.5, right: -0.5 },
+      },
+    ]);
+  });
+});

@@ -245,6 +245,34 @@ describe('findFuelUsedProblems', () => {
   });
 });
 
+describe('findFuelUsedProblems with destination alternates', () => {
+  const loading = (alternateFuels: number[], fuelBurned = 600): Loading => ({
+    installedEquipmentIds: [],
+    loads: [],
+    fuelLoads: [usable('left', 420), total('right', 432)],
+    startAndTaxiFuel: 24,
+    fuelBurned,
+    alternates: alternateFuels.map((alternateFuel) => ({ alternateFuel })),
+  });
+
+  it('finds no problem when every alternate fuel is left at landing', () => {
+    // 840 lb usable: 24 + 600 leaves 216 at landing.
+    expect(findFuelUsedProblems(twin, loading([100, 216]))).toEqual([]);
+  });
+
+  it('reports the first alternate whose fuel is more than is left at landing', () => {
+    expect(findFuelUsedProblems(twin, loading([100, 216.5, 300]))).toEqual([
+      { code: 'alternateFuelOverRemainingFuel', alternateIndex: 1 },
+    ]);
+  });
+
+  it('reports fuel burned first when the destination already runs dry', () => {
+    expect(findFuelUsedProblems(twin, loading([300], 816.5))).toEqual([
+      { code: 'fuelBurnedOverRemainingFuel' },
+    ]);
+  });
+});
+
 // FAA-H-8083-1B, Fig. 9-5 (p. 9-4): the fuel loading tables of a three-tank
 // transport airplane. Moments are printed divided by 1,000. Tanks 1 and 3 share
 // a table up to their full capacity of 12,000 lb. Tank 2 runs from 18,500 lb to
@@ -418,6 +446,32 @@ describe('findFuelProblems with a moment table', () => {
   it('reports over capacity before the table', () => {
     expect(findFuelProblems(fig95, [usable('tank1', 13000)])).toEqual([
       { code: 'overCapacity', loadIndex: 0, tankId: 'tank1' },
+    ]);
+  });
+});
+
+describe('findFuelUsedProblems at destination alternates with a moment table', () => {
+  it("reports an alternate's fuel left below the table after the destination's", () => {
+    // 28,000 lb in tank 2 and 9,000 used leaves 19,000 at landing, and
+    // 1,000 more for the alternate leaves 18,000, below the 18,500 lb row.
+    expect(
+      findFuelUsedProblems(fig95, {
+        installedEquipmentIds: [],
+        loads: [],
+        fuelLoads: [usable('tank2', 28000)],
+        startAndTaxiFuel: 0,
+        fuelBurned: 9000,
+        alternates: [{ alternateFuel: 500 }, { alternateFuel: 1000 }],
+      }),
+    ).toEqual([
+      {
+        code: 'remainingFuelBelowMomentTable',
+        phase: 'landing',
+        alternateIndex: 1,
+        tankId: 'tank2',
+        weight: 18000,
+        lowestWeight: 18500,
+      },
     ]);
   });
 });
@@ -740,6 +794,29 @@ describe('findFuelUsedProblems with a burn sequence', () => {
         code: 'fuelUsedBeyondBurnSequence',
         phase: 'landing',
         fuelUsed: 96,
+        sequenceFuel: 70,
+      },
+    ]);
+  });
+
+  it('reports fuel used beyond the sequence at an alternate', () => {
+    // The sequence supplies 70 lb: landing at 60 lb used is inside it, the
+    // alternate at 84 is not.
+    expect(
+      findFuelUsedProblems(mainAndAux, {
+        ...loading(
+          [{ tankIds: ['main'], weight: 10 }, { tankIds: ['aux'] }],
+          6,
+          54,
+        ),
+        alternates: [{ alternateFuel: 10 }, { alternateFuel: 24 }],
+      }),
+    ).toEqual([
+      {
+        code: 'fuelUsedBeyondBurnSequence',
+        phase: 'landing',
+        alternateIndex: 1,
+        fuelUsed: 84,
         sequenceFuel: 70,
       },
     ]);

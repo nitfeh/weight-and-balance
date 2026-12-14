@@ -367,28 +367,37 @@ export interface FuelUsedOverFuelProblem {
   code: 'startAndTaxiFuelOverUsableFuel' | 'fuelBurnedOverRemainingFuel';
 }
 
-/** Fuel left in a tank at takeoff or landing that, with the tank's ballast fuel, is above zero and below the lowest row of its moment table. `weight` is the fuel left, ballast fuel not included. */
+/** A destination alternate whose alternate fuel is more than the usable fuel left at landing: start and taxi fuel, fuel burned and alternate fuel, summed in that order, more than the usable fuel. */
+export interface AlternateFuelOverRemainingFuelProblem {
+  code: 'alternateFuelOverRemainingFuel';
+  alternateIndex: number;
+}
+
+/** Fuel left in a tank at takeoff or landing that, with the tank's ballast fuel, is above zero and below the lowest row of its moment table. `weight` is the fuel left, ballast fuel not included. `alternateIndex` marks a landing at a destination alternate. */
 export interface RemainingFuelBelowMomentTableProblem {
   code: 'remainingFuelBelowMomentTable';
   phase: FuelUsedPhase;
+  alternateIndex?: number;
   tankId: string;
   weight: number;
   lowestWeight: number;
 }
 
-/** A burn sequence step whose weight is more than its tanks hold when the fuel used at takeoff or landing reaches it. */
+/** A burn sequence step whose weight is more than its tanks hold when the fuel used at takeoff or landing reaches it. `alternateIndex` marks a landing at a destination alternate. */
 export interface BurnStepOverFuelProblem {
   code: 'burnStepOverFuel';
   phase: FuelUsedPhase;
+  alternateIndex?: number;
   stepIndex: number;
   weight: number;
   fuelInTanks: number;
 }
 
-/** Fuel used at takeoff or landing beyond what every step of the burn sequence burns. */
+/** Fuel used at takeoff or landing beyond what every step of the burn sequence burns. `alternateIndex` marks a landing at a destination alternate. */
 export interface FuelUsedBeyondBurnSequenceProblem {
   code: 'fuelUsedBeyondBurnSequence';
   phase: FuelUsedPhase;
+  alternateIndex?: number;
   fuelUsed: number;
   sequenceFuel: number;
 }
@@ -396,6 +405,7 @@ export interface FuelUsedBeyondBurnSequenceProblem {
 /** Fuel used that can't come out of the fuel loaded. */
 export type FuelUsedProblem =
   | FuelUsedOverFuelProblem
+  | AlternateFuelOverRemainingFuelProblem
   | BurnSequenceProblem
   | BurnStepOverFuelProblem
   | FuelUsedBeyondBurnSequenceProblem
@@ -404,7 +414,7 @@ export type FuelUsedProblem =
 /** Why the fuel used can't come out of the fuel loaded. */
 export type FuelUsedProblemCode = FuelUsedProblem['code'];
 
-/** Returns the problems with the fuel used. Only fuel loads findFuelProblems doesn't flag count as loaded, and the loading's burn sequence replaces the profile's. Fuel used beyond the usable fuel gives one problem. Otherwise, when fuel is used, every problem findBurnSequenceProblems finds with the burn sequence. Otherwise, the first step that asks for more than its tanks hold, or fuel used beyond the sequence, at takeoff and then at landing, gives one. Otherwise, each tank whose fuel at takeoff, then at landing, with its ballast fuel, falls below its moment table gives one, tanks in fuel load order. An empty list means the fuel used fits the usable fuel. */
+/** Returns the problems with the fuel used. Only fuel loads findFuelProblems doesn't flag count as loaded, and the loading's burn sequence replaces the profile's. Fuel used beyond the usable fuel gives one problem, the first destination alternate's alternate fuel beyond the fuel left at landing included. Otherwise, when fuel is used, every problem findBurnSequenceProblems finds with the burn sequence. Otherwise, the first step that asks for more than its tanks hold, or fuel used beyond the sequence, at takeoff, then at landing, then at each alternate's landing, gives one. Otherwise, each tank whose fuel at takeoff, then at landing, then at each alternate's landing, with its ballast fuel, falls below its moment table gives one, tanks in fuel load order. An empty list means the fuel used fits the usable fuel. */
 export function findFuelUsedProblems(
   profile: AircraftProfile,
   loading: Loading,
@@ -429,51 +439,78 @@ export function findFuelUsedProblems(
   if (loading.fuelBurned > totalUsableFuel - loading.startAndTaxiFuel) {
     return [{ code: 'fuelBurnedOverRemainingFuel' }];
   }
+  const landingFuelUsed = loading.startAndTaxiFuel + loading.fuelBurned;
+  const alternates = loading.alternates ?? [];
+  const alternateIndex = alternates.findIndex(
+    ({ alternateFuel }) => landingFuelUsed + alternateFuel > totalUsableFuel,
+  );
+  if (alternateIndex !== -1) {
+    return [{ code: 'alternateFuelOverRemainingFuel', alternateIndex }];
+  }
 
   const burnSequence = loading.burnSequence ?? profile.burnSequence;
-  const phases: [FuelUsedPhase, number][] = [
-    ['takeoff', loading.startAndTaxiFuel],
-    ['landing', loading.startAndTaxiFuel + loading.fuelBurned],
+  const phases: FuelUsedPoint[] = [
+    { phase: 'takeoff', fuelUsed: loading.startAndTaxiFuel },
+    { phase: 'landing', fuelUsed: landingFuelUsed },
+    ...alternates.map(({ alternateFuel }, index): FuelUsedPoint => ({
+      phase: 'landing',
+      alternateIndex: index,
+      fuelUsed: landingFuelUsed + alternateFuel,
+    })),
   ];
   if (burnSequence === undefined) {
     return findBelowMomentTableProblems(
       profile,
       loading,
-      phases.map(([phase, fuelUsed]) => [
-        phase,
-        findRemainingFuel(usableFuel, fuelUsed),
+      phases.map((point) => [
+        point,
+        findRemainingFuel(usableFuel, point.fuelUsed),
       ]),
     );
   }
 
-  if (loading.startAndTaxiFuel + loading.fuelBurned > 0) {
+  if (phases.some(({ fuelUsed }) => fuelUsed > 0)) {
     const sequenceProblems = findBurnSequenceProblems(profile, burnSequence);
     if (sequenceProblems.length > 0) {
       return sequenceProblems;
     }
   }
-  const remaining: [FuelUsedPhase, RemainingFuel[]][] = [];
-  for (const [phase, fuelUsed] of phases) {
-    const burn = burnInSequence(usableFuel, fuelUsed, burnSequence);
+  const remaining: [FuelUsedPoint, RemainingFuel[]][] = [];
+  for (const point of phases) {
+    const burn = burnInSequence(usableFuel, point.fuelUsed, burnSequence);
     if (!Array.isArray(burn)) {
-      return [{ ...burn, phase }];
+      return [{ ...burn, ...findPointPhase(point) }];
     }
-    remaining.push([phase, burn]);
+    remaining.push([point, burn]);
   }
   return findBelowMomentTableProblems(profile, loading, remaining);
+}
+
+/** A phase whose fuel used is checked, and the fuel used there. */
+interface FuelUsedPoint {
+  phase: FuelUsedPhase;
+  alternateIndex?: number;
+  fuelUsed: number;
+}
+
+function findPointPhase({
+  phase,
+  alternateIndex,
+}: FuelUsedPoint): Pick<FuelUsedPoint, 'phase' | 'alternateIndex'> {
+  return alternateIndex === undefined ? { phase } : { phase, alternateIndex };
 }
 
 function findBelowMomentTableProblems(
   profile: AircraftProfile,
   loading: Loading,
-  remaining: readonly [FuelUsedPhase, RemainingFuel[]][],
+  remaining: readonly [FuelUsedPoint, RemainingFuel[]][],
 ): RemainingFuelBelowMomentTableProblem[] {
   const tanks = new Map<string, FuelTank>(
     profile.fuelTanks.map((tank) => [tank.id, tank]),
   );
   const ballast = findTankBallastFuel(loading);
 
-  return remaining.flatMap(([phase, remainingFuel]) =>
+  return remaining.flatMap(([point, remainingFuel]) =>
     remainingFuel.flatMap(
       ({ tankId, weight }): RemainingFuelBelowMomentTableProblem[] => {
         const tank = tanks.get(tankId);
@@ -488,7 +525,7 @@ function findBelowMomentTableProblems(
         return [
           {
             code: 'remainingFuelBelowMomentTable',
-            phase,
+            ...findPointPhase(point),
             tankId,
             weight,
             lowestWeight,

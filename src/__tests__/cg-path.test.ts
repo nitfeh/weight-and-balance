@@ -750,3 +750,199 @@ describe('findCgPath with ballast fuel', () => {
     expect(cuts[2]).toBeCloseTo(200 / 3, 12);
   });
 });
+
+// Ours: 1,800 lb at +43 empty, a 200 lb pilot at +37, and 150 lb of usable
+// fuel in each of a nose tank at +20 and a wing tank at +60, burned nose
+// first, within +40 to +43.2 at every weight. 10 lb of start and taxi fuel
+// and 80 lb burned en route leave 60 lb in the nose tank at landing: 2,210 lb
+// at +42.986. Burning on from the nose tank, the CG reaches +43.2 at
+// 2,560 ÷ 23.2 = 110.34 lb used; from the wing tank past 150 lb used, it comes
+// back at 3,440 ÷ 16.8 = 204.76 lb.
+const noseAndWing: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1800,
+  basicEmptyArm: 43,
+  maxRampWeight: 2600,
+  maxTakeoffWeight: 2600,
+  maxLandingWeight: 2600,
+  stations: [{ type: 'seat', id: 'pilot', arm: 37 }],
+  fuelTanks: [
+    { id: 'nose', arm: 20, capacity: 150, unusableFuel: 0 },
+    { id: 'wing', arm: 60, capacity: 150, unusableFuel: 0 },
+  ],
+  burnSequence: [{ tankIds: ['nose'] }, { tankIds: ['wing'] }],
+  cgEnvelopes: [constantEnvelope('normal', 40, 43.2, 2600)],
+};
+
+const noseAndWingLoading: Loading = {
+  installedEquipmentIds: [],
+  loads: [{ stationId: 'pilot', kind: 'person', weight: 200 }],
+  fuelLoads: [
+    { tankId: 'nose', weight: 150, basis: 'usable' },
+    { tankId: 'wing', weight: 150, basis: 'usable' },
+  ],
+  startAndTaxiFuel: 10,
+  fuelBurned: 80,
+};
+
+describe('findCgPath with destination alternates', () => {
+  it('runs on to the farthest alternate', () => {
+    const path = findCgPath(noseAndWing, {
+      ...noseAndWingLoading,
+      alternates: [{ alternateFuel: 15 }, { alternateFuel: 50 }],
+    });
+    expect(path.map(({ fuelUsed }) => fuelUsed)).toEqual([0, 10, 90, 105, 140]);
+    expect(path.at(-1)).toEqual(point(140, 2160, 94000));
+  });
+
+  it('stops at landing without alternates', () => {
+    expect(
+      findCgPath(noseAndWing, noseAndWingLoading).map(
+        ({ fuelUsed }) => fuelUsed,
+      ),
+    ).toEqual([0, 10, 90]);
+  });
+});
+
+describe('checkCgPath with destination alternates', () => {
+  it('finds the path outside on the way to an alternate', () => {
+    const [check] = checkCgPath(noseAndWing, {
+      ...noseAndWingLoading,
+      alternates: [{ alternateFuel: 50 }],
+    });
+    expect(check?.stretchesOutside).toHaveLength(1);
+    expect(check?.stretchesOutside[0]?.status).toBe('aftOfLimit');
+    expect(check?.stretchesOutside[0]?.fromFuelUsed).toBeCloseTo(
+      2560 / 23.2,
+      9,
+    );
+    expect(check?.stretchesOutside[0]?.toFuelUsed).toBe(140);
+  });
+
+  it('checks on to fuel exhausted, past a hold the alternate fuel leaves out', () => {
+    // The alternate at 105 lb used is within, at +43.1435; 10 lb more in a
+    // hold is +43.2494, aft of the limit.
+    const loading: Loading = {
+      ...noseAndWingLoading,
+      alternates: [{ alternateFuel: 15 }],
+    };
+    expect(checkCgPath(noseAndWing, loading)).toEqual([
+      { category: 'normal', stretchesOutside: [] },
+    ]);
+    const [check] = checkCgPath(noseAndWing, loading, {
+      toFuelExhausted: true,
+    });
+    expect(check?.stretchesOutside).toHaveLength(1);
+    expect(check?.stretchesOutside[0]?.status).toBe('aftOfLimit');
+    expect(check?.stretchesOutside[0]?.fromFuelUsed).toBeCloseTo(
+      2560 / 23.2,
+      9,
+    );
+    expect(check?.stretchesOutside[0]?.toFuelUsed).toBeCloseTo(3440 / 16.8, 9);
+  });
+
+  it('checks on to fuel exhausted without alternates', () => {
+    expect(
+      checkCgPath(noseAndWing, noseAndWingLoading, { toFuelExhausted: true }),
+    ).toEqual(
+      checkCgPath(
+        noseAndWing,
+        { ...noseAndWingLoading, alternates: [{ alternateFuel: 15 }] },
+        { toFuelExhausted: true },
+      ),
+    );
+  });
+
+  // Ours: 10,000 lb at +300 with 600 lb of cargo at +400, within +290 to
+  // +310. A wing tank whose moment table starts at 100 lb holds 1,500 lb,
+  // and a tail tank at +420 600 lb; the wing burns first. The path is aft
+  // of +310 from 1,000 lb used to the table's lowest row at 1,400, and
+  // again from the wing empty at 1,500 until the tail has burned to
+  // 1,681.82 lb used.
+  const wingAndTail: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 10000,
+    basicEmptyArm: 300,
+    maxRampWeight: 16000,
+    maxTakeoffWeight: 16000,
+    maxLandingWeight: 16000,
+    stations: [{ type: 'cargo', id: 'aft', arm: 400 }],
+    fuelTanks: [
+      {
+        id: 'wing',
+        capacity: 2000,
+        unusableFuel: 0,
+        momentTable: [
+          { weight: 100, moment: 27000 },
+          { weight: 2000, moment: 540000 },
+        ],
+      },
+      { id: 'tail', arm: 420, capacity: 600, unusableFuel: 0 },
+    ],
+    burnSequence: [{ tankIds: ['wing'] }, { tankIds: ['tail'] }],
+    cgEnvelopes: [constantEnvelope('normal', 290, 310, 16000)],
+  };
+  const wingAndTailLoading: Loading = {
+    installedEquipmentIds: [],
+    loads: [{ stationId: 'aft', kind: 'object', weight: 600 }],
+    fuelLoads: [
+      { tankId: 'wing', weight: 1500, basis: 'usable' },
+      { tankId: 'tail', weight: 600, basis: 'usable' },
+    ],
+    startAndTaxiFuel: 0,
+    fuelBurned: 400,
+  };
+
+  it('checks each run on either side of a moment table gap', () => {
+    expect(checkCgPath(wingAndTail, wingAndTailLoading)).toEqual([
+      { category: 'normal', stretchesOutside: [] },
+    ]);
+    const [check] = checkCgPath(wingAndTail, wingAndTailLoading, {
+      toFuelExhausted: true,
+    });
+    expect(check?.stretchesOutside.map(({ status }) => status)).toEqual([
+      'aftOfLimit',
+      'aftOfLimit',
+    ]);
+    expect(check?.stretchesOutside[0]?.fromFuelUsed).toBeCloseTo(1000, 9);
+    expect(check?.stretchesOutside[0]?.toFuelUsed).toBe(1400);
+    expect(check?.stretchesOutside[1]?.fromFuelUsed).toBe(1500);
+    expect(check?.stretchesOutside[1]?.toFuelUsed).toBeCloseTo(
+      1500 + 20000 / 110,
+      9,
+    );
+  });
+
+  it("checks each run past the destination's landing when the path to an alternate goes below a moment table", () => {
+    // The alternate at 1,550 lb used has the wing empty and 450 lb in the
+    // tail: 11,150 lb at +311.3. The path is aft from 1,000 to 1,400 and from
+    // 1,500 to the alternate; findCgPath can't join the two.
+    const loading: Loading = {
+      ...wingAndTailLoading,
+      alternates: [{ alternateFuel: 1150 }],
+    };
+    expect(() => findCgPath(wingAndTail, loading)).toThrow(RangeError);
+    const [check] = checkCgPath(wingAndTail, loading);
+    expect(check?.stretchesOutside.map(({ status }) => status)).toEqual([
+      'aftOfLimit',
+      'aftOfLimit',
+    ]);
+    expect(check?.stretchesOutside[0]?.fromFuelUsed).toBeCloseTo(1000, 9);
+    expect(check?.stretchesOutside[0]?.toFuelUsed).toBe(1400);
+    expect(check?.stretchesOutside[1]?.fromFuelUsed).toBe(1500);
+    expect(check?.stretchesOutside[1]?.toFuelUsed).toBe(1550);
+  });
+
+  it("throws for a tank below its moment table before the destination's landing", () => {
+    // Landing at 1,550 lb used, with an alternate past it.
+    expect(() =>
+      checkCgPath(wingAndTail, {
+        ...wingAndTailLoading,
+        fuelBurned: 1550,
+        alternates: [{ alternateFuel: 100 }],
+      }),
+    ).toThrow(/below a moment table before landing/);
+  });
+});

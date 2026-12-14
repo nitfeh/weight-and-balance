@@ -27,18 +27,27 @@ export interface LoadingPhase {
   externalLoadWeight?: number;
 }
 
-/** The loading at zero fuel, ramp, takeoff and landing. */
+/** The aerodromes' maximum weights for this flight, as the loading gives them: at the departure's takeoff, at the destination's landing, and at each destination alternate's landing, in the loading's order, undefined where an alternate gives none. */
+export interface AerodromeMaxWeights {
+  takeoff?: number;
+  landing?: number;
+  alternateLandings?: (number | undefined)[];
+}
+
+/** The loading at zero fuel, ramp, takeoff and landing. `alternateLandings`, present when the loading has destination alternates, is the loading at landing at each, in the loading's order. `aerodromeMaxWeights`, present when the loading gives an aerodrome's maximum weight, holds those maximums. */
 export interface LoadingPhases {
   zeroFuel: LoadingPhase;
   ramp: LoadingPhase;
   takeoff: LoadingPhase;
   landing: LoadingPhase;
+  alternateLandings?: LoadingPhase[];
+  aerodromeMaxWeights?: AerodromeMaxWeights;
 }
 
-/** The name of a loading phase: `zeroFuel`, `ramp`, `takeoff` or `landing`. */
-export type LoadingPhaseName = keyof LoadingPhases;
+/** The name of a loading phase: `zeroFuel`, `ramp`, `takeoff` or `landing`. A landing at a destination alternate is a `landing`, told apart by its `alternateIndex`. */
+export type LoadingPhaseName = 'zeroFuel' | 'ramp' | 'takeoff' | 'landing';
 
-/** Returns the weight, moment and CG arm at zero fuel, ramp, takeoff and landing, on a profile with lateral data the lateral moment and lateral CG arm, and on a profile with a cargo hook the weight on the hooks. Fuel used comes out of the tanks by the loading's burn sequence, or else the profile's, or else from every tank in proportion to its usable fuel, and each tank's moment comes from its arm or its moment table; its lateral moment from its lateral arm. Ballast fuel is never used: it counts in every phase, zero fuel included, and a variable-arm tank's fuel load sits on top of its ballast fuel in the moment table. Throws a RangeError for the first problem with the loads, the fuel loads, the ballast fuel, the installed equipment or the fuel used, and for a part with no lateral arm on a profile with lateral data. */
+/** Returns the weight, moment and CG arm at zero fuel, ramp, takeoff and landing, on a profile with lateral data the lateral moment and lateral CG arm, and on a profile with a cargo hook the weight on the hooks. Fuel used comes out of the tanks by the loading's burn sequence, or else the profile's, or else from every tank in proportion to its usable fuel, and each tank's moment comes from its arm or its moment table; its lateral moment from its lateral arm. Ballast fuel is never used: it counts in every phase, zero fuel included, and a variable-arm tank's fuel load sits on top of its ballast fuel in the moment table. With destination alternates, also the loading at landing at each: the landing weight less its alternate fuel, which goes on coming out of the tanks as before landing. With aerodrome maximum weights, those maximums. Throws a RangeError for the first problem with the loads, the fuel loads, the ballast fuel, the installed equipment or the fuel used, alternate fuel included, and for a part with no lateral arm on a profile with lateral data. */
 export function findLoadingPhases(
   profile: AircraftProfile,
   loading: Loading,
@@ -52,19 +61,31 @@ export function findLoadingPhases(
   const rampWeight = zeroFuelWeight + fuelWeight;
   const takeoffWeight = rampWeight - startAndTaxiFuel;
   const landingWeight = takeoffWeight - loading.fuelBurned;
+  const landingFuelUsed = startAndTaxiFuel + loading.fuelBurned;
 
-  return {
+  const phases: LoadingPhases = {
     zeroFuel: findPhaseAfter(zeroFuelWeight, undefined),
     ramp: findPhaseAfter(rampWeight, 0),
     takeoff: findPhaseAfter(takeoffWeight, startAndTaxiFuel),
-    landing: findPhaseAfter(
-      landingWeight,
-      startAndTaxiFuel + loading.fuelBurned,
-    ),
+    landing: findPhaseAfter(landingWeight, landingFuelUsed),
   };
+  const { alternates } = loading;
+  if (alternates !== undefined) {
+    phases.alternateLandings = alternates.map(({ alternateFuel }) =>
+      findPhaseAfter(
+        landingWeight - alternateFuel,
+        landingFuelUsed + alternateFuel,
+      ),
+    );
+  }
+  const aerodromeMaxWeights = findAerodromeMaxWeights(loading);
+  if (aerodromeMaxWeights !== undefined) {
+    phases.aerodromeMaxWeights = aerodromeMaxWeights;
+  }
+  return phases;
 }
 
-/** Returns the weight, moment and CG arm after an amount of fuel used, from none at the ramp to the start and taxi fuel plus the fuel burned at landing, on a profile with lateral data the lateral moment and lateral CG arm, and on a profile with a cargo hook the weight on the hooks. Fuel comes out of the tanks as in findLoadingPhases. Throws a RangeError for any problem findLoadingPhases throws for, and for fuel used outside that range. */
+/** Returns the weight, moment and CG arm after an amount of fuel used, from none at the ramp to the start and taxi fuel plus the fuel burned at landing, or on to the farthest destination alternate's landing when the loading has alternates, on a profile with lateral data the lateral moment and lateral CG arm, and on a profile with a cargo hook the weight on the hooks. Fuel comes out of the tanks as in findLoadingPhases. Throws a RangeError for any problem findLoadingPhases throws for, and for fuel used outside that range. */
 export function findLoadingAtFuelUsed(
   profile: AircraftProfile,
   loading: Loading,
@@ -76,23 +97,69 @@ export function findLoadingAtFuelUsed(
   );
 
   const landingFuelUsed = loading.startAndTaxiFuel + loading.fuelBurned;
-  if (!(fuelUsed >= 0 && fuelUsed <= landingFuelUsed)) {
+  const lastFuelUsed = findLastLandingFuelUsed(loading);
+  if (!(fuelUsed >= 0 && fuelUsed <= lastFuelUsed)) {
     throw new RangeError(
-      `Fuel used ${fuelUsed} is outside 0 to ${landingFuelUsed}, ramp to landing`,
+      lastFuelUsed === landingFuelUsed
+        ? `Fuel used ${fuelUsed} is outside 0 to ${landingFuelUsed}, ramp to landing`
+        : `Fuel used ${fuelUsed} is outside 0 to ${lastFuelUsed}, ramp to the last alternate's landing`,
     );
   }
 
-  // Subtracted as findLoadingPhases does, so takeoff and landing match it exactly.
+  // Subtracted as findLoadingPhases does, so takeoff, landing and each alternate's landing match it exactly.
   const rampWeight = zeroFuelWeight + fuelWeight;
   const { startAndTaxiFuel, fuelBurned } = loading;
   let weight = rampWeight - fuelUsed;
-  if (fuelUsed > startAndTaxiFuel) {
+  if (fuelUsed > landingFuelUsed) {
+    const alternate = loading.alternates?.find(
+      ({ alternateFuel }) => landingFuelUsed + alternateFuel === fuelUsed,
+    );
+    weight =
+      rampWeight -
+      startAndTaxiFuel -
+      fuelBurned -
+      (alternate?.alternateFuel ?? fuelUsed - landingFuelUsed);
+  } else if (fuelUsed > startAndTaxiFuel) {
     const burned =
       fuelUsed === landingFuelUsed ? fuelBurned : fuelUsed - startAndTaxiFuel;
     weight = rampWeight - startAndTaxiFuel - burned;
   }
 
   return findPhaseAfter(weight, fuelUsed);
+}
+
+/** The fuel used at the last landing: the farthest destination alternate's, or the destination's when the loading has none. */
+function findLastLandingFuelUsed(loading: Loading): number {
+  const landingFuelUsed = loading.startAndTaxiFuel + loading.fuelBurned;
+  return Math.max(
+    landingFuelUsed,
+    ...(loading.alternates ?? []).map(
+      ({ alternateFuel }) => landingFuelUsed + alternateFuel,
+    ),
+  );
+}
+
+function findAerodromeMaxWeights(
+  loading: Loading,
+): AerodromeMaxWeights | undefined {
+  const maxWeights: AerodromeMaxWeights = {};
+  if (loading.aerodromeMaxTakeoffWeight !== undefined) {
+    maxWeights.takeoff = loading.aerodromeMaxTakeoffWeight;
+  }
+  if (loading.aerodromeMaxLandingWeight !== undefined) {
+    maxWeights.landing = loading.aerodromeMaxLandingWeight;
+  }
+  const alternates = loading.alternates ?? [];
+  if (
+    alternates.some(
+      (alternate) => alternate.aerodromeMaxLandingWeight !== undefined,
+    )
+  ) {
+    maxWeights.alternateLandings = alternates.map(
+      ({ aerodromeMaxLandingWeight }) => aerodromeMaxLandingWeight,
+    );
+  }
+  return Object.keys(maxWeights).length === 0 ? undefined : maxWeights;
 }
 
 interface PreparedLoading {
@@ -213,17 +280,31 @@ function prepareLoading(
 function describeFuelUsedProblem(problem: FuelUsedProblem): string {
   switch (problem.code) {
     case 'remainingFuelBelowMomentTable':
-      return ` in tank "${problem.tankId}" at ${problem.phase}`;
+      return ` in tank "${problem.tankId}" at ${describePhase(problem)}`;
     case 'unknownTank':
       return ` "${problem.tankId}" in burn sequence step ${problem.stepIndex}`;
     case 'tankNotInBurnSequence':
       return ` "${problem.tankId}"`;
     case 'burnStepOverFuel':
-      return ` in burn sequence step ${problem.stepIndex} at ${problem.phase}`;
+      return ` in burn sequence step ${problem.stepIndex} at ${describePhase(problem)}`;
     case 'fuelUsedBeyondBurnSequence':
-      return ` at ${problem.phase}`;
+      return ` at ${describePhase(problem)}`;
+    case 'alternateFuelOverRemainingFuel':
+      return ` in alternate ${problem.alternateIndex}`;
     case 'startAndTaxiFuelOverUsableFuel':
     case 'fuelBurnedOverRemainingFuel':
       return '';
   }
+}
+
+function describePhase({
+  phase,
+  alternateIndex,
+}: {
+  phase: string;
+  alternateIndex?: number;
+}): string {
+  return alternateIndex === undefined
+    ? phase
+    : `${phase} at alternate ${alternateIndex}`;
 }

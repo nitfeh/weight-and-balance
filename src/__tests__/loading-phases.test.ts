@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import {
   type AircraftProfile,
   type Loading,
+  type LoadingPhaseName,
   findLoadingAtFuelUsed,
   findLoadingPhases,
 } from '@/weight-and-balance.js';
@@ -1043,5 +1044,221 @@ describe('findLoadingPhases with ballast fuel', () => {
         ballastFuel: [{ tankId: 'aux', weight: 60 }],
       }),
     ).toThrow(/Ballast fuel 0 in tank "aux": overCapacity/);
+  });
+});
+
+// Ours: 1,800 lb at +43 empty, a 200 lb pilot at +37, and 150 lb of usable
+// fuel in each of a nose tank at +20 and a wing tank at +60, burned nose
+// first. Zero fuel is 2,000 lb and 84,800 lb-in; the ramp 2,300 lb and
+// 96,800 lb-in. 10 lb of start and taxi fuel and 80 lb burned en route come
+// out of the nose tank, which holds 60 lb at landing: 2,210 lb and
+// 95,000 lb-in.
+const noseAndWing: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  basicEmptyWeight: 1800,
+  basicEmptyArm: 43,
+  maxRampWeight: 2600,
+  maxTakeoffWeight: 2600,
+  maxLandingWeight: 2600,
+  stations: [
+    { type: 'seat', id: 'pilot', arm: 37 },
+    { type: 'cargo', id: 'noseBaggage', arm: 20, maxWeight: 100 },
+  ],
+  fuelTanks: [
+    { id: 'nose', arm: 20, capacity: 150, unusableFuel: 0 },
+    { id: 'wing', arm: 60, capacity: 150, unusableFuel: 0 },
+  ],
+  burnSequence: [{ tankIds: ['nose'] }, { tankIds: ['wing'] }],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 1500, arm: 40 },
+        { weight: 2600, arm: 40 },
+      ],
+      aftLimits: [
+        { weight: 1500, arm: 43.2 },
+        { weight: 2600, arm: 43.2 },
+      ],
+    },
+  ],
+};
+
+const noseAndWingLoading: Loading = {
+  installedEquipmentIds: [],
+  loads: [{ stationId: 'pilot', kind: 'person', weight: 200 }],
+  fuelLoads: [
+    { tankId: 'nose', weight: 150, basis: 'usable' },
+    { tankId: 'wing', weight: 150, basis: 'usable' },
+  ],
+  startAndTaxiFuel: 10,
+  fuelBurned: 80,
+};
+
+describe('findLoadingPhases with destination alternates', () => {
+  it("lands at each alternate with its alternate fuel burned past the destination's landing", () => {
+    // 50 lb more from the nose tank: 2,160 lb and 94,000 lb-in. 15 lb more:
+    // 2,195 lb and 94,700 lb-in.
+    const phases = findLoadingPhases(noseAndWing, {
+      ...noseAndWingLoading,
+      alternates: [{ alternateFuel: 50 }, { alternateFuel: 15 }],
+    });
+    expect(phases.landing).toEqual({
+      weight: 2210,
+      moment: 95000,
+      arm: 95000 / 2210,
+    });
+    expect(phases.alternateLandings).toEqual([
+      { weight: 2160, moment: 94000, arm: 94000 / 2160 },
+      { weight: 2195, moment: 94700, arm: 94700 / 2195 },
+    ]);
+    expect(phases.aerodromeMaxWeights).toBeUndefined();
+  });
+
+  it('leaves the phases as they are without alternates', () => {
+    const without = findLoadingPhases(noseAndWing, noseAndWingLoading);
+    expect(without).not.toHaveProperty('alternateLandings');
+    expect(without).not.toHaveProperty('aerodromeMaxWeights');
+    const { alternateLandings, ...withAlternates } = findLoadingPhases(
+      noseAndWing,
+      { ...noseAndWingLoading, alternates: [{ alternateFuel: 50 }] },
+    );
+    expect(alternateLandings).toHaveLength(1);
+    expect(withAlternates).toEqual(without);
+  });
+
+  it('gives an empty list for an empty list of alternates', () => {
+    expect(
+      findLoadingPhases(noseAndWing, { ...noseAndWingLoading, alternates: [] })
+        .alternateLandings,
+    ).toEqual([]);
+  });
+
+  it("holds the aerodromes' maximum weights the loading gives", () => {
+    const phases = findLoadingPhases(noseAndWing, {
+      ...noseAndWingLoading,
+      aerodromeMaxTakeoffWeight: 2280,
+      aerodromeMaxLandingWeight: 2200,
+      alternates: [
+        { alternateFuel: 50 },
+        { alternateFuel: 15, aerodromeMaxLandingWeight: 2150 },
+      ],
+    });
+    expect(phases.aerodromeMaxWeights).toEqual({
+      takeoff: 2280,
+      landing: 2200,
+      alternateLandings: [undefined, 2150],
+    });
+  });
+
+  it('holds only the maximum weights given', () => {
+    expect(
+      findLoadingPhases(noseAndWing, {
+        ...noseAndWingLoading,
+        aerodromeMaxLandingWeight: 2200,
+        alternates: [{ alternateFuel: 50 }],
+      }).aerodromeMaxWeights,
+    ).toEqual({ landing: 2200 });
+  });
+
+  it('accepts alternate fuel up to every bit of usable fuel left at landing', () => {
+    expect(
+      findLoadingPhases(noseAndWing, {
+        ...noseAndWingLoading,
+        alternates: [{ alternateFuel: 210 }],
+      }).alternateLandings,
+    ).toEqual([{ weight: 2000, moment: 84800, arm: 42.4 }]);
+  });
+
+  it('throws for alternate fuel more than is left at landing', () => {
+    expect(() =>
+      findLoadingPhases(noseAndWing, {
+        ...noseAndWingLoading,
+        alternates: [{ alternateFuel: 50 }, { alternateFuel: 210.5 }],
+      }),
+    ).toThrow(
+      new RangeError(
+        'Fuel used: alternateFuelOverRemainingFuel in alternate 1',
+      ),
+    );
+  });
+
+  it('names the alternate where the burn sequence runs out', () => {
+    expect(() =>
+      findLoadingPhases(noseAndWing, {
+        ...noseAndWingLoading,
+        // The sequence supplies 180 lb: 150 at alternate 0, 190 at alternate 1.
+        burnSequence: [
+          { tankIds: ['nose'] },
+          { tankIds: ['wing'], weight: 30 },
+        ],
+        alternates: [{ alternateFuel: 60 }, { alternateFuel: 100 }],
+      }),
+    ).toThrow(
+      new RangeError(
+        'Fuel used: fuelUsedBeyondBurnSequence at landing at alternate 1',
+      ),
+    );
+  });
+});
+
+describe('findLoadingAtFuelUsed with destination alternates', () => {
+  const loading: Loading = {
+    ...noseAndWingLoading,
+    alternates: [{ alternateFuel: 50 }, { alternateFuel: 15 }],
+  };
+
+  it('runs on to the farthest alternate', () => {
+    expect(findLoadingAtFuelUsed(noseAndWing, loading, 120)).toEqual({
+      weight: 2180,
+      moment: 94400,
+      arm: 94400 / 2180,
+    });
+    expect(() => findLoadingAtFuelUsed(noseAndWing, loading, 140.5)).toThrow(
+      new RangeError(
+        "Fuel used 140.5 is outside 0 to 140, ramp to the last alternate's landing",
+      ),
+    );
+  });
+
+  it("matches each alternate's landing exactly", () => {
+    let seed = 20261214;
+    const random = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    for (let run = 0; run < 500; run += 1) {
+      const startAndTaxiFuel = Math.round(random() * 200) / 10;
+      const fuelBurned = Math.round(random() * 1500) / 10;
+      const left = 300 - startAndTaxiFuel - fuelBurned;
+      const alternateFuels = [random(), random()].map(
+        (share) => Math.round(share * left * 10) / 10,
+      );
+      const alternated: Loading = {
+        ...noseAndWingLoading,
+        startAndTaxiFuel,
+        fuelBurned,
+        alternates: alternateFuels.map((alternateFuel) => ({ alternateFuel })),
+      };
+      const phases = findLoadingPhases(noseAndWing, alternated);
+      alternateFuels.forEach((alternateFuel, index) => {
+        expect(
+          findLoadingAtFuelUsed(
+            noseAndWing,
+            alternated,
+            startAndTaxiFuel + fuelBurned + alternateFuel,
+          ),
+        ).toEqual(phases.alternateLandings?.[index]);
+      });
+    }
+  });
+});
+
+describe('LoadingPhaseName', () => {
+  it('names the four phases and no others', () => {
+    expectTypeOf<LoadingPhaseName>().toEqualTypeOf<
+      'zeroFuel' | 'ramp' | 'takeoff' | 'landing'
+    >();
   });
 });

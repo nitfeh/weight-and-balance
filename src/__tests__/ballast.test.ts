@@ -1488,3 +1488,306 @@ describe('findBallastFuel: down to fuel exhausted', () => {
     });
   });
 });
+
+describe('ballast: destination alternates and aerodromes', () => {
+  // Ours: 1,800 lb at +43 empty, a 200 lb pilot at +37, 100 lb of nose
+  // baggage at +20, and 150 lb of usable fuel in each of a nose tank at +20
+  // and a wing tank at +60, burned nose first, within +40 to +43.2 at every
+  // weight. 10 lb of start and taxi fuel and 80 lb burned en route leave
+  // 60 lb in the nose tank at landing: 2,210 lb and 95,000 lb-in, +42.986.
+  const noseAndWing: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1800,
+    basicEmptyArm: 43,
+    maxRampWeight: 2600,
+    maxTakeoffWeight: 2600,
+    maxLandingWeight: 2600,
+    stations: [
+      { type: 'seat', id: 'pilot', arm: 37 },
+      { type: 'cargo', id: 'noseBaggage', arm: 20, maxWeight: 100 },
+    ],
+    fuelTanks: [
+      { id: 'nose', arm: 20, capacity: 150, unusableFuel: 0 },
+      { id: 'wing', arm: 60, capacity: 150, unusableFuel: 0 },
+    ],
+    burnSequence: [{ tankIds: ['nose'] }, { tankIds: ['wing'] }],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1500, arm: 40 },
+          { weight: 2600, arm: 40 },
+        ],
+        aftLimits: [
+          { weight: 1500, arm: 43.2 },
+          { weight: 2600, arm: 43.2 },
+        ],
+      },
+    ],
+  };
+  const noseAndWingLoading: Loading = {
+    installedEquipmentIds: [],
+    loads: [{ stationId: 'pilot', kind: 'person', weight: 200 }],
+    fuelLoads: [
+      { tankId: 'nose', weight: 150, basis: 'usable' },
+      { tankId: 'wing', weight: 150, basis: 'usable' },
+    ],
+    startAndTaxiFuel: 10,
+    fuelBurned: 80,
+  };
+  const isWithinFlightLimits = (
+    profile: AircraftProfile,
+    loading: Loading,
+  ): boolean =>
+    findViolations(
+      profile,
+      findLoadingPhases(profile, loading),
+      loading.loads,
+    ).every(({ severity }) => severity === 'warning') &&
+    checkCgPath(profile, loading).every(
+      ({ stretchesOutside }) => stretchesOutside.length === 0,
+    );
+  const withBaggage = (loading: Loading, weight: number): Loading => ({
+    ...loading,
+    loads: [
+      ...loading.loads,
+      { stationId: 'noseBaggage', kind: 'object', weight },
+    ],
+  });
+
+  it("finds temporary ballast for the CG at an alternate's landing", () => {
+    // 50 lb more from the nose tank: 2,160 lb and 94,000 lb-in, +43.519.
+    // 94,000 + 20 b ≤ 43.2 (2,160 + b) at b = 688 ÷ 23.2 = 29.655 lb.
+    const loading: Loading = {
+      ...noseAndWingLoading,
+      alternates: [{ alternateFuel: 50 }],
+    };
+    const result = findTemporaryBallast(
+      noseAndWing,
+      loading,
+      'noseBaggage',
+      'normal',
+      'withinFlightLimits',
+    );
+    if (result.status !== 'found') {
+      throw new Error('expected temporary ballast');
+    }
+    expect(result.weight).toBeCloseTo(688 / 23.2, 9);
+    expect(
+      isWithinFlightLimits(noseAndWing, withBaggage(loading, result.weight)),
+    ).toBe(true);
+    expect(
+      isWithinFlightLimits(
+        noseAndWing,
+        withBaggage(loading, result.weight * (1 - 1e-9)),
+      ),
+    ).toBe(false);
+  });
+
+  it("finds temporary ballast for the CG at an alternate's landing with the gear retracted", () => {
+    // Ours: 200 lb-in of gear retraction moment change. 15 lb more from the
+    // nose tank: 2,195 lb and 94,900 lb-in gear up, +43.235.
+    // 94,900 + 20 b ≤ 43.2 (2,195 + b) at b = 76 ÷ 23.2 = 3.276 lb.
+    const gearUp = { ...noseAndWing, gearRetractionMomentChange: 200 };
+    expect(
+      findTemporaryBallast(
+        gearUp,
+        noseAndWingLoading,
+        'noseBaggage',
+        'normal',
+        'withinFlightLimits',
+      ),
+    ).toMatchObject({ status: 'found', weight: 0 });
+    const loading: Loading = {
+      ...noseAndWingLoading,
+      alternates: [{ alternateFuel: 15 }],
+    };
+    const result = findTemporaryBallast(
+      gearUp,
+      loading,
+      'noseBaggage',
+      'normal',
+      'withinFlightLimits',
+    );
+    if (result.status !== 'found') {
+      throw new Error('expected temporary ballast');
+    }
+    expect(result.weight).toBeCloseTo(76 / 23.2, 9);
+    expect(
+      isWithinFlightLimits(gearUp, withBaggage(loading, result.weight)),
+    ).toBe(true);
+    expect(
+      isWithinFlightLimits(
+        gearUp,
+        withBaggage(loading, result.weight * (1 - 1e-9)),
+      ),
+    ).toBe(false);
+  });
+
+  it("finds no temporary ballast over an alternate's aerodrome maximum weight", () => {
+    // 2,180 lb at the alternate leaves 20 lb, short of 29.655 lb.
+    const result = findTemporaryBallast(
+      noseAndWing,
+      {
+        ...noseAndWingLoading,
+        alternates: [{ alternateFuel: 50, aerodromeMaxLandingWeight: 2180 }],
+      },
+      'noseBaggage',
+      'normal',
+      'withinFlightLimits',
+    );
+    expect(result.status).toBe('none');
+    expect(result.status === 'none' && result.cgOnlyWeight).toBeCloseTo(
+      688 / 23.2,
+      9,
+    );
+  });
+
+  describe('findTemporaryBallast: a moment table gap past landing', () => {
+    // Ours: 10,000 lb at +300 with 600 lb of cargo at +400 and a forward
+    // cargo station at +200, within +290 to +310. A wing tank whose moment
+    // table starts at 100 lb holds 1,500 lb, and a tail tank at +420 600 lb;
+    // the wing burns first, 400 lb to landing. At the table's lowest row,
+    // 1,400 lb used, the aircraft is 11,300 lb at 3,519,000 lb-in; with the
+    // wing empty, 1,500 lb used, 11,200 lb at 3,492,000 lb-in. Ballast b at
+    // +200 meets +310 there at b = 16,000 ÷ 110 = 145.45 lb and
+    // b = 20,000 ÷ 110 = 181.82 lb.
+    const wingAndTail: AircraftProfile = {
+      weightUnit: 'lb',
+      lengthUnit: 'in',
+      basicEmptyWeight: 10000,
+      basicEmptyArm: 300,
+      maxRampWeight: 16000,
+      maxTakeoffWeight: 16000,
+      maxLandingWeight: 16000,
+      stations: [
+        { type: 'cargo', id: 'aft', arm: 400 },
+        { type: 'cargo', id: 'fwd', arm: 200, maxWeight: 3000 },
+      ],
+      fuelTanks: [
+        {
+          id: 'wing',
+          capacity: 2000,
+          unusableFuel: 0,
+          momentTable: [
+            { weight: 100, moment: 27000 },
+            { weight: 2000, moment: 540000 },
+          ],
+        },
+        { id: 'tail', arm: 420, capacity: 600, unusableFuel: 0 },
+      ],
+      burnSequence: [{ tankIds: ['wing'] }, { tankIds: ['tail'] }],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 10000, arm: 290 },
+            { weight: 16000, arm: 290 },
+          ],
+          aftLimits: [
+            { weight: 10000, arm: 310 },
+            { weight: 16000, arm: 310 },
+          ],
+        },
+      ],
+    };
+    const wingAndTailLoading = (alternateFuel: number): Loading => ({
+      installedEquipmentIds: [],
+      loads: [{ stationId: 'aft', kind: 'object', weight: 600 }],
+      fuelLoads: [
+        { tankId: 'wing', weight: 1500, basis: 'usable' },
+        { tankId: 'tail', weight: 600, basis: 'usable' },
+      ],
+      startAndTaxiFuel: 0,
+      fuelBurned: 400,
+      alternates: [{ alternateFuel }],
+    });
+    const withFwd = (loading: Loading, weight: number): Loading => ({
+      ...loading,
+      loads: [...loading.loads, { stationId: 'fwd', kind: 'object', weight }],
+    });
+
+    it.each([
+      // The alternate lands at the table's lowest row.
+      [1000, 16000 / 110],
+      // The alternate lands with the wing empty and 450 lb in the tail.
+      [1150, 20000 / 110],
+    ])('finds it with alternate fuel of %d lb', (alternateFuel, needed) => {
+      const loading = wingAndTailLoading(alternateFuel);
+      const result = findTemporaryBallast(
+        wingAndTail,
+        loading,
+        'fwd',
+        'normal',
+        'withinFlightLimits',
+      );
+      expect(result.status === 'found' && result.weight).toBeCloseTo(needed, 9);
+      if (result.status === 'found') {
+        expect(
+          isWithinFlightLimits(wingAndTail, withFwd(loading, result.weight)),
+        ).toBe(true);
+        expect(
+          isWithinFlightLimits(
+            wingAndTail,
+            withFwd(loading, result.weight * (1 - 1e-9)),
+          ),
+        ).toBe(false);
+      }
+    });
+  });
+
+  describe('findBallastFuel', () => {
+    // 1,097.239 lb of ballast fuel, as aftHeavy alone needs.
+    const needed = -15200 + Math.sqrt(265600000);
+
+    it("finds none over an alternate's aerodrome maximum weight", () => {
+      // The alternate lands at 11,400 lb; 11,900 lb leaves 500 lb of room.
+      const result = findBallastFuel(
+        jet,
+        {
+          ...aftHeavy,
+          alternates: [
+            { alternateFuel: 200, aerodromeMaxLandingWeight: 11900 },
+          ],
+        },
+        ['left', 'right'],
+        'normal',
+      );
+      expect(result.status).toBe('none');
+      expect(result.status === 'none' && result.cgOnlyWeight).toBeCloseTo(
+        needed,
+        9,
+      );
+    });
+
+    it("finds it within an alternate's aerodrome maximum weight", () => {
+      const result = findBallastFuel(
+        jet,
+        {
+          ...aftHeavy,
+          alternates: [
+            { alternateFuel: 200, aerodromeMaxLandingWeight: 12600 },
+          ],
+        },
+        ['left', 'right'],
+        'normal',
+      );
+      expect(result.status === 'found' && result.weight).toBeCloseTo(needed, 9);
+    });
+
+    it.each([
+      ['takeoff', { aerodromeMaxTakeoffWeight: 14000 }],
+      ['landing', { aerodromeMaxLandingWeight: 12000 }],
+    ])("finds none over the %s aerodrome's maximum weight", (_, figure) => {
+      expect(
+        findBallastFuel(
+          jet,
+          { ...aftHeavy, ...figure },
+          ['left', 'right'],
+          'normal',
+        ),
+      ).toMatchObject({ status: 'none' });
+    });
+  });
+});
