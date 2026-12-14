@@ -103,6 +103,7 @@ export function convertProfile(
   const {
     basicEmptyLateralArm,
     emptyWeightCgRange,
+    maxLandingWeightLine,
     maxZeroFuelWeight,
     maxExternalLoadGrossWeight,
     burnSequence,
@@ -131,6 +132,12 @@ export function convertProfile(
     maxRampWeight: weight(profile.maxRampWeight),
     maxTakeoffWeight: weight(profile.maxTakeoffWeight),
     maxLandingWeight: weight(profile.maxLandingWeight),
+    ...(maxLandingWeightLine && {
+      maxLandingWeightLine: maxLandingWeightLine.map((linePoint) => ({
+        arm: length(linePoint.arm),
+        weight: weight(linePoint.weight),
+      })),
+    }),
     ...(maxZeroFuelWeight !== undefined && {
       maxZeroFuelWeight: weight(maxZeroFuelWeight),
     }),

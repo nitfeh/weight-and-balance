@@ -1173,3 +1173,70 @@ describe('convertLoading with ballast fuel', () => {
     });
   });
 });
+
+describe('convertProfile with a maximum landing weight line', () => {
+  // Note 6 of TCDS A00009CH, excerpted in FAA-H-8083-1B, Fig. 2-15
+  // (p. 2-10): 3,210 lb at 141.4 in to 3,400 lb at 142.7 in. Ours: the rest,
+  // with an envelope that reaches 3,400 lb.
+  const profile: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 2400,
+    basicEmptyArm: 139,
+    maxRampWeight: 3400,
+    maxTakeoffWeight: 3400,
+    maxLandingWeight: 3400,
+    maxLandingWeightLine: [
+      { arm: 141.4, weight: 3210 },
+      { arm: 142.7, weight: 3400 },
+    ],
+    stations: [{ type: 'seatRow', id: 'front', arm: 143.5, seats: 2 }],
+    fuelTanks: [{ id: 'main', arm: 154.9, capacity: 552, unusableFuel: 12 }],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 2100, arm: 137.8 },
+          { weight: 2700, arm: 138.5 },
+          { weight: 3210, arm: 141.4 },
+          { weight: 3400, arm: 142 },
+        ],
+        aftLimits: [
+          { weight: 2100, arm: 148.1 },
+          { weight: 3400, arm: 148.1 },
+        ],
+      },
+    ],
+  };
+
+  it('converts each point of the line', () => {
+    expect(convertProfile(profile, kgMm).maxLandingWeightLine).toEqual([
+      { arm: 141.4 * 25.4, weight: 3210 * lb },
+      { arm: 142.7 * 25.4, weight: 3400 * lb },
+    ]);
+  });
+
+  it('finds the same violations in either unit', () => {
+    // Ours: a landing over the line, as 3,300 lb at 141.85 in.
+    const loading: Loading = {
+      installedEquipmentIds: [],
+      loads: [
+        { stationId: 'front', kind: 'person', weight: 215 },
+        { stationId: 'front', kind: 'person', weight: 215 },
+      ],
+      fuelLoads: [{ tankId: 'main', weight: 536, basis: 'usable' }],
+      startAndTaxiFuel: 6,
+      fuelBurned: 60,
+    };
+    const metric = convertProfile(profile, kgMm);
+    const metricLoading = convertLoading(profile, loading, kgMm);
+    const codes = (target: AircraftProfile, at: Loading) =>
+      findViolations(target, findLoadingPhases(target, at), at.loads).map(
+        ({ code }) => code,
+      );
+
+    expect(codes(profile, loading)).toEqual(['overMaxLandingWeightLine']);
+    expect(codes(metric, metricLoading)).toEqual(['overMaxLandingWeightLine']);
+    expect(findProfileProblems(metric)).toEqual([]);
+  });
+});

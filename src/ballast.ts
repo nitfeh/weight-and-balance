@@ -40,7 +40,11 @@ import {
   type LoadingPhases,
   findLoadingPhases,
 } from '@/loading-phases.js';
-import { checkLoadingPhases, isMaxWeightChecked } from '@/phase-checks.js';
+import {
+  type PhaseCheck,
+  checkLoadingPhases,
+  isMaxWeightChecked,
+} from '@/phase-checks.js';
 import { findQuadraticRoots } from '@/quadratic.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type {
@@ -179,7 +183,7 @@ export function findTemporaryBallast(
 }
 
 /**
- * Returns the least ballast fuel, shared among the given tanks in proportion to their usable capacity, that keeps a loading within one envelope category's limits all the way to flight fuel exhausted: every error, at each destination alternate's landing and its aerodrome too, every violation at zero fuel, the CG at zero fuel with the landing gear retracted on a profile with a gear retraction moment change, as at takeoff and landing, and the CG path from takeoff until no usable fuel is left, as checkCgPath checks it with `toFuelExhausted`. Past the destination's landing the fuel burns by the burn sequence, each step burning at most what its tanks hold, and then from every tank together. Where a tank's fuel, with its ballast fuel, is below its moment table's lowest row, the table gives no moment, so the path there is checked only where the tank reaches that row and where it is empty; a weight with a tank below its table where a step ends, or before landing, doesn't meet the goal. Ballast fuel is added to any the loading already lists. Each weight is judged by findViolations and the CG path's stretches outside each envelope; the least is a weight they pass, with none found below it that passes, its boundary narrowed until the next floating-point number down fails. Within the checks' rounding, a few dozen units in the last place, passing and failing can alternate, so a weight a little lower may pass too.
+ * Returns the least ballast fuel, shared among the given tanks in proportion to their usable capacity, that keeps a loading within one envelope category's limits all the way to flight fuel exhausted: every error, at each destination alternate's landing and its aerodrome too, every violation at zero fuel, the CG at zero fuel with the landing gear retracted on a profile with a gear retraction moment change, as at takeoff and landing, the zero fuel weight against the maximum landing weight line on a profile with one, as at landing, and the CG path from takeoff until no usable fuel is left, as checkCgPath checks it with `toFuelExhausted`. Past the destination's landing the fuel burns by the burn sequence, each step burning at most what its tanks hold, and then from every tank together. Where a tank's fuel, with its ballast fuel, is below its moment table's lowest row, the table gives no moment, so the path there is checked only where the tank reaches that row and where it is empty; a weight with a tank below its table where a step ends, or before landing, doesn't meet the goal. Ballast fuel is added to any the loading already lists. Each weight is judged by findViolations and the CG path's stretches outside each envelope; the least is a weight they pass, with none found below it that passes, its boundary narrowed until the next floating-point number down fails. Within the checks' rounding, a few dozen units in the last place, passing and failing can alternate, so a weight a little lower may pass too.
  * Returns `blocked` with the violations ballast fuel can't change when a station or combined limit is over its maximum.
  * Throws a RangeError for any problem findLoadingPhases throws for, when the category has no envelope, and when no tank is given or a tank is unknown or given twice.
  */
@@ -480,7 +484,7 @@ function isWithinGoal(
     if (
       findViolations(profile, phases, loading.loads).some(goal.isCounted) ||
       (goal.isToFuelExhausted &&
-        findExhaustedGearUpViolations(profile, phases, loading.loads).some(
+        findExhaustedViolations(profile, phases, loading.loads).some(
           goal.isCounted,
         ))
     ) {
@@ -553,17 +557,23 @@ function toFuelExhaustedPhases(phases: LoadingPhases): LoadingPhases {
   };
 }
 
-/** The violations at flight fuel exhausted with the landing gear retracted; none on a profile without a gear retraction moment change. */
-function findExhaustedGearUpViolations(
+/** The violations at flight fuel exhausted that the destination's landing doesn't already find: the CG with the landing gear retracted on a profile with a gear retraction moment change, and the weight against the maximum landing weight line on a profile with one, a landing at zero fuel weight. */
+function findExhaustedViolations(
   profile: AircraftProfile,
   phases: LoadingPhases,
   loads: Loading['loads'],
 ): Violation[] {
-  if (profile.gearRetractionMomentChange === undefined) {
+  if (
+    profile.gearRetractionMomentChange === undefined &&
+    profile.maxLandingWeightLine === undefined
+  ) {
     return [];
   }
   return findViolations(profile, toFuelExhaustedPhases(phases), loads).filter(
-    (violation) => 'isGearUp' in violation,
+    (violation) =>
+      'isGearUp' in violation ||
+      (violation.code === 'overMaxLandingWeightLine' &&
+        violation.phase === 'landing'),
   );
 }
 
@@ -638,6 +648,23 @@ function findGoalMargins(
       });
     }
 
+    addLineMargins(
+      margins,
+      'line:landing',
+      checks.landing,
+      phases.landing,
+      goal,
+    );
+    if (goal.isToFuelExhausted && profile.maxLandingWeightLine !== undefined) {
+      const exhausted = toFuelExhaustedPhases(phases);
+      addLineMargins(
+        margins,
+        'line:exhausted',
+        checkLoadingPhases(profile, exhausted).landing,
+        exhausted.landing,
+        goal,
+      );
+    }
     for (const phaseName of ['takeoff', 'landing'] as const) {
       const aerodrome = checks[phaseName].aerodrome;
       if (aerodrome !== undefined) {
@@ -648,6 +675,16 @@ function findGoalMargins(
       const aerodrome = checks.alternateLandings?.[alternateIndex]?.aerodrome;
       if (aerodrome !== undefined) {
         margins.set(`aerodrome:${alternateIndex}`, aerodrome.weightMargin);
+      }
+      const alternateCheck = checks.alternateLandings?.[alternateIndex];
+      if (alternateCheck !== undefined) {
+        addLineMargins(
+          margins,
+          `line:alternate:${alternateIndex}`,
+          alternateCheck,
+          alternate,
+          goal,
+        );
       }
       const points: [string, LoadingPhase][] = [
         [`alternate:${alternateIndex}`, alternate],
@@ -724,6 +761,24 @@ function findGoalMargins(
     }
   }
   return margins;
+}
+
+/** The margin to the maximum landing weight line for each envelope in the goal's category, times the weight, so that it runs as a quadratic in ballast weight along each straight stretch of the line. */
+function addLineMargins(
+  margins: Map<string, number>,
+  key: string,
+  check: Pick<PhaseCheck, 'maxLandingWeightLines'>,
+  point: { weight: number },
+  goal: Goal,
+): void {
+  for (const line of check.maxLandingWeightLines ?? []) {
+    if (line.category === goal.category) {
+      margins.set(
+        `${key}:${line.envelopeIndex}`,
+        line.weightMargin * point.weight,
+      );
+    }
+  }
 }
 
 function addCgMargins(

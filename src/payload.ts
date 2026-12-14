@@ -14,7 +14,9 @@ import {
 } from '@/loading-phases.js';
 import { findLoadProblems } from '@/loads.js';
 import {
+  type AerodromeWeightCheck,
   type LoadingPhaseChecks,
+  type PhaseCheck,
   checkLoadingPhases,
   isMaxWeightChecked,
 } from '@/phase-checks.js';
@@ -26,29 +28,32 @@ import type {
   RemainingPayloadOptions,
 } from '@/schemas/payload.js';
 
-/** A weight limit that caps payload: a phase's maximum weight, an aerodrome's maximum weight for this flight, the maximum external-load gross weight, the top of an envelope or a lateral envelope, or a cargo hook's rating. */
+/** A weight limit that caps payload: a phase's maximum weight, the maximum landing weight line, an aerodrome's maximum weight for this flight, the maximum external-load gross weight, the top of an envelope or a lateral envelope, or a cargo hook's rating. */
 export type PayloadLimitName =
   | 'maxZeroFuelWeight'
   | 'maxRampWeight'
   | 'maxTakeoffWeight'
   | 'maxLandingWeight'
+  | 'maxLandingWeightLine'
   | 'aerodromeMaxWeight'
   | 'maxExternalLoadGrossWeight'
   | 'envelopeMaxWeight'
   | 'lateralEnvelopeMaxWeight'
   | 'cargoHookMaxWeight';
 
-/** A limit on a planned flight's payload: every limit but the external-load ones. */
+/** A limit on a planned flight's payload: every limit but the external-load ones and the maximum landing weight line. */
 export type PlanPayloadLimitName = Exclude<
   PayloadLimitName,
-  'maxExternalLoadGrossWeight' | 'cargoHookMaxWeight'
+  'maxExternalLoadGrossWeight' | 'cargoHookMaxWeight' | 'maxLandingWeightLine'
 >;
 
 /** A phase's maximum weight, an aerodrome's maximum weight, or the maximum external-load gross weight, at one phase. `alternateIndex` marks an aerodrome's maximum weight at a destination alternate's landing. */
 export interface MaxWeightLimit<
   Name extends PayloadLimitName = Exclude<
     PayloadLimitName,
-    EnvelopeTopLimit['limit'] | 'cargoHookMaxWeight'
+    | EnvelopeTopLimit['limit']
+    | MaxLandingWeightLineLimit['limit']
+    | 'cargoHookMaxWeight'
   >,
 > {
   limit: Name;
@@ -61,6 +66,15 @@ export interface MaxWeightLimit<
 export interface EnvelopeTopLimit {
   limit: 'envelopeMaxWeight' | 'lateralEnvelopeMaxWeight';
   phase: LoadingPhaseName;
+  envelopeIndex: number;
+  maxWeight: number;
+}
+
+/** The maximum landing weight line for an envelope at a landing, at the landing's CG. `envelopeIndex` is the envelope's place in `cgEnvelopes`, and `maxWeight` the line's weight that checkLoadingPhases gives for it. `alternateIndex` marks a landing at a destination alternate. */
+export interface MaxLandingWeightLineLimit {
+  limit: 'maxLandingWeightLine';
+  phase: LoadingPhaseName;
+  alternateIndex?: number;
   envelopeIndex: number;
   maxWeight: number;
 }
@@ -85,8 +99,8 @@ export interface MaximumPayload {
   limits: PayloadLimit[];
 }
 
-/** One limit on a loading, with the weight the loading can still take before it, negative when over. */
-export type RemainingPayloadLimit = PhaseLimit & {
+/** One limit on a loading, with the weight the loading can still take before it, negative when over. The room to a maximum landing weight line holds only for weight added or removed at the landing's CG. */
+export type RemainingPayloadLimit = (PhaseLimit | MaxLandingWeightLineLimit) & {
   remaining: number;
   isLimiting: boolean;
 };
@@ -95,7 +109,9 @@ type PlanLimit =
   | MaxWeightLimit<Exclude<PlanPayloadLimitName, EnvelopeTopLimit['limit']>>
   | EnvelopeTopLimit;
 
-type PhaseRoom = PhaseLimit & { remaining: number };
+type PhaseRoom = (PhaseLimit | MaxLandingWeightLineLimit) & {
+  remaining: number;
+};
 
 /** A cargo hook's rating, with the weight it can still take before it, negative when over. */
 export interface CargoHookLimit {
@@ -112,7 +128,7 @@ export interface RemainingExternalLoad {
   limits: (RemainingPayloadLimit | CargoHookLimit)[];
 }
 
-/** A loading's payload, the weight it can still take on the landing gear, negative when over, and every limit with its room, in the order of `MaximumPayload`'s limits, with the maximum external-load gross weight after each aerodrome's maximum. `externalLoad` is present on a profile with a cargo hook. A limit at a destination alternate's landing has `phase: 'landing'` and its `alternateIndex`. */
+/** A loading's payload, the weight it can still take on the landing gear, negative when over, and every limit with its room, in the order of `MaximumPayload`'s limits, with the maximum external-load gross weight after each aerodrome's maximum, and at the destination's landing and then each alternate's, after its other limits, the maximum landing weight line for each envelope in the category. `externalLoad` is present on a profile with a cargo hook. A limit at a destination alternate's landing has `phase: 'landing'` and its `alternateIndex`. */
 export interface RemainingPayload {
   payload: number;
   remainingPayload: number;
@@ -135,7 +151,7 @@ const maxWeightNames = {
 } as const;
 
 /**
- * Returns the most payload a planned flight can carry (FAA-H-8083-1B p. 9‑10): the least of each limit's maximum weight less the fuel aboard at its phase (ramp fuel at the ramp, takeoff fuel at takeoff, reserve fuel at landing, none at zero fuel, and at a destination alternate's landing the reserve fuel less its alternate fuel) and less the operating weight: the basic operating weight plus `aircraftItemLoads`, the loads at aircraft items holding oil or unusable fuel, which are not payload. The limits are the maximum zero-fuel weight when the profile has one, the maximum ramp, takeoff and landing weights, the departure's and the destination's maximum weight when the options give them, at takeoff and landing the top of each envelope and lateral envelope in the category, and each alternate's aerodrome maximum weight when it has one (ICAO Annex 6, 5.2.7). An alternate's other weight limits never cap the payload before the destination's. The payload goes inside the aircraft, so a maximum external-load gross weight never applies. CG, station and combined limits are not counted: they depend on where the payload goes, which findViolations judges on the loading.
+ * Returns the most payload a planned flight can carry (FAA-H-8083-1B p. 9‑10): the least of each limit's maximum weight less the fuel aboard at its phase (ramp fuel at the ramp, takeoff fuel at takeoff, reserve fuel at landing, none at zero fuel, and at a destination alternate's landing the reserve fuel less its alternate fuel) and less the operating weight: the basic operating weight plus `aircraftItemLoads`, the loads at aircraft items holding oil or unusable fuel, which are not payload. The limits are the maximum zero-fuel weight when the profile has one, the maximum ramp, takeoff and landing weights, the departure's and the destination's maximum weight when the options give them, at takeoff and landing the top of each envelope and lateral envelope in the category, and each alternate's aerodrome maximum weight when it has one (ICAO Annex 6, 5.2.7). An alternate's other weight limits never cap the payload before the destination's. The payload goes inside the aircraft, so a maximum external-load gross weight never applies. CG, station and combined limits and the maximum landing weight line are not counted: they depend on where the payload goes, which findViolations judges on the loading.
  * The figures are differences of the profile's numbers, not rounded, and a display should round them down. Rounded down or not, a loading of exactly the payload can be a unit in the last place over a limit, as any loading exactly at a limit can.
  * Throws a RangeError for an unknown equipment id, the first problem findFuelPlanProblems finds with the options' alternates, a category with no envelope, and an aircraft item load that findLoadProblems finds a problem with or that is not at an aircraft item holding oil or unusable fuel.
  */
@@ -222,7 +238,7 @@ export function findMaximumPayload(
 }
 
 /**
- * Returns a loading's payload, every load but those at aircraft items holding oil or unusable fuel, and the weight it can still take on the landing gear before a limit, negative when over: the least of each phase's weight margin to its maximum (zero fuel only with a maximum zero-fuel weight), at takeoff and landing with an external load the margin to the maximum external-load gross weight, and the weight margin to the top of each envelope and lateral envelope in the category that checkLoadingPhases gives at takeoff and landing. The margins are checkLoadingPhases' own, so the room is negative exactly when a weight check fails. Ballast fuel is in the zero fuel weight, so it takes room without being payload.
+ * Returns a loading's payload, every load but those at aircraft items holding oil or unusable fuel, and the weight it can still take on the landing gear before a limit, negative when over: the least of each phase's weight margin to its maximum (zero fuel only with a maximum zero-fuel weight), at takeoff and landing with an external load the margin to the maximum external-load gross weight, and the weight margin to the top of each envelope and lateral envelope in the category that checkLoadingPhases gives at takeoff and landing. The margins are checkLoadingPhases' own, so the room is negative exactly when a weight check fails. On a profile with a maximum landing weight line, `limits` also has the room to the line for each envelope in the category at each landing, which holds only for weight added or removed at the landing's CG, since the line moves with the CG; it is left out of `remainingPayload` and never limiting. Ballast fuel is in the zero fuel weight, so it takes room without being payload.
  * On a profile with a cargo hook, `externalLoad` is the weight the hooks can still take. The hooks' room is the sum of each hook's rating less its loads, or the most a hook is over its rating. With a maximum external-load gross weight, its `remaining` is the least of the hooks' room, the gross maximum less the takeoff and the landing weight, and an envelope's or lateral envelope's top below the phase's maximum weight less the phase's weight. Without one, the hook load is on the landing gear, so its `remaining` is the least of the hooks' room and `remainingPayload`, and its limits are the hooks' ratings alone.
  * CG, combined limits and the maximums of stations other than cargo hooks are not counted: findViolations judges them. The figures are not rounded, and a display should round them down. Rounded down or not, a loading that fills the room exactly can be a unit in the last place over a limit.
  * Throws a RangeError for any problem findLoadingPhases throws for, and for a category with no envelope.
@@ -238,14 +254,18 @@ export function findRemainingPayload(
 
   const limits = findLoadingLimits(profile, checks, category);
   const remainingPayload = Math.min(
-    ...limits.map(({ remaining }) => remaining),
+    ...limits
+      .filter(({ limit }) => limit !== 'maxLandingWeightLine')
+      .map(({ remaining }) => remaining),
   );
   const result: RemainingPayload = {
     payload: sumPayload(profile, loading),
     remainingPayload,
     limits: limits.map((limit) => ({
       ...limit,
-      isLimiting: limit.remaining === remainingPayload,
+      isLimiting:
+        limit.limit !== 'maxLandingWeightLine' &&
+        limit.remaining === remainingPayload,
     })),
   };
 
@@ -385,8 +405,35 @@ function findLoadingLimits(
         limits.push({ ...top, remaining: envelopeCheck.weightMargin });
       }
     }
+    limits.push(...findLineLimits(check, category));
   }
-  return [...limits, ...findAlternateAerodromeLimits(checks)];
+  (checks.alternateLandings ?? []).forEach((alternate, alternateIndex) => {
+    if (alternate.aerodrome !== undefined) {
+      limits.push(
+        toAlternateAerodromeLimit(alternate.aerodrome, alternateIndex),
+      );
+    }
+    limits.push(...findLineLimits(alternate, category, alternateIndex));
+  });
+  return limits;
+}
+
+/** The room to the maximum landing weight line for each envelope in the category, at a landing that has the line's checks. */
+function findLineLimits(
+  check: Pick<PhaseCheck, 'maxLandingWeightLines'>,
+  category: string,
+  alternateIndex?: number,
+): PhaseRoom[] {
+  return (check.maxLandingWeightLines ?? [])
+    .filter((line) => line.category === category)
+    .map(({ envelopeIndex, maxWeight, weightMargin }) => ({
+      limit: 'maxLandingWeightLine' as const,
+      phase: 'landing' as const,
+      ...(alternateIndex !== undefined && { alternateIndex }),
+      envelopeIndex,
+      maxWeight,
+      remaining: weightMargin,
+    }));
 }
 
 /** Each destination alternate's aerodrome maximum weight with the room to it, when the loading gives one. */
@@ -395,16 +442,21 @@ function findAlternateAerodromeLimits(checks: LoadingPhaseChecks): PhaseRoom[] {
     ({ aerodrome }, alternateIndex) =>
       aerodrome === undefined
         ? []
-        : [
-            {
-              limit: 'aerodromeMaxWeight' as const,
-              phase: 'landing' as const,
-              alternateIndex,
-              maxWeight: aerodrome.maxWeight,
-              remaining: aerodrome.weightMargin,
-            },
-          ],
+        : [toAlternateAerodromeLimit(aerodrome, alternateIndex)],
   );
+}
+
+function toAlternateAerodromeLimit(
+  aerodrome: AerodromeWeightCheck,
+  alternateIndex: number,
+): PhaseRoom {
+  return {
+    limit: 'aerodromeMaxWeight',
+    phase: 'landing',
+    alternateIndex,
+    maxWeight: aerodrome.maxWeight,
+    remaining: aerodrome.weightMargin,
+  };
 }
 
 function findRemainingExternalLoad(

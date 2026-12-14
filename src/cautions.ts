@@ -19,7 +19,12 @@ import type {
   LoadingPhaseName,
   LoadingPhases,
 } from '@/loading-phases.js';
-import { checkLoadingPhases, isMaxWeightChecked } from '@/phase-checks.js';
+import { findReportedMaxLandingWeightLines } from '@/max-landing-weight-line.js';
+import {
+  type PhaseCheck,
+  checkLoadingPhases,
+  isMaxWeightChecked,
+} from '@/phase-checks.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type { CautionThresholds } from '@/schemas/caution-thresholds.js';
 import type { CgEnvelope } from '@/schemas/cg-envelope.js';
@@ -42,6 +47,19 @@ export interface ExternalLoadGrossWeightCaution {
   phase: LoadingPhaseName;
   limit: number;
   actual: number;
+  margin: number;
+}
+
+/** A landing's whole weight at or below the maximum landing weight line for an envelope by no more than the threshold, for an envelope the landing is not above, where the line is below the profile's maximum landing weight or the landing carries an external load that maximum leaves out. `limit` is the line's least weight over the CG range the envelope's curtailment leaves around the CG, and on a curtailed envelope `uncurtailedLimit` is the line's weight at the CG. `arm` is the landing's CG. `alternateIndex` marks a landing at a destination alternate. `margin` is the limit minus the weight. */
+export interface MaxLandingWeightLineCaution {
+  code: 'nearMaxLandingWeightLine';
+  phase: LoadingPhaseName;
+  alternateIndex?: number;
+  category: string;
+  limit: number;
+  uncurtailedLimit?: number;
+  actual: number;
+  arm: number;
   margin: number;
 }
 
@@ -92,6 +110,7 @@ export interface CombinedLimitCaution {
 export type Caution =
   | PhaseWeightCaution
   | ExternalLoadGrossWeightCaution
+  | MaxLandingWeightLineCaution
   | EnvelopeCaution
   | LateralEnvelopeCaution
   | StationWeightCaution
@@ -108,7 +127,7 @@ const phaseNames: readonly LoadingPhaseName[] = [
 ];
 
 /**
- * Returns every limit that holds with a margin no greater than its threshold, in the order findViolations uses: for each phase in flight order, its maximum weight, at takeoff and landing the maximum external-load gross weight, and then each envelope's maximum weight, forward limit and aft limit in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each lateral envelope's left and right limits in profile order, and at takeoff and landing with the gear retracted, those of each lateral envelope in weight bands again; then each destination alternate's landing in the loading's order, its CG limits only, as the destination's landing; then each station and each combined limit in profile order. A loading on a limit has a margin of zero. A broken limit is a violation, not a caution. The ramp has no caution for an envelope's maximum weight, and a ramp weight above an envelope's or a lateral envelope's top is checked against the limits there; so is any phase with an external load on a profile with a maximum external-load gross weight, gear up too, when that top is at or above the phase's maximum weight. A lateral envelope's top and an aerodrome's maximum weight have no caution.
+ * Returns every limit that holds with a margin no greater than its threshold, in the order findViolations uses: for each phase in flight order, its maximum weight, at takeoff and landing the maximum external-load gross weight, at landing the maximum landing weight line for each envelope in profile order, and then each envelope's maximum weight, forward limit and aft limit in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each lateral envelope's left and right limits in profile order, and at takeoff and landing with the gear retracted, those of each lateral envelope in weight bands again; then each destination alternate's landing in the loading's order, its maximum landing weight line and CG limits only, as the destination's landing; then each station and each combined limit in profile order. A loading on a limit has a margin of zero. A broken limit is a violation, not a caution. The ramp has no caution for an envelope's maximum weight, and a ramp weight above an envelope's or a lateral envelope's top is checked against the limits there; so is any phase with an external load on a profile with a maximum external-load gross weight, gear up too, when that top is at or above the phase's maximum weight. A lateral envelope's top and an aerodrome's maximum weight have no caution. The maximum landing weight line uses the phase weight threshold and has a caution only where findViolations would report it.
  * A caution at a destination alternate's landing has `phase: 'landing'` and its `alternateIndex`: an app telling the destination's landing from an alternate's must read both.
  * Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes and a lateral threshold is given.
  */
@@ -168,6 +187,16 @@ export function findCautions(
         margin: check.externalLoad.grossWeightMargin,
       });
     }
+
+    cautions.push(
+      ...findMaxLandingWeightLineCautions(
+        profile,
+        check,
+        phase,
+        phases[phase],
+        phaseWeight,
+      ),
+    );
 
     profile.cgEnvelopes.forEach((envelope, index) => {
       const envelopeCheck = check.envelopes[index];
@@ -276,6 +305,7 @@ export function findCautions(
         profile,
         alternate,
         gearUpAlternates?.[alternateIndex],
+        phaseChecks.alternateLandings?.[alternateIndex],
         thresholds,
       ).map((caution) => ({ ...caution, alternateIndex })),
     );
@@ -310,15 +340,27 @@ export function findCautions(
   return cautions;
 }
 
-/** The cautions at a destination alternate's landing, before `alternateIndex` is added: its CG near each envelope's and lateral envelope's limits, gear down and gear up, held at an envelope's top as the destination's landing is. */
+/** The cautions at a destination alternate's landing, before `alternateIndex` is added: its weight near the maximum landing weight line, and its CG near each envelope's and lateral envelope's limits, gear down and gear up, held at an envelope's top as the destination's landing is. */
 function findAlternateLandingCautions(
   profile: AircraftProfile,
   alternate: LoadingPhase,
   gearUp: LoadingPhase | undefined,
-  { cgArm, lateralArm: lateralThreshold }: CautionThresholds,
+  check: Pick<PhaseCheck, 'maxLandingWeightLines' | 'envelopes'> | undefined,
+  { cgArm, lateralArm: lateralThreshold, phaseWeight }: CautionThresholds,
 ): Caution[] {
   const cautions: Caution[] = [];
   const phase = 'landing';
+  if (check !== undefined) {
+    cautions.push(
+      ...findMaxLandingWeightLineCautions(
+        profile,
+        check,
+        phase,
+        alternate,
+        phaseWeight,
+      ),
+    );
+  }
   const isAtTop = (envelopeMaxWeight: number) =>
     isCheckedAtEnvelopeTop(
       profile,
@@ -367,6 +409,29 @@ function findAlternateLandingCautions(
   }
 
   return cautions;
+}
+
+function findMaxLandingWeightLineCautions(
+  profile: AircraftProfile,
+  check: Pick<PhaseCheck, 'maxLandingWeightLines' | 'envelopes'>,
+  phase: LoadingPhaseName,
+  landing: LoadingPhase,
+  threshold: number | undefined,
+): MaxLandingWeightLineCaution[] {
+  return findReportedMaxLandingWeightLines(profile, check, landing)
+    .filter(({ weightMargin }) => isNear(weightMargin, threshold))
+    .map((line) => ({
+      code: 'nearMaxLandingWeightLine',
+      phase,
+      category: line.category,
+      limit: line.maxWeight,
+      ...(line.uncurtailedMaxWeight !== undefined && {
+        uncurtailedLimit: line.uncurtailedMaxWeight,
+      }),
+      actual: landing.weight,
+      arm: landing.arm,
+      margin: line.weightMargin,
+    }));
 }
 
 function findCgLimitCautions(

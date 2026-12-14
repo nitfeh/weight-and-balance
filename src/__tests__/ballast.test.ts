@@ -4,6 +4,7 @@ import {
   type AircraftProfile,
   type CgEnvelope,
   type Loading,
+  type MaxLandingWeightLine,
   type TemporaryBallastGoal,
   checkCgPath,
   convertLateralMomentLimitsToArms,
@@ -1789,5 +1790,158 @@ describe('ballast: destination alternates and aerodromes', () => {
         ),
       ).toMatchObject({ status: 'none' });
     });
+  });
+});
+
+describe('ballast: maximum landing weight line', () => {
+  // Note 6 of TCDS A00009CH, excerpted in FAA-H-8083-1B, Fig. 2-15
+  // (p. 2-10): the maximum landing weight runs from 3,210 lb at 141.4 in to
+  // 3,400 lb at 142.7 in. From the SR20 excerpt (p. 2-9): seats at 143.5 and
+  // 180 in, 130 lb of baggage at 208 in, fuel at 154.9 in. Ours: the empty
+  // weight, the other maximums, the tank capacities, an aft tank at 175 in,
+  // and an envelope that reaches 3,400 lb.
+  const line: MaxLandingWeightLine = [
+    { arm: 141.4, weight: 3210 },
+    { arm: 142.7, weight: 3400 },
+  ];
+  const profile: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 2400,
+    basicEmptyArm: 139,
+    maxRampWeight: 3400,
+    maxTakeoffWeight: 3400,
+    maxLandingWeight: 3400,
+    maxLandingWeightLine: line,
+    stations: [
+      { type: 'seatRow', id: 'front', arm: 143.5, seats: 2 },
+      { type: 'seatRow', id: 'rear', arm: 180, seats: 2 },
+      { type: 'cargo', id: 'baggage', arm: 208, maxWeight: 130 },
+    ],
+    fuelTanks: [
+      { id: 'main', arm: 154.9, capacity: 552, unusableFuel: 12 },
+      { id: 'aft', arm: 175, capacity: 60, unusableFuel: 0 },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 2100, arm: 137.8 },
+          { weight: 2700, arm: 138.5 },
+          { weight: 3210, arm: 141.4 },
+          { weight: 3400, arm: 142 },
+        ],
+        aftLimits: [
+          { weight: 2100, arm: 148.1 },
+          { weight: 3400, arm: 148.1 },
+        ],
+      },
+    ],
+  };
+  const { maxLandingWeightLine: _, ...withoutLine } = profile;
+  // Where the line runs straight, a weight W at moment M is on it when
+  // 1.3 W^2 + 22,693 W - 190 M = 0. Returns the least ballast at an arm that
+  // puts W0 and M0 on it.
+  const findBallastOnLine = (
+    weight: number,
+    moment: number,
+    arm: number,
+  ): number => {
+    const b = 2.6 * weight + 22693 - 190 * arm;
+    const c = 1.3 * weight ** 2 + 22693 * weight - 190 * moment;
+    return (-b - Math.sqrt(b ** 2 - 5.2 * c)) / 2.6;
+  };
+
+  it('finds the baggage that brings the landing within the line', () => {
+    // Ours: two 215 lb people in front and 536 lb of fuel, 6 lb for start
+    // and taxi and 60 lb en route. It lands at 3,300 lb, moment 468,108 in-lb,
+    // over the line.
+    const loading: Loading = {
+      installedEquipmentIds: [],
+      loads: [
+        { stationId: 'front', kind: 'person', weight: 215 },
+        { stationId: 'front', kind: 'person', weight: 215 },
+      ],
+      fuelLoads: [{ tankId: 'main', weight: 536, basis: 'usable' }],
+      startAndTaxiFuel: 6,
+      fuelBurned: 60,
+    };
+    const result = findTemporaryBallast(
+      profile,
+      loading,
+      'baggage',
+      'normal',
+      'withinFlightLimits',
+    );
+
+    expect(result.status).toBe('found');
+    if (result.status !== 'found') {
+      return;
+    }
+    expect(result.weight).toBeCloseTo(findBallastOnLine(3300, 468108, 208), 9);
+    expect(result.weight).toBeCloseTo(12.56, 2);
+    expect(
+      findViolations(
+        profile,
+        findLoadingPhases(profile, result.loading),
+        result.loading.loads,
+      ),
+    ).toEqual([]);
+    expect(
+      findTemporaryBallast(
+        withoutLine,
+        loading,
+        'baggage',
+        'normal',
+        'withinFlightLimits',
+      ),
+    ).toMatchObject({ status: 'found', weight: 0 });
+  });
+
+  it('keeps the line to flight fuel exhausted, a landing at zero fuel weight', () => {
+    // Ours: a 2,650 lb empty weight, two 215 lb people in front, one of
+    // 150 lb behind, and the main tank's 100 lb burned before the aft tank's
+    // 40 lb. The destination lands at 3,270 lb at 141.91 in, within the
+    // line; with no fuel left it would land at 3,230 lb, moment 457,055 in-lb,
+    // over it.
+    const heavier: AircraftProfile = { ...profile, basicEmptyWeight: 2650 };
+    const loading: Loading = {
+      installedEquipmentIds: [],
+      loads: [
+        { stationId: 'front', kind: 'person', weight: 215 },
+        { stationId: 'front', kind: 'person', weight: 215 },
+        { stationId: 'rear', kind: 'person', weight: 150 },
+      ],
+      fuelLoads: [
+        { tankId: 'main', weight: 100, basis: 'usable' },
+        { tankId: 'aft', weight: 40, basis: 'usable' },
+      ],
+      startAndTaxiFuel: 6,
+      fuelBurned: 94,
+      burnSequence: [{ tankIds: ['main'] }, { tankIds: ['aft'] }],
+    };
+    const phases = findLoadingPhases(heavier, loading);
+    const result = findBallastFuel(heavier, loading, ['aft'], 'normal');
+
+    expect(phases.landing.weight).toBe(3270);
+    expect(phases.zeroFuel).toEqual({
+      weight: 3230,
+      moment: 457055,
+      arm: 457055 / 3230,
+    });
+    expect(findViolations(heavier, phases, loading.loads)).toEqual([]);
+    expect(result.status).toBe('found');
+    expect(result.status === 'found' && result.weight).toBeCloseTo(
+      findBallastOnLine(3230, 457055, 175),
+      9,
+    );
+    expect(
+      findBallastFuel(
+        { ...heavier, maxLandingWeightLine: undefined },
+        loading,
+        ['aft'],
+        'normal',
+      ),
+    ).toMatchObject({ status: 'found', weight: 0 });
   });
 });

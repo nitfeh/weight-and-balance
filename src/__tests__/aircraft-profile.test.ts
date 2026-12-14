@@ -4,6 +4,7 @@ import {
   type AircraftProfile,
   findBasicOperatingWeight,
   findEmptyWeight,
+  findMaxLandingWeightOnLine,
   findPartsMissingLateralArm,
   hasLateralData,
   resolveWeightLimits,
@@ -365,5 +366,40 @@ describe('findBasicOperatingWeight with lateral data', () => {
     expect(basic.weight).toBe(1565);
     expect(basic.lateralMoment).toBeCloseTo(549, 10);
     expect(basic.lateralArm).toBeCloseTo(549 / 1565, 10);
+  });
+});
+
+describe('findMaxLandingWeightOnLine', () => {
+  // Note 6 of TCDS A00009CH, excerpted in FAA-H-8083-1B, Fig. 2-15
+  // (p. 2-10), for some SR22s: a maximum landing weight "along the line
+  // between 141.4 inches at 3210 lbs and 142.7 inches at 3400 lbs".
+  const line = [
+    { arm: 141.4, weight: 3210 },
+    { arm: 142.7, weight: 3400 },
+  ];
+
+  it('gives each point its weight', () => {
+    expect(findMaxLandingWeightOnLine(line, 141.4)).toBe(3210);
+    expect(findMaxLandingWeightOnLine(line, 142.7)).toBe(3400);
+  });
+
+  it('runs straight between the points', () => {
+    // Halfway, 142.05 in, is 95 lb up the 190 lb rise.
+    expect(findMaxLandingWeightOnLine(line, 142.05)).toBeCloseTo(3305, 9);
+    expect(findMaxLandingWeightOnLine(line, 142)).toBeCloseTo(
+      3210 + (190 * 0.6) / 1.3,
+      9,
+    );
+  });
+
+  it('holds the end weights forward and aft of the line', () => {
+    expect(findMaxLandingWeightOnLine(line, 140)).toBe(3210);
+    expect(findMaxLandingWeightOnLine(line, 150)).toBe(3400);
+  });
+
+  it('reads the points in any order', () => {
+    expect(findMaxLandingWeightOnLine([...line].reverse(), 142)).toBe(
+      findMaxLandingWeightOnLine(line, 142),
+    );
   });
 });

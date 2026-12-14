@@ -7,9 +7,12 @@ import {
   type Loading,
   type LoadingPhase,
   type LoadingPhases,
+  type MaxLandingWeightLine,
   type Violation,
   convertLateralMomentLimitsToArms,
+  findCategoryBalances,
   findLoadingPhases,
+  findMaxLandingWeightOnLine,
   findViolations,
 } from '@/weight-and-balance.js';
 
@@ -1231,5 +1234,340 @@ describe('findViolations: aerodromes and destination alternates', () => {
         excess: 50,
       },
     ]);
+  });
+});
+
+describe('findViolations: maximum landing weight line', () => {
+  // Note 6 of TCDS A00009CH, excerpted in FAA-H-8083-1B, Fig. 2-15
+  // (p. 2-10): the maximum landing weight runs from 3,210 lb at 141.4 in to
+  // 3,400 lb at 142.7 in. From the SR20 excerpt (p. 2-9): seats at 143.5 and
+  // 180 in, 130 lb of baggage at 208 in, fuel at 154.9 in. Ours: the empty
+  // weight, the other maximums, the tank capacities, an aft tank at 175 in,
+  // and an envelope that reaches 3,400 lb.
+  const line: MaxLandingWeightLine = [
+    { arm: 141.4, weight: 3210 },
+    { arm: 142.7, weight: 3400 },
+  ];
+  const profile: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 2400,
+    basicEmptyArm: 139,
+    maxRampWeight: 3400,
+    maxTakeoffWeight: 3400,
+    maxLandingWeight: 3400,
+    maxLandingWeightLine: line,
+    stations: [
+      { type: 'seatRow', id: 'front', arm: 143.5, seats: 2 },
+      { type: 'seatRow', id: 'rear', arm: 180, seats: 2 },
+      { type: 'cargo', id: 'baggage', arm: 208, maxWeight: 130 },
+    ],
+    fuelTanks: [
+      { id: 'main', arm: 154.9, capacity: 552, unusableFuel: 12 },
+      { id: 'aft', arm: 175, capacity: 60, unusableFuel: 0 },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 2100, arm: 137.8 },
+          { weight: 2700, arm: 138.5 },
+          { weight: 3210, arm: 141.4 },
+          { weight: 3400, arm: 142 },
+        ],
+        aftLimits: [
+          { weight: 2100, arm: 148.1 },
+          { weight: 3400, arm: 148.1 },
+        ],
+      },
+    ],
+  };
+  // Ours: two 215 lb people in front and 536 lb of fuel, 6 lb for start and
+  // taxi and 60 lb en route. It lands at 3,300 lb at 141.85 in, under the
+  // 3,400 lb maximum but over the line's 3,275.9 lb there.
+  const loading: Loading = {
+    installedEquipmentIds: [],
+    loads: [
+      { stationId: 'front', kind: 'person', weight: 215 },
+      { stationId: 'front', kind: 'person', weight: 215 },
+    ],
+    fuelLoads: [{ tankId: 'main', weight: 536, basis: 'usable' }],
+    startAndTaxiFuel: 6,
+    fuelBurned: 60,
+  };
+  const phase = (weight: number, arm: number): LoadingPhase => ({
+    weight,
+    moment: weight * arm,
+    arm,
+  });
+  const landingAt = (landing: LoadingPhase): LoadingPhases => ({
+    zeroFuel: phase(2830, 139.7),
+    ramp: phase(3100, 142),
+    takeoff: phase(3100, 142),
+    landing,
+  });
+
+  it('reports a landing over the line, though under the maximum', () => {
+    const phases = findLoadingPhases(profile, loading);
+    const limit = findMaxLandingWeightOnLine(line, phases.landing.arm);
+
+    expect(findViolations(profile, phases, loading.loads)).toEqual([
+      {
+        code: 'overMaxLandingWeightLine',
+        severity: 'error',
+        phase: 'landing',
+        category: 'normal',
+        limit,
+        actual: 3300,
+        arm: phases.landing.arm,
+        excess: 3300 - limit,
+      },
+    ]);
+    expect(findCategoryBalances(profile, phases, loading.loads)).toEqual([
+      { category: 'normal', isInBalance: false },
+    ]);
+  });
+
+  it('reports nothing for the same loading without a line', () => {
+    const { maxLandingWeightLine: _, ...withoutLine } = profile;
+
+    expect(
+      findViolations(
+        withoutLine,
+        findLoadingPhases(withoutLine, loading),
+        loading.loads,
+      ),
+    ).toEqual([]);
+  });
+
+  it('reports a landing at 142 in by how far it is over', () => {
+    const [violation] = findViolations(
+      profile,
+      landingAt(phase(3350, 142)),
+      [],
+    );
+
+    expect(violation?.code).toBe('overMaxLandingWeightLine');
+    expect(violation).toHaveProperty(
+      'excess',
+      3350 - findMaxLandingWeightOnLine(line, 142),
+    );
+    expect(violation).toHaveProperty('excess', expect.closeTo(52.308, 3));
+  });
+
+  it('reports nothing on the line itself', () => {
+    expect(findViolations(profile, landingAt(phase(3210, 141.4)), [])).toEqual(
+      [],
+    );
+  });
+
+  it('leaves the line to the maximum landing weight where it reads no lower', () => {
+    // Ours: an envelope up to 3,500 lb, so only the maximum weights break.
+    const higherEnvelope: AircraftProfile = {
+      ...profile,
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 2100, arm: 137.8 },
+            { weight: 3500, arm: 142 },
+          ],
+          aftLimits: [
+            { weight: 2100, arm: 148.1 },
+            { weight: 3500, arm: 148.1 },
+          ],
+        },
+      ],
+    };
+    const codes = (arm: number) =>
+      findViolations(higherEnvelope, landingAt(phase(3450, arm)), [])
+        .filter(
+          (violation) => 'phase' in violation && violation.phase === 'landing',
+        )
+        .map(({ code }) => code);
+
+    expect(codes(142.9)).toEqual(['overMaxWeight']);
+    expect(codes(142.5)).toEqual(['overMaxWeight', 'overMaxLandingWeightLine']);
+  });
+
+  it('reports a hook landing over the line where the maximum landing weight leaves the hook load out', () => {
+    // Ours: a 500 lb hook at 142 in and a 3,600 lb maximum gross weight. The
+    // landing is 3,450 lb whole with 200 lb on the hook, 3,250 lb on the gear.
+    const withHook: AircraftProfile = {
+      ...profile,
+      maxExternalLoadGrossWeight: 3600,
+      stations: [
+        ...profile.stations,
+        { type: 'cargoHook', id: 'hook', arm: 142, maxWeight: 500 },
+      ],
+    };
+    const hookLoads: Loading['loads'] = [
+      { stationId: 'hook', kind: 'object', weight: 200 },
+    ];
+    const hookLanding = (arm: number): LoadingPhases =>
+      landingAt({ ...phase(3450, arm), externalLoadWeight: 200 });
+
+    for (const arm of [142.7, 142.9]) {
+      expect(findViolations(withHook, hookLanding(arm), hookLoads)).toEqual([
+        {
+          code: 'overMaxLandingWeightLine',
+          severity: 'error',
+          phase: 'landing',
+          category: 'normal',
+          limit: 3400,
+          actual: 3450,
+          arm,
+          excess: 50,
+        },
+      ]);
+      expect(
+        findCategoryBalances(withHook, hookLanding(arm), hookLoads),
+      ).toEqual([{ category: 'normal', isInBalance: false }]);
+    }
+  });
+
+  it('leaves the line to the maximum landing weight for a landing on a hook profile with no hook load', () => {
+    const withHook: AircraftProfile = {
+      ...profile,
+      maxExternalLoadGrossWeight: 3600,
+      stations: [
+        ...profile.stations,
+        { type: 'cargoHook', id: 'hook', arm: 142, maxWeight: 500 },
+      ],
+    };
+
+    expect(
+      findViolations(
+        withHook,
+        landingAt({ ...phase(3450, 142.9), externalLoadWeight: 0 }),
+        [],
+      ).map(({ code }) => code),
+    ).toEqual(['overMaxWeight', 'aboveEnvelope']);
+  });
+
+  it('leaves the line out for an envelope the landing is above', () => {
+    expect(
+      findViolations(profile, landingAt(phase(3450, 142.5)), []).map(
+        ({ code }) => code,
+      ),
+    ).toEqual(['overMaxWeight', 'aboveEnvelope']);
+  });
+
+  it('reports the curtailed limit and the line at the CG', () => {
+    // Ours: a second category whose forward moment of 3,300 in-lb takes 1 in
+    // off forward at 3,300 lb.
+    const twoCategories: AircraftProfile = {
+      ...profile,
+      cgEnvelopes: [
+        ...profile.cgEnvelopes,
+        ...profile.cgEnvelopes.map((envelope) => ({
+          ...envelope,
+          category: 'utility',
+          curtailment: { forwardMoment: 3300, aftMoment: 0 },
+        })),
+      ],
+    };
+    const phases = landingAt({
+      weight: 3300,
+      moment: 470910,
+      arm: 470910 / 3300,
+    });
+    const limit = findMaxLandingWeightOnLine(line, 470910 / 3300 - 1);
+
+    expect(
+      findViolations(twoCategories, phases, []).filter(
+        (violation) => 'phase' in violation && violation.phase === 'landing',
+      ),
+    ).toEqual([
+      {
+        code: 'overMaxLandingWeightLine',
+        severity: 'error',
+        phase: 'landing',
+        category: 'utility',
+        limit,
+        uncurtailedLimit: 3400,
+        actual: 3300,
+        arm: 470910 / 3300,
+        excess: 3300 - limit,
+      },
+    ]);
+    expect(findCategoryBalances(twoCategories, phases, [])).toEqual([
+      { category: 'normal', isInBalance: true },
+      { category: 'utility', isInBalance: false },
+    ]);
+  });
+
+  it('checks the line gear down only', () => {
+    const withGear: AircraftProfile = {
+      ...profile,
+      gearRetractionMomentChange: -330,
+    };
+    const phases = findLoadingPhases(withGear, loading);
+
+    expect(findViolations(withGear, phases, loading.loads)).toEqual([
+      expect.objectContaining({
+        code: 'overMaxLandingWeightLine',
+        arm: phases.landing.arm,
+      }),
+    ]);
+  });
+
+  it('reports the line after the maximum weights and before the CG', () => {
+    expect(
+      findViolations(profile, landingAt(phase(3450, 141.5)), []).map(
+        ({ code }) => code,
+      ),
+    ).toEqual(['overMaxWeight', 'aboveEnvelope']);
+    expect(
+      findViolations(
+        { ...profile, maxLandingWeight: 3300 },
+        landingAt(phase(3320, 141.5)),
+        [],
+      ).map(({ code }) => code),
+    ).toEqual(['overMaxWeight', 'overMaxLandingWeightLine', 'forwardOfLimit']);
+  });
+
+  it('reports a destination alternate over the line', () => {
+    // Ours: the trip and taxi fuel from the main tank, then the aft tank's
+    // 40 lb to the alternate. The destination lands at 3,294 lb at 142.04 in,
+    // within the line; the alternate at 3,254 lb at 141.63 in, over it, as
+    // its CG moves forward faster than the line falls.
+    const toAlternate: Loading = {
+      installedEquipmentIds: [],
+      loads: [
+        { stationId: 'front', kind: 'person', weight: 220 },
+        { stationId: 'front', kind: 'person', weight: 220 },
+      ],
+      fuelLoads: [
+        { tankId: 'main', weight: 480, basis: 'usable' },
+        { tankId: 'aft', weight: 40, basis: 'usable' },
+      ],
+      startAndTaxiFuel: 6,
+      fuelBurned: 60,
+      burnSequence: [
+        { tankIds: ['main'], weight: 66 },
+        { tankIds: ['aft'] },
+        { tankIds: ['main'] },
+      ],
+      alternates: [{ alternateFuel: 40 }],
+    };
+    const phases = findLoadingPhases(profile, toAlternate);
+    const arm = phases.alternateLandings?.[0]?.arm ?? 0;
+    const limit = findMaxLandingWeightOnLine(line, arm);
+
+    expect(findViolations(profile, phases, toAlternate.loads)).toEqual([
+      {
+        code: 'overMaxLandingWeightLine',
+        severity: 'error',
+        phase: 'landing',
+        category: 'normal',
+        limit,
+        actual: 3254,
+        arm,
+        excess: 3254 - limit,
+        alternateIndex: 0,
+      },
+    ]);
+    expect(limit).toBeCloseTo(3243.821, 3);
   });
 });

@@ -279,6 +279,32 @@ describe('findProfileFileProblems', () => {
     expect(findProfileFileProblems(cited)).toEqual([]);
   });
 
+  it('reads a maximum landing weight line as part of the maximum weights', () => {
+    // Ours: A-675 given a line from 1,100 lb at 13.4 in to 1,150 lb at
+    // 20.7 in.
+    const profile: AircraftProfile = {
+      ...a675,
+      maxLandingWeightLine: [
+        { arm: 13.4, weight: 1100 },
+        { arm: 20.7, weight: 1150 },
+      ],
+    };
+    const file: ProfileFile = { ...a675File, profile };
+    expect(parseProfileFile(file)).toEqual({ status: 'parsed', file });
+    expect(findProfileFileProblems(file)).toEqual([]);
+
+    const withoutMaxWeights: ProfileFile = {
+      ...file,
+      sources: file.sources.map((source) => ({
+        ...source,
+        covers: source.covers.filter((part) => part !== 'maxWeights'),
+      })),
+    };
+    expect(findProfileFileProblems(withoutMaxWeights)).toEqual([
+      uncited('maxWeights'),
+    ]);
+  });
+
   it('finds an uncited gear retraction moment change', () => {
     // Ours: A-675 given the Cessna R182 POH's +3,052 lb-in (p. 2-7).
     const profile: AircraftProfile = {

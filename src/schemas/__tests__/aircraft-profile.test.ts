@@ -233,6 +233,27 @@ describe('aircraftProfileSchema', () => {
     expect(aircraftProfileSchema.safeParse(profile).success).toBe(false);
   });
 
+  it('accepts a maximum landing weight line', () => {
+    // Note 6 of TCDS A00009CH, excerpted in FAA-H-8083-1B, Fig. 2-15
+    // (p. 2-10).
+    const profile: AircraftProfile = {
+      ...c172s,
+      maxLandingWeightLine: [
+        { arm: 141.4, weight: 3210 },
+        { arm: 142.7, weight: 3400 },
+      ],
+    };
+    expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+  });
+
+  it('rejects a maximum landing weight line of one point', () => {
+    const profile = {
+      ...c172s,
+      maxLandingWeightLine: [{ arm: 141.4, weight: 3210 }],
+    };
+    expect(aircraftProfileSchema.safeParse(profile).success).toBe(false);
+  });
+
   it('rejects a profile missing a required limit', () => {
     const profile: Partial<AircraftProfile> = { ...c172s };
     delete profile.maxLandingWeight;

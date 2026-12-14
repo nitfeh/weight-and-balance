@@ -6,11 +6,13 @@ import {
   type FuelPlan,
   type Load,
   type Loading,
+  type MaxLandingWeightLine,
   type MaximumPayloadOptions,
   type RemainingPayloadLimit,
   type Violation,
   findLoadingFuel,
   findLoadingPhases,
+  findMaxLandingWeightOnLine,
   findMaximumPayload,
   findRemainingPayload,
   findViolations,
@@ -1425,5 +1427,158 @@ describe('payload with destination alternates and aerodromes', () => {
     });
     expect(result.payload).toBe(27500);
     expect(result.alternateLandingWeights).toEqual([128000]);
+  });
+});
+
+describe('payload with a maximum landing weight line', () => {
+  // Note 6 of TCDS A00009CH, excerpted in FAA-H-8083-1B, Fig. 2-15
+  // (p. 2-10): the maximum landing weight runs from 3,210 lb at 141.4 in to
+  // 3,400 lb at 142.7 in. From the SR20 excerpt (p. 2-9): seats at 143.5 and
+  // 180 in, 130 lb of baggage at 208 in, fuel at 154.9 in. Ours: the empty
+  // weight, the other maximums, the tank capacities, an aft tank at 175 in,
+  // and an envelope that reaches 3,400 lb.
+  const line: MaxLandingWeightLine = [
+    { arm: 141.4, weight: 3210 },
+    { arm: 142.7, weight: 3400 },
+  ];
+  const profile: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 2400,
+    basicEmptyArm: 139,
+    maxRampWeight: 3400,
+    maxTakeoffWeight: 3400,
+    maxLandingWeight: 3400,
+    maxLandingWeightLine: line,
+    stations: [
+      { type: 'seatRow', id: 'front', arm: 143.5, seats: 2 },
+      { type: 'seatRow', id: 'rear', arm: 180, seats: 2 },
+      { type: 'cargo', id: 'baggage', arm: 208, maxWeight: 130 },
+    ],
+    fuelTanks: [
+      { id: 'main', arm: 154.9, capacity: 552, unusableFuel: 12 },
+      { id: 'aft', arm: 175, capacity: 60, unusableFuel: 0 },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 2100, arm: 137.8 },
+          { weight: 2700, arm: 138.5 },
+          { weight: 3210, arm: 141.4 },
+          { weight: 3400, arm: 142 },
+        ],
+        aftLimits: [
+          { weight: 2100, arm: 148.1 },
+          { weight: 3400, arm: 148.1 },
+        ],
+      },
+    ],
+  };
+  const { maxLandingWeightLine: _, ...withoutLine } = profile;
+  // Ours: two 215 lb people in front and 536 lb of fuel, 6 lb for start and
+  // taxi and 60 lb en route. It lands at 3,300 lb at 141.85 in, under the
+  // 3,400 lb maximum but over the line's 3,275.9 lb there.
+  const loading: Loading = {
+    installedEquipmentIds: [],
+    loads: [
+      { stationId: 'front', kind: 'person', weight: 215 },
+      { stationId: 'front', kind: 'person', weight: 215 },
+    ],
+    fuelLoads: [{ tankId: 'main', weight: 536, basis: 'usable' }],
+    startAndTaxiFuel: 6,
+    fuelBurned: 60,
+  };
+
+  it('leaves the line out of the most payload a plan can carry', () => {
+    const options: MaximumPayloadOptions = {
+      installedEquipmentIds: [],
+      fuelPlan: { startAndTaxiFuel: 6, takeoffFuel: 240, tripFuel: 60 },
+      category: 'normal',
+    };
+
+    expect(findMaximumPayload(profile, options)).toEqual(
+      findMaximumPayload(withoutLine, options),
+    );
+  });
+
+  it('lists the room to the line at the landing, out of the remaining payload', () => {
+    const phases = findLoadingPhases(profile, loading);
+    const maxWeight = findMaxLandingWeightOnLine(line, phases.landing.arm);
+    const remaining = findRemainingPayload(profile, loading, {
+      category: 'normal',
+    });
+    const without = findRemainingPayload(withoutLine, loading, {
+      category: 'normal',
+    });
+
+    expect(remaining.remainingPayload).toBe(34);
+    expect(remaining.limits).toEqual([
+      ...without.limits,
+      {
+        limit: 'maxLandingWeightLine',
+        phase: 'landing',
+        envelopeIndex: 0,
+        maxWeight,
+        remaining: maxWeight - 3300,
+        isLimiting: false,
+      },
+    ]);
+    expect(remaining.limits.at(-1)?.remaining).toBeLessThan(0);
+  });
+
+  it('lists the room to the line after each alternate aerodrome', () => {
+    // Ours: the trip and taxi fuel from the main tank, then the aft tank's
+    // 40 lb to the alternate, whose maximum landing weight is 3,300 lb.
+    const toAlternate: Loading = {
+      installedEquipmentIds: [],
+      loads: [
+        { stationId: 'front', kind: 'person', weight: 220 },
+        { stationId: 'front', kind: 'person', weight: 220 },
+      ],
+      fuelLoads: [
+        { tankId: 'main', weight: 480, basis: 'usable' },
+        { tankId: 'aft', weight: 40, basis: 'usable' },
+      ],
+      startAndTaxiFuel: 6,
+      fuelBurned: 60,
+      burnSequence: [
+        { tankIds: ['main'], weight: 66 },
+        { tankIds: ['aft'] },
+        { tankIds: ['main'] },
+      ],
+      alternates: [{ alternateFuel: 40, aerodromeMaxLandingWeight: 3300 }],
+    };
+    const phases = findLoadingPhases(profile, toAlternate);
+    const atAlternate = findMaxLandingWeightOnLine(
+      line,
+      phases.alternateLandings?.[0]?.arm ?? 0,
+    );
+    const { remainingPayload, limits } = findRemainingPayload(
+      profile,
+      toAlternate,
+      { category: 'normal' },
+    );
+
+    expect(remainingPayload).toBe(40);
+    expect(limits.slice(-2)).toEqual([
+      {
+        limit: 'aerodromeMaxWeight',
+        phase: 'landing',
+        alternateIndex: 0,
+        maxWeight: 3300,
+        remaining: 46,
+        isLimiting: false,
+      },
+      {
+        limit: 'maxLandingWeightLine',
+        phase: 'landing',
+        alternateIndex: 0,
+        envelopeIndex: 0,
+        maxWeight: atAlternate,
+        remaining: atAlternate - 3254,
+        isLimiting: false,
+      },
+    ]);
   });
 });

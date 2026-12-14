@@ -8,6 +8,7 @@ import {
   type ProfileProblem,
   type Station,
   checkCgEnvelopes,
+  convertProfile,
   findProfileProblems,
 } from '@/weight-and-balance.js';
 
@@ -45,9 +46,10 @@ const fig51Normal: CgEnvelope = {
   ],
 };
 
-// FAA-H-8083-1B, p. 2-6: Cirrus SR20 CG range, S/N 1148 and on. Profiles with
-// SR20 limits use a 2,110 lb basic empty weight, which is ours: the handbook
-// prints none.
+// FAA-H-8083-1B, Fig. 2-15, p. 2-8: Cirrus SR20 CG range, S/N 1148 through
+// 1877 and 1879 through 1885, and S/N 1005 through 1147 with SB 20-01-00.
+// Profiles with SR20 limits use a 2,110 lb basic empty weight, which is ours:
+// the handbook prints none.
 const sr20: CgEnvelope = {
   category: 'normal',
   forwardLimits: [
@@ -230,7 +232,7 @@ describe('findProfileProblems', () => {
 });
 
 describe('findProfileProblems: no limit point at maximum weight', () => {
-  // FAA-H-8083-1B, p. 2-6: SR20 S/N 1005 through 1147, before SB 20-01-00.
+  // FAA-H-8083-1B, p. 2-8: SR20 S/N 1005 through 1147, before SB 20-01-00.
   const sr20BeforeBulletin: CgEnvelope = {
     category: 'normal',
     forwardLimits: [
@@ -2170,5 +2172,152 @@ describe('findProfileProblems: external-load gross weight', () => {
         ({ code }) => code === 'externalLoadGrossWeightWithoutHook',
       ),
     ).toEqual([]);
+  });
+});
+
+describe('findProfileProblems: maximum landing weight line', () => {
+  // Note 6 of TCDS A00009CH, excerpted in FAA-H-8083-1B, Fig. 2-15
+  // (p. 2-10): the maximum landing weight runs from 3,210 lb at 141.4 in to
+  // 3,400 lb at 142.7 in. From the SR20 excerpt (p. 2-9): seats at 143.5 in,
+  // fuel at 154.9 in. Ours: the empty weight, the other maximums, the tank
+  // capacity, and an envelope that reaches 3,400 lb.
+  const profile: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 2400,
+    basicEmptyArm: 139,
+    maxRampWeight: 3400,
+    maxTakeoffWeight: 3400,
+    maxLandingWeight: 3400,
+    maxLandingWeightLine: [
+      { arm: 141.4, weight: 3210 },
+      { arm: 142.7, weight: 3400 },
+    ],
+    stations: [{ type: 'seatRow', id: 'front', arm: 143.5, seats: 2 }],
+    fuelTanks: [{ id: 'main', arm: 154.9, capacity: 552, unusableFuel: 12 }],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 2100, arm: 137.8 },
+          { weight: 2700, arm: 138.5 },
+          { weight: 3210, arm: 141.4 },
+          { weight: 3400, arm: 142 },
+        ],
+        aftLimits: [
+          { weight: 2100, arm: 148.1 },
+          { weight: 3400, arm: 148.1 },
+        ],
+      },
+    ],
+  };
+
+  it('finds no problem with a line that limits some landings', () => {
+    expect(findProfileProblems(profile)).toEqual([]);
+  });
+
+  it('warns of a line in pounds and inches on a profile in kilograms and millimetres', () => {
+    const { maxLandingWeightLine, ...rest } = profile;
+    const metric: AircraftProfile = {
+      ...convertProfile(rest, { weightUnit: 'kg', lengthUnit: 'mm' }),
+      ...(maxLandingWeightLine && { maxLandingWeightLine }),
+    };
+
+    expect(findProfileProblems(metric)).toEqual([
+      {
+        code: 'maxLandingWeightLineNeverBinds',
+        severity: 'warning',
+        leastWeight: 3400,
+      },
+    ]);
+  });
+
+  it('warns of a line with its arms in percent of MAC', () => {
+    // Ours: the same weights at 20 and 30 percent of MAC.
+    expect(
+      findProfileProblems({
+        ...profile,
+        maxLandingWeightLine: [
+          { arm: 20, weight: 3210 },
+          { arm: 30, weight: 3400 },
+        ],
+      }),
+    ).toEqual([
+      {
+        code: 'maxLandingWeightLineNeverBinds',
+        severity: 'warning',
+        leastWeight: 3400,
+      },
+    ]);
+  });
+
+  it('reads the line between the foremost and aftmost points of every envelope', () => {
+    // Ours: a line that dips below the maximum only aft of every envelope.
+    expect(
+      findProfileProblems({
+        ...profile,
+        maxLandingWeightLine: [
+          { arm: 148.1, weight: 3400 },
+          { arm: 150, weight: 3000 },
+        ],
+      }).map(({ code }) => code),
+    ).toEqual(['maxLandingWeightLineNeverBinds']);
+    expect(
+      findProfileProblems({
+        ...profile,
+        maxLandingWeightLine: [
+          { arm: 148, weight: 3400 },
+          { arm: 150, weight: 3000 },
+        ],
+      }),
+    ).toEqual([]);
+  });
+
+  it('reads the line against the maximum external-load gross weight on a profile with a cargo hook', () => {
+    // Ours: a line above the maximum landing weight, a 500 lb hook at 142 in,
+    // and a 3,600 lb maximum gross weight, which a landing with a hook load
+    // can reach.
+    const withHook: AircraftProfile = {
+      ...profile,
+      maxLandingWeightLine: [
+        { arm: 141.4, weight: 3500 },
+        { arm: 142.7, weight: 3550 },
+      ],
+      maxExternalLoadGrossWeight: 3600,
+      stations: [
+        ...profile.stations,
+        { type: 'cargoHook', id: 'hook', arm: 142, maxWeight: 500 },
+      ],
+    };
+    const { maxExternalLoadGrossWeight: _, ...withoutGrossWeight } = withHook;
+
+    expect(findProfileProblems(withHook)).toEqual([]);
+    expect(
+      findProfileProblems({ ...withHook, maxExternalLoadGrossWeight: 3500 }),
+    ).toEqual([
+      {
+        code: 'maxLandingWeightLineNeverBinds',
+        severity: 'warning',
+        leastWeight: 3500,
+      },
+    ]);
+    expect(
+      findProfileProblems(withoutGrossWeight).map(({ code }) => code),
+    ).toEqual(['maxLandingWeightLineNeverBinds']);
+  });
+
+  it('comes before empty lists', () => {
+    expect(
+      findProfileProblems({
+        ...profile,
+        fuelTanks: [],
+        maxLandingWeightLine: [
+          { arm: 20, weight: 3210 },
+          { arm: 30, weight: 3400 },
+        ],
+      })
+        .map(({ code }) => code)
+        .slice(-2),
+    ).toEqual(['maxLandingWeightLineNeverBinds', 'emptyList']);
   });
 });

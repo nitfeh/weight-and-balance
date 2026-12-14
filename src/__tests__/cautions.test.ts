@@ -9,8 +9,10 @@ import {
   type LoadingPhase,
   type LoadingPhaseName,
   type LoadingPhases,
+  type MaxLandingWeightLine,
   findCautions,
   findLoadingPhases,
+  findMaxLandingWeightOnLine,
   findViolations,
 } from '@/weight-and-balance.js';
 
@@ -808,5 +810,196 @@ describe('findCautions: destination alternates', () => {
     expect(withAerodromes.some((caution) => 'alternateIndex' in caution)).toBe(
       false,
     );
+  });
+});
+
+describe('findCautions: maximum landing weight line', () => {
+  // Note 6 of TCDS A00009CH, excerpted in FAA-H-8083-1B, Fig. 2-15
+  // (p. 2-10): the maximum landing weight runs from 3,210 lb at 141.4 in to
+  // 3,400 lb at 142.7 in. From the SR20 excerpt (p. 2-9): seats at 143.5 and
+  // 180 in, fuel at 154.9 in. Ours: the empty weight, the other maximums, the
+  // tank capacities, an aft tank at 175 in, and an envelope that reaches
+  // 3,400 lb.
+  const line: MaxLandingWeightLine = [
+    { arm: 141.4, weight: 3210 },
+    { arm: 142.7, weight: 3400 },
+  ];
+  const profile: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 2400,
+    basicEmptyArm: 139,
+    maxRampWeight: 3400,
+    maxTakeoffWeight: 3400,
+    maxLandingWeight: 3400,
+    maxLandingWeightLine: line,
+    stations: [
+      { type: 'seatRow', id: 'front', arm: 143.5, seats: 2 },
+      { type: 'seatRow', id: 'rear', arm: 180, seats: 2 },
+    ],
+    fuelTanks: [
+      { id: 'main', arm: 154.9, capacity: 552, unusableFuel: 12 },
+      { id: 'aft', arm: 175, capacity: 60, unusableFuel: 0 },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 2100, arm: 137.8 },
+          { weight: 2700, arm: 138.5 },
+          { weight: 3210, arm: 141.4 },
+          { weight: 3400, arm: 142 },
+        ],
+        aftLimits: [
+          { weight: 2100, arm: 148.1 },
+          { weight: 3400, arm: 148.1 },
+        ],
+      },
+    ],
+  };
+  const phase = (weight: number, arm: number): LoadingPhase => ({
+    weight,
+    moment: weight * arm,
+    arm,
+  });
+  const landingAt = (landing: LoadingPhase): LoadingPhases => ({
+    zeroFuel: phase(2830, 139.7),
+    ramp: phase(3100, 142),
+    takeoff: phase(3100, 142),
+    landing,
+  });
+
+  it('warns of a landing on the line', () => {
+    expect(
+      findCautions(profile, landingAt(phase(3210, 141.4)), [], {
+        phaseWeight: 50,
+      }),
+    ).toEqual([
+      {
+        code: 'nearMaxLandingWeightLine',
+        phase: 'landing',
+        category: 'normal',
+        limit: 3210,
+        actual: 3210,
+        arm: 141.4,
+        margin: 0,
+      },
+    ]);
+  });
+
+  it('has no line caution without a phase weight threshold', () => {
+    expect(
+      findCautions(profile, landingAt(phase(3210, 141.4)), [], {
+        stationWeight: 10,
+      }),
+    ).toEqual([]);
+  });
+
+  it('leaves the line to the maximum landing weight where it reads no lower', () => {
+    expect(
+      findCautions(profile, landingAt(phase(3350, 142.9)), [], {
+        phaseWeight: 50,
+      }).map(({ code }) => code),
+    ).toEqual(['nearMaxWeight', 'nearEnvelopeTop']);
+  });
+
+  it('warns of a hook landing near the line where the maximum landing weight leaves the hook load out', () => {
+    // Ours: a 500 lb hook at 142 in and a 3,600 lb maximum gross weight. The
+    // landing is 3,390 lb whole with 200 lb on the hook, 3,190 lb on the gear.
+    const withHook: AircraftProfile = {
+      ...profile,
+      maxExternalLoadGrossWeight: 3600,
+      stations: [
+        ...profile.stations,
+        { type: 'cargoHook', id: 'hook', arm: 142, maxWeight: 500 },
+      ],
+    };
+
+    expect(
+      findCautions(
+        withHook,
+        landingAt({ ...phase(3390, 142.9), externalLoadWeight: 200 }),
+        [{ stationId: 'hook', kind: 'object', weight: 200 }],
+        { phaseWeight: 20 },
+      ),
+    ).toEqual([
+      {
+        code: 'nearMaxLandingWeightLine',
+        phase: 'landing',
+        category: 'normal',
+        limit: 3400,
+        actual: 3390,
+        arm: 142.9,
+        margin: 10,
+      },
+    ]);
+  });
+
+  it('warns at the destination and reports the alternate over the line', () => {
+    // Ours: the trip and taxi fuel from the main tank, then the aft tank's
+    // 40 lb to the alternate. The destination lands at 3,294 lb at 142.04 in,
+    // 9 lb within the line; the alternate is over it.
+    const toAlternate: Loading = {
+      installedEquipmentIds: [],
+      loads: [
+        { stationId: 'front', kind: 'person', weight: 220 },
+        { stationId: 'front', kind: 'person', weight: 220 },
+      ],
+      fuelLoads: [
+        { tankId: 'main', weight: 480, basis: 'usable' },
+        { tankId: 'aft', weight: 40, basis: 'usable' },
+      ],
+      startAndTaxiFuel: 6,
+      fuelBurned: 60,
+      burnSequence: [
+        { tankIds: ['main'], weight: 66 },
+        { tankIds: ['aft'] },
+        { tankIds: ['main'] },
+      ],
+      alternates: [{ alternateFuel: 40 }],
+    };
+    const phases = findLoadingPhases(profile, toAlternate);
+    const limit = findMaxLandingWeightOnLine(line, phases.landing.arm);
+
+    expect(
+      findCautions(profile, phases, toAlternate.loads, { phaseWeight: 20 }),
+    ).toEqual([
+      {
+        code: 'nearMaxLandingWeightLine',
+        phase: 'landing',
+        category: 'normal',
+        limit,
+        actual: 3294,
+        arm: phases.landing.arm,
+        margin: limit - 3294,
+      },
+    ]);
+    expect(limit - 3294).toBeCloseTo(9.043, 3);
+    expect(
+      findViolations(profile, phases, toAlternate.loads).map(
+        ({ code }) => code,
+      ),
+    ).toEqual(['overMaxLandingWeightLine']);
+  });
+
+  it('warns of an alternate near the line', () => {
+    const phases: LoadingPhases = {
+      ...landingAt(phase(3300, 142.1)),
+      alternateLandings: [phase(3230, 141.55)],
+    };
+    const limit = findMaxLandingWeightOnLine(line, 141.55);
+
+    expect(findCautions(profile, phases, [], { phaseWeight: 5 })).toEqual([
+      {
+        code: 'nearMaxLandingWeightLine',
+        phase: 'landing',
+        category: 'normal',
+        limit,
+        actual: 3230,
+        arm: 141.55,
+        margin: limit - 3230,
+        alternateIndex: 0,
+      },
+    ]);
   });
 });

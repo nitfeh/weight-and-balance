@@ -1,4 +1,7 @@
+import { findLimitLineValue } from '@/limit-line.js';
+import { toMaxLandingWeightLinePoints } from '@/max-landing-weight-line.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
+import type { MaxLandingWeightLine } from '@/schemas/max-landing-weight-line.js';
 
 /** The four maximum weights, with every limit present. */
 export interface WeightLimits {
@@ -16,6 +19,14 @@ export function resolveWeightLimits(profile: AircraftProfile): WeightLimits {
     maxLandingWeight: profile.maxLandingWeight,
     maxZeroFuelWeight: profile.maxZeroFuelWeight ?? profile.maxTakeoffWeight,
   };
+}
+
+/** Returns a maximum landing weight line's weight at a CG arm. */
+export function findMaxLandingWeightOnLine(
+  line: MaxLandingWeightLine,
+  arm: number,
+): number {
+  return findLimitLineValue(toMaxLandingWeightLinePoints(line), arm);
 }
 
 /** Whether the profile has lateral data: a basic empty lateral arm, with which every station, fuel tank and optional equipment item needs a lateral arm. */

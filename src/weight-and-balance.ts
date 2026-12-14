@@ -12,6 +12,7 @@ export * from '@/schemas/lateral-envelope.js';
 export * from '@/schemas/empty-weight-cg-range.js';
 export * from '@/schemas/aircraft-category.js';
 export * from '@/schemas/mean-aerodynamic-chord.js';
+export * from '@/schemas/max-landing-weight-line.js';
 export * from '@/schemas/aircraft-profile.js';
 export * from '@/schemas/source-citation.js';
 export * from '@/schemas/profile-file.js';

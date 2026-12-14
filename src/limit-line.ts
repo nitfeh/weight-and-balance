@@ -43,3 +43,18 @@ export function findLimitLineValue(
   }
   return lower.value;
 }
+
+/** Returns the least value of a limit line straight in value between its points, from `from` to `to`: its value at either end, or at a point between them. */
+export function findLeastLimitLineValue(
+  points: readonly LimitLinePoint[],
+  from: number,
+  to: number,
+): number {
+  return Math.min(
+    findLimitLineValue(points, from),
+    findLimitLineValue(points, to),
+    ...points
+      .filter(({ at }) => at > from && at < to)
+      .map(({ value }) => value),
+  );
+}

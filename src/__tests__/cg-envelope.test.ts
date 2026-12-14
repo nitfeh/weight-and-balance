@@ -35,8 +35,9 @@ const fig51: CgEnvelope = {
   ],
 };
 
-// FAA-H-8083-1B, p. 2-6: Cirrus SR20 CG range, S/N 1148 and on. The lines
-// have points at different weights.
+// FAA-H-8083-1B, Fig. 2-15, p. 2-8: Cirrus SR20 CG range, S/N 1148 through
+// 1877 and 1879 through 1885, and S/N 1005 through 1147 with SB 20-01-00.
+// The lines have points at different weights.
 const sr20: CgEnvelope = {
   category: 'normal',
   forwardLimits: [

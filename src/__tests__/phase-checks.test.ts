@@ -5,8 +5,10 @@ import {
   type Loading,
   type LoadingPhase,
   type LoadingPhases,
+  type MaxLandingWeightLine,
   checkLoadingPhases,
   findLoadingPhases,
+  findMaxLandingWeightOnLine,
   isMaxWeightChecked,
 } from '@/weight-and-balance.js';
 
@@ -693,6 +695,288 @@ describe('checkLoadingPhases: aerodromes and destination alternates', () => {
         category: 'normal',
         status: 'rightOfLimit',
         lateralMargins: { left: 6.5, right: -0.5 },
+      },
+    ]);
+  });
+});
+
+describe('checkLoadingPhases: maximum landing weight line', () => {
+  // Note 6 of TCDS A00009CH, excerpted in FAA-H-8083-1B, Fig. 2-15
+  // (p. 2-10): the maximum landing weight runs from 3,210 lb at 141.4 in to
+  // 3,400 lb at 142.7 in. From the SR20 excerpt (p. 2-9): seats at 143.5 and
+  // 180 in, 130 lb of baggage at 208 in, fuel at 154.9 in. Ours: the empty
+  // weight, the other maximums, the tank capacities, an aft tank at 175 in,
+  // and an envelope that reaches 3,400 lb.
+  const line: MaxLandingWeightLine = [
+    { arm: 141.4, weight: 3210 },
+    { arm: 142.7, weight: 3400 },
+  ];
+  const profile: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 2400,
+    basicEmptyArm: 139,
+    maxRampWeight: 3400,
+    maxTakeoffWeight: 3400,
+    maxLandingWeight: 3400,
+    maxLandingWeightLine: line,
+    stations: [
+      { type: 'seatRow', id: 'front', arm: 143.5, seats: 2 },
+      { type: 'seatRow', id: 'rear', arm: 180, seats: 2 },
+      { type: 'cargo', id: 'baggage', arm: 208, maxWeight: 130 },
+    ],
+    fuelTanks: [
+      { id: 'main', arm: 154.9, capacity: 552, unusableFuel: 12 },
+      { id: 'aft', arm: 175, capacity: 60, unusableFuel: 0 },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 2100, arm: 137.8 },
+          { weight: 2700, arm: 138.5 },
+          { weight: 3210, arm: 141.4 },
+          { weight: 3400, arm: 142 },
+        ],
+        aftLimits: [
+          { weight: 2100, arm: 148.1 },
+          { weight: 3400, arm: 148.1 },
+        ],
+      },
+    ],
+  };
+  // Ours: two 215 lb people in front and 536 lb of fuel, 6 lb for start and
+  // taxi and 60 lb en route. It lands at 3,300 lb at 141.85 in, under the
+  // 3,400 lb maximum but over the line's 3,275.9 lb there.
+  const loading: Loading = {
+    installedEquipmentIds: [],
+    loads: [
+      { stationId: 'front', kind: 'person', weight: 215 },
+      { stationId: 'front', kind: 'person', weight: 215 },
+    ],
+    fuelLoads: [{ tankId: 'main', weight: 536, basis: 'usable' }],
+    startAndTaxiFuel: 6,
+    fuelBurned: 60,
+  };
+  const phase = (weight: number, arm: number): LoadingPhase => ({
+    weight,
+    moment: weight * arm,
+    arm,
+  });
+  const landingAt = (landing: LoadingPhase): LoadingPhases => ({
+    zeroFuel: phase(2830, 139.7),
+    ramp: phase(3100, 142),
+    takeoff: phase(3100, 142),
+    landing,
+  });
+
+  it('checks the landing against the line at its CG', () => {
+    const phases = findLoadingPhases(profile, loading);
+    const { landing } = checkLoadingPhases(profile, phases);
+    const maxWeight = findMaxLandingWeightOnLine(line, phases.landing.arm);
+
+    expect(phases.landing.weight).toBe(3300);
+    expect(maxWeight).toBeCloseTo(3275.902, 3);
+    expect(landing.maxLandingWeightLines).toEqual([
+      {
+        envelopeIndex: 0,
+        category: 'normal',
+        maxWeight,
+        weightMargin: maxWeight - 3300,
+        isWithinMaxWeight: false,
+      },
+    ]);
+    expect(landing.weightMargin).toBe(100);
+  });
+
+  it('checks only the landing', () => {
+    const checks = checkLoadingPhases(
+      profile,
+      findLoadingPhases(profile, loading),
+    );
+
+    expect(checks.zeroFuel).not.toHaveProperty('maxLandingWeightLines');
+    expect(checks.ramp).not.toHaveProperty('maxLandingWeightLines');
+    expect(checks.takeoff).not.toHaveProperty('maxLandingWeightLines');
+  });
+
+  it('has no line checks on a profile without a line', () => {
+    const { maxLandingWeightLine: _, ...withoutLine } = profile;
+    const { landing } = checkLoadingPhases(
+      withoutLine,
+      findLoadingPhases(withoutLine, loading),
+    );
+
+    expect(landing).not.toHaveProperty('maxLandingWeightLines');
+  });
+
+  it('holds the line flat forward of its first point and aft of its last', () => {
+    expect(
+      checkLoadingPhases(profile, landingAt(phase(3200, 141))).landing
+        .maxLandingWeightLines?.[0]?.maxWeight,
+    ).toBe(3210);
+    expect(
+      checkLoadingPhases(profile, landingAt(phase(3200, 143))).landing
+        .maxLandingWeightLines?.[0]?.maxWeight,
+    ).toBe(3400);
+  });
+
+  it('takes the least of the line over the CG range a curtailment leaves', () => {
+    // Ours: a forward moment of 3,300 in-lb takes 1 in off forward at
+    // 3,300 lb, so a CG at 142.7 in could be at 141.7 in, where the line
+    // allows 3,253.8 lb.
+    const curtailed: AircraftProfile = {
+      ...profile,
+      cgEnvelopes: profile.cgEnvelopes.map((envelope) => ({
+        ...envelope,
+        curtailment: { forwardMoment: 3300, aftMoment: 0 },
+      })),
+    };
+    const { landing } = checkLoadingPhases(
+      curtailed,
+      landingAt({ weight: 3300, moment: 470910, arm: 470910 / 3300 }),
+    );
+    const maxWeight = findMaxLandingWeightOnLine(line, 470910 / 3300 - 1);
+
+    expect(maxWeight).toBeCloseTo(3253.846, 3);
+    expect(landing.maxLandingWeightLines).toEqual([
+      {
+        envelopeIndex: 0,
+        category: 'normal',
+        maxWeight,
+        uncurtailedMaxWeight: 3400,
+        weightMargin: maxWeight - 3300,
+        isWithinMaxWeight: false,
+      },
+    ]);
+    expect(landing.envelopes[0]?.status).toBe('within');
+  });
+
+  it('checks each envelope with its own curtailment', () => {
+    const twoEnvelopes: AircraftProfile = {
+      ...profile,
+      cgEnvelopes: [
+        ...profile.cgEnvelopes,
+        ...profile.cgEnvelopes.map((envelope) => ({
+          ...envelope,
+          category: 'utility',
+          curtailment: { forwardMoment: 0, aftMoment: 3300 },
+        })),
+      ],
+    };
+    const { landing } = checkLoadingPhases(
+      twoEnvelopes,
+      landingAt(phase(3300, 142)),
+    );
+    const atCg = findMaxLandingWeightOnLine(line, 142);
+
+    expect(landing.maxLandingWeightLines).toEqual([
+      {
+        envelopeIndex: 0,
+        category: 'normal',
+        maxWeight: atCg,
+        weightMargin: atCg - 3300,
+        isWithinMaxWeight: false,
+      },
+      {
+        envelopeIndex: 1,
+        category: 'utility',
+        maxWeight: atCg,
+        uncurtailedMaxWeight: atCg,
+        weightMargin: atCg - 3300,
+        isWithinMaxWeight: false,
+      },
+    ]);
+  });
+
+  it('is within on the line itself', () => {
+    const { landing } = checkLoadingPhases(
+      profile,
+      landingAt(phase(3210, 141.4)),
+    );
+
+    expect(landing.maxLandingWeightLines?.[0]).toMatchObject({
+      maxWeight: 3210,
+      weightMargin: 0,
+      isWithinMaxWeight: true,
+    });
+  });
+
+  it('checks the whole weight with an external load', () => {
+    // Ours: a cargo hook at 142 in and a 3,600 lb maximum with a hook load.
+    const withHook: AircraftProfile = {
+      ...profile,
+      maxExternalLoadGrossWeight: 3600,
+      stations: [
+        ...profile.stations,
+        { type: 'cargoHook', id: 'hook', arm: 142, maxWeight: 300 },
+      ],
+    };
+    const { landing } = checkLoadingPhases(
+      withHook,
+      landingAt({ ...phase(3350, 142), externalLoadWeight: 100 }),
+    );
+    const maxWeight = findMaxLandingWeightOnLine(line, 142);
+
+    expect(landing.weightMargin).toBe(150);
+    expect(landing.maxLandingWeightLines?.[0]?.weightMargin).toBe(
+      maxWeight - 3350,
+    );
+  });
+
+  it('checks the landing gear down', () => {
+    const withGear: AircraftProfile = {
+      ...profile,
+      gearRetractionMomentChange: -330,
+    };
+    const phases = findLoadingPhases(withGear, loading);
+    const { landing } = checkLoadingPhases(withGear, phases);
+
+    expect(landing.maxLandingWeightLines?.[0]?.maxWeight).toBe(
+      findMaxLandingWeightOnLine(line, phases.landing.arm),
+    );
+  });
+
+  it('checks each destination alternate against the line', () => {
+    // Ours: the trip and taxi fuel from the main tank, then the aft tank's
+    // 40 lb to the alternate. The destination lands at 3,294 lb at 142.04 in,
+    // within the line; the alternate at 3,254 lb at 141.63 in, over it.
+    const toAlternate: Loading = {
+      installedEquipmentIds: [],
+      loads: [
+        { stationId: 'front', kind: 'person', weight: 220 },
+        { stationId: 'front', kind: 'person', weight: 220 },
+      ],
+      fuelLoads: [
+        { tankId: 'main', weight: 480, basis: 'usable' },
+        { tankId: 'aft', weight: 40, basis: 'usable' },
+      ],
+      startAndTaxiFuel: 6,
+      fuelBurned: 60,
+      burnSequence: [
+        { tankIds: ['main'], weight: 66 },
+        { tankIds: ['aft'] },
+        { tankIds: ['main'] },
+      ],
+      alternates: [{ alternateFuel: 40 }],
+    };
+    const phases = findLoadingPhases(profile, toAlternate);
+    const checks = checkLoadingPhases(profile, phases);
+    const alternate = phases.alternateLandings?.[0];
+    const maxWeight =
+      alternate && findMaxLandingWeightOnLine(line, alternate.arm);
+
+    expect(checks.landing.maxLandingWeightLines?.[0]?.isWithinMaxWeight).toBe(
+      true,
+    );
+    expect(alternate?.weight).toBe(3254);
+    expect(checks.alternateLandings?.[0]?.maxLandingWeightLines).toEqual([
+      {
+        envelopeIndex: 0,
+        category: 'normal',
+        maxWeight,
+        weightMargin: (maxWeight ?? 0) - 3254,
+        isWithinMaxWeight: false,
       },
     ]);
   });
