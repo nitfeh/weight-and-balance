@@ -7,6 +7,7 @@ import {
   type LoadingPhases,
   checkLoadingPhases,
   findLoadingPhases,
+  isMaxWeightChecked,
 } from '@/weight-and-balance.js';
 
 describe('checkLoadingPhases', () => {
@@ -533,5 +534,21 @@ describe('checkLoadingPhases: external loads', () => {
     expect(zeroFuel.envelopes[0]?.status).toBe('aboveEnvelope');
     expect(takeoff.lateralEnvelopes?.[0]?.status).toBe('aboveEnvelope');
     expect(takeoff).not.toHaveProperty('externalLoad');
+  });
+});
+
+describe('isMaxWeightChecked', () => {
+  it('checks zero fuel only with a maximum zero-fuel weight', () => {
+    const phases = ['zeroFuel', 'ramp', 'takeoff', 'landing'] as const;
+    const { maxZeroFuelWeight: _, ...withoutZeroFuel } = md500;
+
+    expect(
+      phases.map((phase) =>
+        isMaxWeightChecked({ ...md500, maxZeroFuelWeight: 2400 }, phase),
+      ),
+    ).toEqual([true, true, true, true]);
+    expect(
+      phases.map((phase) => isMaxWeightChecked(withoutZeroFuel, phase)),
+    ).toEqual([false, true, true, true]);
   });
 });

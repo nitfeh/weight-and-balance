@@ -359,6 +359,197 @@ describe('findLoadingFuel', () => {
       }),
     ).toThrow(/tripFuelOverTakeoffFuel/);
   });
+
+  // Hand-worked: 3.8 + 5.1 is 8.899999999999999, and that less 5.1 is
+  // 3.799999999999999, short of the 3.8 to burn.
+  it('loads enough to burn a zero-reserve plan whose amounts do not add back', () => {
+    const plan = { startAndTaxiFuel: 5.1, takeoffFuel: 3.8, tripFuel: 3.8 };
+    const fuel = findLoadingFuel(twin, plan);
+    const loading = { ...fig66, ...fuel };
+
+    expect(fuel.fuelLoads).toEqual([
+      { tankId: 'main', weight: 8.9, basis: 'usable' },
+    ]);
+    expect(() => findLoadingPhases(twin, loading)).not.toThrow();
+    expect(findFuelPlanProblems(twin, plan, { loading })).toEqual([]);
+  });
+
+  // Ours: three tanks of 17, 23 and 31 lb at +40, +41 and +42.
+  it('loads enough for 600 random zero-reserve plans across three tanks', () => {
+    const threeTanks: AircraftProfile = {
+      ...twoTanks,
+      fuelTanks: [
+        { id: 'a', arm: 40, capacity: 17, unusableFuel: 0 },
+        { id: 'b', arm: 41, capacity: 23, unusableFuel: 0 },
+        { id: 'c', arm: 42, capacity: 31, unusableFuel: 0 },
+      ],
+    };
+    let seed = 20261214;
+    const random = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    const tenths = (max: number) => Math.round(random() * max * 10) / 10;
+
+    for (let index = 0; index < 600; index += 1) {
+      const takeoffFuel = tenths(60);
+      const plan = {
+        startAndTaxiFuel: tenths(10),
+        takeoffFuel,
+        tripFuel: takeoffFuel,
+      };
+      const fuel = findLoadingFuel(threeTanks, plan);
+      const loading: Loading = {
+        installedEquipmentIds: [],
+        loads: [],
+        ...fuel,
+      };
+
+      expect(() => findLoadingPhases(threeTanks, loading)).not.toThrow();
+      expect(findFuelPlanProblems(threeTanks, plan, { loading })).toEqual([]);
+    }
+  });
+
+  // Ours: tanks of 10.1, 16.3 and 7.7 lb. 32.8 + 1.3 is 34.099999999999994,
+  // just short of the 34.1 they hold, so the last tank's share comes out as
+  // 7.700000000000003 before it is held to its usable fuel.
+  it('never loads a tank past its usable fuel when a plan nearly fills them', () => {
+    const profile: AircraftProfile = {
+      ...twoTanks,
+      fuelTanks: [
+        { id: 'a', arm: 40, capacity: 10.1, unusableFuel: 0 },
+        { id: 'b', arm: 41, capacity: 16.3, unusableFuel: 0 },
+        { id: 'c', arm: 42, capacity: 7.7, unusableFuel: 0 },
+      ],
+    };
+    const plan = { startAndTaxiFuel: 1.3, takeoffFuel: 32.8, tripFuel: 16.4 };
+    const fuel = findLoadingFuel(profile, plan);
+    const loading: Loading = { installedEquipmentIds: [], loads: [], ...fuel };
+
+    expect(fuel.fuelLoads.map(({ weight }) => weight)).toEqual([
+      10.099999999999996, 16.299999999999997, 7.7,
+    ]);
+    expect(() => findLoadingPhases(profile, loading)).not.toThrow();
+    expect(findFuelPlanProblems(profile, plan, { loading })).toEqual([]);
+  });
+
+  // Ours: tanks x, y and z of 83.7, 75.14 and 65.39 lb, x filled first. The
+  // ramp fuel, 6.94 + 217.29 = 224.23, fills them all, yet y's share comes out
+  // an ulp short and z is already full, so y takes the rest.
+  it('tops up any tank in the group with room when the last is full', () => {
+    const profile: AircraftProfile = {
+      ...twoTanks,
+      fuelTanks: [
+        { id: 'x', arm: 40, capacity: 83.7, unusableFuel: 0 },
+        { id: 'y', arm: 41, capacity: 75.14, unusableFuel: 0 },
+        { id: 'z', arm: 42, capacity: 65.39, unusableFuel: 0 },
+      ],
+    };
+    const fillOrder = [['x'], ['y', 'z']];
+
+    for (const tripFuel of [200, 217.29]) {
+      const plan = { startAndTaxiFuel: 6.94, takeoffFuel: 217.29, tripFuel };
+      const fuel = findLoadingFuel(profile, plan, fillOrder);
+      const loading: Loading = {
+        installedEquipmentIds: [],
+        loads: [],
+        ...fuel,
+      };
+
+      expect(fuel.fuelLoads.map(({ weight }) => weight)).toEqual([
+        83.7, 75.14, 65.39,
+      ]);
+      expect(() => findLoadingPhases(profile, loading)).not.toThrow();
+      expect(findFuelPlanProblems(profile, plan, { loading })).toEqual([]);
+    }
+  });
+
+  // Ours: one to five tanks with capacities of one or two decimals, some with
+  // unusable fuel; a tenth of the plans fill every tank, half have a fill
+  // order of two groups, and each of the three ways to give a plan is used.
+  it('loads 3,000 random plans within every tank and holding the ramp fuel', () => {
+    let seed = 20261215;
+    const random = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    let checked = 0;
+
+    for (let index = 0; index < 3000; index += 1) {
+      const scale = random() < 0.5 ? 10 : 100;
+      const decimal = (max: number) =>
+        Math.round(random() * max * scale) / scale;
+      const fuelTanks = Array.from(
+        { length: 1 + Math.floor(random() * 5) },
+        (_, tankIndex) => {
+          const capacity = 1 + decimal(500);
+          return {
+            id: `t${tankIndex}`,
+            arm: 40 + tankIndex,
+            capacity,
+            unusableFuel: random() < 0.3 ? decimal(Math.min(5, capacity)) : 0,
+          };
+        },
+      );
+      const profile: AircraftProfile = { ...twoTanks, fuelTanks };
+      const ids = fuelTanks.map(({ id }) => id);
+      const cut = 1 + Math.floor(random() * (ids.length - 1));
+      const fillOrder =
+        ids.length > 1 && random() < 0.5
+          ? [ids.slice(0, cut), ids.slice(cut)]
+          : undefined;
+
+      // Summed either way round, as a caller might.
+      const isTankByTank = random() < 0.5;
+      const usableCapacity = fuelTanks.reduce(
+        (sum, { capacity, unusableFuel }) =>
+          isTankByTank
+            ? sum + (capacity - unusableFuel)
+            : sum + capacity - unusableFuel,
+        0,
+      );
+      const startAndTaxiFuel = decimal(10);
+      const takeoffFuel =
+        random() < 0.1
+          ? usableCapacity - startAndTaxiFuel
+          : decimal(Math.max(usableCapacity - startAndTaxiFuel, 0));
+      const tripFuel = random() < 0.3 ? takeoffFuel : decimal(takeoffFuel);
+      const shape = Math.floor(random() * 3);
+      const plan: FuelPlan =
+        shape === 0
+          ? { startAndTaxiFuel, takeoffFuel, tripFuel }
+          : shape === 1
+            ? {
+                startAndTaxiFuel,
+                takeoffFuel,
+                reserveFuel:
+                  Math.round((takeoffFuel - tripFuel) * scale) / scale,
+              }
+            : { startAndTaxiFuel, tripFuel, reserveFuel: decimal(5) };
+      const options = fillOrder === undefined ? {} : { fillOrder };
+      if (findFuelPlanProblems(profile, plan, options).length > 0) {
+        continue;
+      }
+      checked += 1;
+
+      const fuel = findLoadingFuel(profile, plan, fillOrder);
+      const loading: Loading = {
+        installedEquipmentIds: [],
+        loads: [],
+        ...fuel,
+      };
+
+      for (const { tankId, weight } of fuel.fuelLoads) {
+        const tank = fuelTanks.find(({ id }) => id === tankId);
+        expect(weight).toBeLessThanOrEqual(
+          (tank?.capacity ?? 0) - (tank?.unusableFuel ?? 0),
+        );
+      }
+      expect(findFuelPlanProblems(profile, plan, { loading })).toEqual([]);
+      expect(() => findLoadingPhases(profile, loading)).not.toThrow();
+    }
+    expect(checked).toBeGreaterThan(2500);
+  });
 });
 
 describe('findFuelPlanProblems', () => {
@@ -430,6 +621,34 @@ describe('findFuelPlanProblems', () => {
         code: 'rampFuelOverUsableCapacity',
         rampFuel: 200,
         usableCapacity: 180,
+      },
+    ]);
+  });
+
+  // Ours: usable fuel of 110 − 3.4, 224.6 − 1.2 and 146.8 − 4.4 lb. Summed
+  // tank by tank, as their loads are, it is 472.4; a ramp fuel of
+  // 3.9 + 468.50000000000006 is an ulp more and can't be loaded.
+  it("sums the tanks' usable fuel as their fuel loads sum", () => {
+    const profile: AircraftProfile = {
+      ...twoTanks,
+      fuelTanks: [
+        { id: 'a', arm: 40, capacity: 110, unusableFuel: 3.4 },
+        { id: 'b', arm: 41, capacity: 224.6, unusableFuel: 1.2 },
+        { id: 'c', arm: 42, capacity: 146.8, unusableFuel: 4.4 },
+      ],
+    };
+
+    expect(
+      findFuelPlanProblems(profile, {
+        startAndTaxiFuel: 3.9,
+        takeoffFuel: 468.50000000000006,
+        reserveFuel: 55.3,
+      }),
+    ).toEqual([
+      {
+        code: 'rampFuelOverUsableCapacity',
+        rampFuel: 472.40000000000003,
+        usableCapacity: 472.4,
       },
     ]);
   });

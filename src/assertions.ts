@@ -29,3 +29,13 @@ export function assertLateralArm(lateralArm: number | undefined): number {
   }
   return lateralArm;
 }
+
+/** Throws a RangeError when the profile has no envelope in the category. */
+export function assertCategory(
+  profile: Pick<AircraftProfile, 'cgEnvelopes'>,
+  category: string,
+): void {
+  if (!profile.cgEnvelopes.some((envelope) => envelope.category === category)) {
+    throw new RangeError(`No envelope in category "${category}"`);
+  }
+}

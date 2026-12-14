@@ -15,7 +15,7 @@ import {
   isLateralBandEnvelope,
 } from '@/lateral-envelope.js';
 import type { LoadingPhaseName, LoadingPhases } from '@/loading-phases.js';
-import { checkLoadingPhases } from '@/phase-checks.js';
+import { checkLoadingPhases, isMaxWeightChecked } from '@/phase-checks.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type { CgEnvelope } from '@/schemas/cg-envelope.js';
 import type { AnyLateralEnvelope } from '@/schemas/lateral-envelope.js';
@@ -134,10 +134,7 @@ export function findViolations(
         check.maxWeight,
       );
 
-    if (
-      !check.isWithinMaxWeight &&
-      (phase !== 'zeroFuel' || profile.maxZeroFuelWeight !== undefined)
-    ) {
+    if (!check.isWithinMaxWeight && isMaxWeightChecked(profile, phase)) {
       violations.push({
         code: 'overMaxWeight',
         severity: 'error',

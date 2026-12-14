@@ -15,7 +15,7 @@ import {
   isLateralBandEnvelope,
 } from '@/lateral-envelope.js';
 import type { LoadingPhaseName, LoadingPhases } from '@/loading-phases.js';
-import { checkLoadingPhases } from '@/phase-checks.js';
+import { checkLoadingPhases, isMaxWeightChecked } from '@/phase-checks.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type { CautionThresholds } from '@/schemas/caution-thresholds.js';
 import type { CgEnvelope } from '@/schemas/cg-envelope.js';
@@ -135,7 +135,7 @@ export function findCautions(
 
     if (
       isNear(check.weightMargin, phaseWeight) &&
-      (phase !== 'zeroFuel' || profile.maxZeroFuelWeight !== undefined)
+      isMaxWeightChecked(profile, phase)
     ) {
       cautions.push({
         code: 'nearMaxWeight',

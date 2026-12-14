@@ -7,6 +7,7 @@ import {
   findEmptyWeight,
   hasLateralData,
 } from '@/aircraft-profile.js';
+import { assertCategory } from '@/assertions.js';
 import {
   findCgLimits,
   findEnvelopeMaxWeight,
@@ -36,7 +37,7 @@ import {
   findLoadingAtFuelUsed,
   findLoadingPhases,
 } from '@/loading-phases.js';
-import { checkLoadingPhases } from '@/phase-checks.js';
+import { checkLoadingPhases, isMaxWeightChecked } from '@/phase-checks.js';
 import { findQuadraticRoots } from '@/quadratic.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type {
@@ -758,7 +759,7 @@ function findGoalMargins(
     for (const phaseName of phaseNames) {
       const phase = phases[phaseName];
       const check = checks[phaseName];
-      if (phaseName !== 'zeroFuel' || profile.maxZeroFuelWeight !== undefined) {
+      if (isMaxWeightChecked(profile, phaseName)) {
         margins.set(`weight:${phaseName}`, check.weightMargin);
       }
       if (check.externalLoad !== undefined) {
@@ -1258,12 +1259,6 @@ function findBallastStation(
   return station;
 }
 
-function assertCategory(profile: AircraftProfile, category: string): void {
-  if (!profile.cgEnvelopes.some((envelope) => envelope.category === category)) {
-    throw new RangeError(`No envelope in category "${category}"`);
-  }
-}
-
 function isInCategory(violation: Violation, category: string): boolean {
   return !('category' in violation) || violation.category === category;
 }
@@ -1279,10 +1274,7 @@ function findPhaseWeightRoom(
   );
   return Math.min(
     ...phaseNames
-      .filter(
-        (phaseName) =>
-          phaseName !== 'zeroFuel' || profile.maxZeroFuelWeight !== undefined,
-      )
+      .filter((phaseName) => isMaxWeightChecked(profile, phaseName))
       .map((phaseName) => checks[phaseName].weightMargin),
   );
 }

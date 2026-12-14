@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { assertAmount, assertDensityFits } from '@/assertions.js';
+import {
+  assertAmount,
+  assertCategory,
+  assertDensityFits,
+} from '@/assertions.js';
 
 describe('assertAmount', () => {
   it.each([0, 1, 22.5])('accepts %s', (amount) => {
@@ -41,5 +45,29 @@ describe('assertDensityFits', () => {
         "Density is in lb per usQuart; the profile's weight unit is kg",
       ),
     );
+  });
+});
+
+describe('assertCategory', () => {
+  const profile = {
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [{ weight: 2550, arm: 35 }],
+        aftLimits: [{ weight: 2550, arm: 47 }],
+      },
+    ],
+  };
+
+  it('accepts a category with an envelope', () => {
+    expect(() => {
+      assertCategory(profile, 'normal');
+    }).not.toThrow();
+  });
+
+  it('refuses a category with none, naming it', () => {
+    expect(() => {
+      assertCategory(profile, 'utility');
+    }).toThrow(new RangeError('No envelope in category "utility"'));
   });
 });

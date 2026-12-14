@@ -51,6 +51,14 @@ export interface LoadingPhaseChecks {
   landing: PhaseCheck;
 }
 
+/** Whether a phase's weight is checked against its maximum: every phase but zero fuel, and zero fuel only when the profile has a maximum zero-fuel weight. */
+export function isMaxWeightChecked(
+  profile: AircraftProfile,
+  phase: LoadingPhaseName,
+): boolean {
+  return phase !== 'zeroFuel' || profile.maxZeroFuelWeight !== undefined;
+}
+
 /** Checks each phase's weight against its maximum and its CG against every envelope, with the margin to each limit, and its lateral CG against every lateral envelope. On a profile with a maximum external-load gross weight, a phase's maximum applies to its weight on the landing gear, and takeoff and landing with an external load also check their whole weight against the external-load maximum. A ramp weight above an envelope's or a lateral envelope's maximum weight is checked against the limits at that maximum weight, and so is any phase's weight with an external load on a profile with a maximum external-load gross weight when that maximum weight is at or above the phase's own; such a phase has no weight margin to that envelope. A weight equal to a limit is within it. Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes. */
 export function checkLoadingPhases(
   profile: AircraftProfile,

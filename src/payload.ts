@@ -1,0 +1,425 @@
+import {
+  findBasicOperatingWeight,
+  resolveWeightLimits,
+} from '@/aircraft-profile.js';
+import { assertCategory } from '@/assertions.js';
+import { findEnvelopeMaxWeight } from '@/cg-envelope.js';
+import { hasCargoHook } from '@/external-load.js';
+import { findFuelPlanProblems, resolveFuelPlan } from '@/fuel-plan.js';
+import { findLateralEnvelopeMaxWeight } from '@/lateral-envelope.js';
+import {
+  type LoadingPhaseName,
+  type LoadingPhases,
+  findLoadingPhases,
+} from '@/loading-phases.js';
+import { findLoadProblems } from '@/loads.js';
+import {
+  type LoadingPhaseChecks,
+  checkLoadingPhases,
+  isMaxWeightChecked,
+} from '@/phase-checks.js';
+import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
+import type { Load } from '@/schemas/load.js';
+import type { Loading } from '@/schemas/loading.js';
+import type {
+  MaximumPayloadOptions,
+  RemainingPayloadOptions,
+} from '@/schemas/payload.js';
+
+/** A weight limit that caps payload: a phase's maximum weight, the maximum external-load gross weight, the top of an envelope or a lateral envelope, or a cargo hook's rating. */
+export type PayloadLimitName =
+  | 'maxZeroFuelWeight'
+  | 'maxRampWeight'
+  | 'maxTakeoffWeight'
+  | 'maxLandingWeight'
+  | 'maxExternalLoadGrossWeight'
+  | 'envelopeMaxWeight'
+  | 'lateralEnvelopeMaxWeight'
+  | 'cargoHookMaxWeight';
+
+/** A limit on a planned flight's payload: every limit but the external-load ones. */
+export type PlanPayloadLimitName = Exclude<
+  PayloadLimitName,
+  'maxExternalLoadGrossWeight' | 'cargoHookMaxWeight'
+>;
+
+/** A phase's maximum weight, or the maximum external-load gross weight, at one phase. */
+export interface MaxWeightLimit<
+  Name extends PayloadLimitName = Exclude<
+    PayloadLimitName,
+    EnvelopeTopLimit['limit'] | 'cargoHookMaxWeight'
+  >,
+> {
+  limit: Name;
+  phase: LoadingPhaseName;
+  maxWeight: number;
+}
+
+/** The top of an envelope or a lateral envelope at one phase. `envelopeIndex` is the envelope's place in `cgEnvelopes` or `lateralEnvelopes`. */
+export interface EnvelopeTopLimit {
+  limit: 'envelopeMaxWeight' | 'lateralEnvelopeMaxWeight';
+  phase: LoadingPhaseName;
+  envelopeIndex: number;
+  maxWeight: number;
+}
+
+/** A weight limit at one phase: a maximum weight or an envelope's top. */
+export type PhaseLimit = MaxWeightLimit | EnvelopeTopLimit;
+
+/** One limit on a planned flight's payload, with the payload it alone allows: its maximum weight less the fuel aboard at its phase and the operating weight. `isLimiting` marks the limits that allow the least. */
+export type PayloadLimit = (
+  | MaxWeightLimit<Exclude<PlanPayloadLimitName, EnvelopeTopLimit['limit']>>
+  | EnvelopeTopLimit
+) & {
+  payload: number;
+  isLimiting: boolean;
+};
+
+/** The most payload a planned flight can carry and the weight at each phase with it aboard, or with no payload when it is negative. A negative payload is how far a limit is exceeded with no payload at all. `limits` are in flight order, and within a phase the maximum weight, then the category's envelopes and lateral envelopes in profile order. */
+export interface MaximumPayload {
+  payload: number;
+  phaseWeights: Record<LoadingPhaseName, number>;
+  limits: PayloadLimit[];
+}
+
+/** One limit on a loading, with the weight the loading can still take before it, negative when over. */
+export type RemainingPayloadLimit = PhaseLimit & {
+  remaining: number;
+  isLimiting: boolean;
+};
+
+type PlanLimit =
+  | MaxWeightLimit<Exclude<PlanPayloadLimitName, EnvelopeTopLimit['limit']>>
+  | EnvelopeTopLimit;
+
+type PhaseRoom = PhaseLimit & { remaining: number };
+
+/** A cargo hook's rating, with the weight it can still take before it, negative when over. */
+export interface CargoHookLimit {
+  limit: 'cargoHookMaxWeight';
+  stationId: string;
+  maxWeight: number;
+  remaining: number;
+  isLimiting: boolean;
+}
+
+/** The weight the cargo hooks can still take, negative when over, and every limit on it. */
+export interface RemainingExternalLoad {
+  remaining: number;
+  limits: (RemainingPayloadLimit | CargoHookLimit)[];
+}
+
+/** A loading's payload, the weight it can still take on the landing gear, negative when over, and every limit with its room, in the order of `MaximumPayload`'s limits, with the maximum external-load gross weight after each maximum. `externalLoad` is present on a profile with a cargo hook. */
+export interface RemainingPayload {
+  payload: number;
+  remainingPayload: number;
+  limits: RemainingPayloadLimit[];
+  externalLoad?: RemainingExternalLoad;
+}
+
+const phaseNames: readonly LoadingPhaseName[] = [
+  'zeroFuel',
+  'ramp',
+  'takeoff',
+  'landing',
+];
+
+const maxWeightNames = {
+  zeroFuel: 'maxZeroFuelWeight',
+  ramp: 'maxRampWeight',
+  takeoff: 'maxTakeoffWeight',
+  landing: 'maxLandingWeight',
+} as const;
+
+/**
+ * Returns the most payload a planned flight can carry (FAA-H-8083-1B p. 9‑10): the least of each limit's maximum weight less the fuel aboard at its phase (ramp fuel at the ramp, takeoff fuel at takeoff, reserve fuel at landing, none at zero fuel) and less the operating weight: the basic operating weight plus `aircraftItemLoads`, the loads at aircraft items holding oil or unusable fuel, which are not payload. The limits are the maximum zero-fuel weight when the profile has one, the maximum ramp, takeoff and landing weights, and at takeoff and landing the top of each envelope and lateral envelope in the category. The payload goes inside the aircraft, so a maximum external-load gross weight never applies. CG, station and combined limits are not counted: they depend on where the payload goes, which findViolations judges on the loading.
+ * The figures are differences of the profile's numbers, not rounded, and a display should round them down. Rounded down or not, a loading of exactly the payload can be a unit in the last place over a limit, as any loading exactly at a limit can.
+ * Throws a RangeError for an unknown equipment id, the first problem findFuelPlanProblems finds, a category with no envelope, and an aircraft item load that findLoadProblems finds a problem with or that is not at an aircraft item holding oil or unusable fuel.
+ */
+export function findMaximumPayload(
+  profile: AircraftProfile,
+  {
+    installedEquipmentIds,
+    fuelPlan,
+    category,
+    aircraftItemLoads = [],
+  }: MaximumPayloadOptions,
+): MaximumPayload {
+  assertCategory(profile, category);
+  assertAircraftItemLoads(profile, aircraftItemLoads);
+  const operatingWeight =
+    findBasicOperatingWeight(profile, installedEquipmentIds).weight +
+    aircraftItemLoads.reduce((sum, { weight }) => sum + weight, 0);
+  const [problem] = findFuelPlanProblems(profile, fuelPlan);
+  if (problem !== undefined) {
+    throw new RangeError(`Fuel plan: ${problem.code}`);
+  }
+  const plan = resolveFuelPlan(fuelPlan);
+  const fuelAboard = {
+    zeroFuel: 0,
+    ramp: plan.rampFuel,
+    takeoff: plan.takeoffFuel,
+    landing: plan.reserveFuel,
+  };
+
+  const limits = findPlanLimits(profile, category).map((limit) => ({
+    ...limit,
+    payload: limit.maxWeight - fuelAboard[limit.phase] - operatingWeight,
+  }));
+  const payload = Math.min(...limits.map((limit) => limit.payload));
+
+  const zeroFuel = operatingWeight + Math.max(payload, 0);
+  const ramp = zeroFuel + plan.rampFuel;
+  const takeoff = ramp - plan.startAndTaxiFuel;
+  return {
+    payload,
+    phaseWeights: {
+      zeroFuel,
+      ramp,
+      takeoff,
+      landing: takeoff - plan.tripFuel,
+    },
+    limits: limits.map((limit) => ({
+      ...limit,
+      isLimiting: limit.payload === payload,
+    })),
+  };
+}
+
+/**
+ * Returns a loading's payload, every load but those at aircraft items holding oil or unusable fuel, and the weight it can still take on the landing gear before a limit, negative when over: the least of each phase's weight margin to its maximum (zero fuel only with a maximum zero-fuel weight), at takeoff and landing with an external load the margin to the maximum external-load gross weight, and the weight margin to the top of each envelope and lateral envelope in the category that checkLoadingPhases gives at takeoff and landing. The margins are checkLoadingPhases' own, so the room is negative exactly when a weight check fails. Ballast fuel is in the zero fuel weight, so it takes room without being payload.
+ * On a profile with a cargo hook, `externalLoad` is the weight the hooks can still take. The hooks' room is the sum of each hook's rating less its loads, or the most a hook is over its rating. With a maximum external-load gross weight, its `remaining` is the least of the hooks' room, the gross maximum less the takeoff and the landing weight, and an envelope's or lateral envelope's top below the phase's maximum weight less the phase's weight. Without one, the hook load is on the landing gear, so its `remaining` is the least of the hooks' room and `remainingPayload`, and its limits are the hooks' ratings alone.
+ * CG, combined limits and the maximums of stations other than cargo hooks are not counted: findViolations judges them. The figures are not rounded, and a display should round them down. Rounded down or not, a loading that fills the room exactly can be a unit in the last place over a limit.
+ * Throws a RangeError for any problem findLoadingPhases throws for, and for a category with no envelope.
+ */
+export function findRemainingPayload(
+  profile: AircraftProfile,
+  loading: Loading,
+  { category }: RemainingPayloadOptions,
+): RemainingPayload {
+  assertCategory(profile, category);
+  const phases = findLoadingPhases(profile, loading);
+  const checks = checkLoadingPhases(profile, phases);
+
+  const limits = findLoadingLimits(profile, checks, category);
+  const remainingPayload = Math.min(
+    ...limits.map(({ remaining }) => remaining),
+  );
+  const result: RemainingPayload = {
+    payload: sumPayload(profile, loading),
+    remainingPayload,
+    limits: limits.map((limit) => ({
+      ...limit,
+      isLimiting: limit.remaining === remainingPayload,
+    })),
+  };
+
+  if (hasCargoHook(profile)) {
+    result.externalLoad = findRemainingExternalLoad(
+      profile,
+      loading,
+      phases,
+      checks,
+      category,
+      remainingPayload,
+    );
+  }
+  return result;
+}
+
+function assertAircraftItemLoads(
+  profile: AircraftProfile,
+  loads: readonly Load[],
+): void {
+  const [problem] = findLoadProblems(profile, loads);
+  if (problem !== undefined) {
+    throw new RangeError(
+      `Aircraft item load ${problem.loadIndex} at "${problem.stationId}": ${problem.code}`,
+    );
+  }
+  const contentsStationIds = findContentsStationIds(profile);
+  loads.forEach(({ stationId }, loadIndex) => {
+    if (!contentsStationIds.has(stationId)) {
+      throw new RangeError(
+        `Aircraft item load ${loadIndex} at "${stationId}" is not at an aircraft item holding oil or unusable fuel`,
+      );
+    }
+  });
+}
+
+function findPlanLimits(
+  profile: AircraftProfile,
+  category: string,
+): PlanLimit[] {
+  const maxWeights = resolveWeightLimits(profile);
+  const limits: PlanLimit[] = [];
+  for (const phase of phaseNames) {
+    if (isMaxWeightChecked(profile, phase)) {
+      const limit = maxWeightNames[phase];
+      limits.push({ limit, phase, maxWeight: maxWeights[limit] });
+    }
+    if (phase === 'takeoff' || phase === 'landing') {
+      limits.push(...findEnvelopeTops(profile, category, phase));
+    }
+  }
+  return limits;
+}
+
+function findEnvelopeTops(
+  profile: AircraftProfile,
+  category: string,
+  phase: LoadingPhaseName,
+): EnvelopeTopLimit[] {
+  const tops: EnvelopeTopLimit[] = [];
+  profile.cgEnvelopes.forEach((envelope, envelopeIndex) => {
+    if (envelope.category === category) {
+      tops.push({
+        limit: 'envelopeMaxWeight',
+        phase,
+        envelopeIndex,
+        maxWeight: findEnvelopeMaxWeight(envelope),
+      });
+    }
+  });
+  (profile.lateralEnvelopes ?? []).forEach((envelope, envelopeIndex) => {
+    if (envelope.category === category) {
+      tops.push({
+        limit: 'lateralEnvelopeMaxWeight',
+        phase,
+        envelopeIndex,
+        maxWeight: findLateralEnvelopeMaxWeight(envelope),
+      });
+    }
+  });
+  return tops;
+}
+
+function findLoadingLimits(
+  profile: AircraftProfile,
+  checks: LoadingPhaseChecks,
+  category: string,
+): PhaseRoom[] {
+  const limits: PhaseRoom[] = [];
+  for (const phase of phaseNames) {
+    const check = checks[phase];
+    if (isMaxWeightChecked(profile, phase)) {
+      limits.push({
+        limit: maxWeightNames[phase],
+        phase,
+        maxWeight: check.maxWeight,
+        remaining: check.weightMargin,
+      });
+    }
+    if (phase !== 'takeoff' && phase !== 'landing') {
+      continue;
+    }
+    if (check.externalLoad !== undefined) {
+      limits.push({
+        limit: 'maxExternalLoadGrossWeight',
+        phase,
+        maxWeight: check.externalLoad.maxGrossWeight,
+        remaining: check.externalLoad.grossWeightMargin,
+      });
+    }
+    for (const top of findEnvelopeTops(profile, category, phase)) {
+      const envelopeCheck =
+        top.limit === 'envelopeMaxWeight'
+          ? check.envelopes[top.envelopeIndex]
+          : check.lateralEnvelopes?.[top.envelopeIndex];
+      if (envelopeCheck?.weightMargin !== undefined) {
+        limits.push({ ...top, remaining: envelopeCheck.weightMargin });
+      }
+    }
+  }
+  return limits;
+}
+
+function findRemainingExternalLoad(
+  profile: AircraftProfile,
+  loading: Loading,
+  phases: LoadingPhases,
+  checks: LoadingPhaseChecks,
+  category: string,
+  remainingPayload: number,
+): RemainingExternalLoad {
+  const maxGrossWeight = profile.maxExternalLoadGrossWeight;
+  const phaseLimits: PhaseRoom[] = [];
+  if (maxGrossWeight !== undefined) {
+    for (const phase of ['takeoff', 'landing'] as const) {
+      const { weight } = phases[phase];
+      phaseLimits.push({
+        limit: 'maxExternalLoadGrossWeight',
+        phase,
+        maxWeight: maxGrossWeight,
+        remaining: maxGrossWeight - weight,
+      });
+      for (const top of findEnvelopeTops(profile, category, phase)) {
+        if (top.maxWeight < checks[phase].maxWeight) {
+          phaseLimits.push({ ...top, remaining: top.maxWeight - weight });
+        }
+      }
+    }
+  }
+
+  const hookLimits = profile.stations.flatMap((station) =>
+    station.type === 'cargoHook'
+      ? [
+          {
+            limit: 'cargoHookMaxWeight' as const,
+            stationId: station.id,
+            maxWeight: station.maxWeight,
+            remaining:
+              station.maxWeight -
+              loading.loads
+                .filter(({ stationId }) => stationId === station.id)
+                .reduce((sum, { weight }) => sum + weight, 0),
+          },
+        ]
+      : [],
+  );
+  const hookRooms = hookLimits.map(({ remaining }) => remaining);
+  const isAnyHookOver = hookRooms.some((room) => room < 0);
+  const hooksRoom = isAnyHookOver
+    ? Math.min(...hookRooms)
+    : hookRooms.reduce((sum, room) => sum + room, 0);
+
+  const remaining = Math.min(
+    maxGrossWeight === undefined
+      ? remainingPayload
+      : Math.min(...phaseLimits.map((limit) => limit.remaining)),
+    hooksRoom,
+  );
+  return {
+    remaining,
+    limits: [
+      ...phaseLimits.map((limit) => ({
+        ...limit,
+        isLimiting: limit.remaining === remaining,
+      })),
+      ...hookLimits.map((limit) => ({
+        ...limit,
+        isLimiting:
+          hooksRoom === remaining &&
+          (!isAnyHookOver || limit.remaining === remaining),
+      })),
+    ],
+  };
+}
+
+function sumPayload(profile: AircraftProfile, loading: Loading): number {
+  const holdsContents = findContentsStationIds(profile);
+  return loading.loads
+    .filter(({ stationId }) => !holdsContents.has(stationId))
+    .reduce((sum, { weight }) => sum + weight, 0);
+}
+
+function findContentsStationIds(profile: AircraftProfile): Set<string> {
+  return new Set(
+    profile.stations
+      .filter(
+        (station) =>
+          station.type === 'aircraftItem' && station.contents !== undefined,
+      )
+      .map(({ id }) => id),
+  );
+}

@@ -221,7 +221,7 @@ export type LoadingFuel = Pick<
   'fuelLoads' | 'startAndTaxiFuel' | 'fuelBurned'
 >;
 
-/** Returns a loading's fuel fields for a fuel plan: its ramp fuel as usable fuel loads, its start and taxi fuel, and its trip fuel as fuel burned. Ramp fuel fills the fill order's groups in turn, each until full, shared within a group in proportion to each tank's usable capacity. With no fill order, every tank is one group. Every tank in the fill order gets a fuel load, empty ones included. Throws a RangeError for the first problem findFuelPlanProblems finds. */
+/** Returns a loading's fuel fields for a fuel plan: its ramp fuel as usable fuel loads, its start and taxi fuel, and its trip fuel as fuel burned. Ramp fuel fills the fill order's groups in turn, each until full, shared within a group in proportion to each tank's usable capacity. With no fill order, every tank is one group. Every tank in the fill order gets a fuel load, empty ones included, and none more than its usable fuel. Where rounding would leave the loads, summed, short of the ramp fuel or of the takeoff fuel after start and taxi, the tanks of the group given part of its fill take a few units in the last place more, the last tank with room first. Throws a RangeError for the first problem findFuelPlanProblems finds. */
 export function findLoadingFuel(
   profile: AircraftProfile,
   plan: FuelPlan,
@@ -236,7 +236,8 @@ export function findLoadingFuel(
     throw new RangeError(`Fuel plan: ${problem.code}`);
   }
 
-  const { rampFuel, startAndTaxiFuel, tripFuel } = resolveFuelPlan(plan);
+  const { rampFuel, startAndTaxiFuel, takeoffFuel, tripFuel } =
+    resolveFuelPlan(plan);
   const tanks = new Map<string, FuelTank>(
     profile.fuelTanks.map((tank) => [tank.id, tank]),
   );
@@ -245,29 +246,74 @@ export function findLoadingFuel(
   );
 
   const fuelLoads: FuelLoad[] = [];
+  let partShares: TankShare[] = [];
   let fuelLeft = rampFuel;
   for (const group of groups) {
     const groupCapacity = sumUsableCapacity(group);
     const isFull = fuelLeft >= groupCapacity;
     const groupFuel = isFull ? groupCapacity : fuelLeft;
     let groupFuelLeft = groupFuel;
-    group.forEach((tank, index) => {
+    const shares = group.map((tank, index) => {
       const usable = tank.capacity - tank.unusableFuel;
       let weight: number;
       if (isFull) {
         weight = usable;
       } else if (index === group.length - 1) {
-        weight = groupFuelLeft;
+        weight = Math.min(Math.max(groupFuelLeft, 0), usable);
       } else {
-        weight = (groupFuel * usable) / groupCapacity;
+        weight = Math.min((groupFuel * usable) / groupCapacity, usable);
       }
       groupFuelLeft -= weight;
-      fuelLoads.push({ tankId: tank.id, weight, basis: 'usable' });
+      const load: FuelLoad = { tankId: tank.id, weight, basis: 'usable' };
+      fuelLoads.push(load);
+      return { load, usable };
     });
+    if (!isFull && groupFuel > 0) {
+      partShares = shares;
+    }
     fuelLeft -= groupFuel;
   }
 
+  topUpShares(fuelLoads, partShares, {
+    rampFuel,
+    startAndTaxiFuel,
+    takeoffFuel,
+  });
+
   return { fuelLoads, startAndTaxiFuel, fuelBurned: tripFuel };
+}
+
+interface TankShare {
+  load: FuelLoad;
+  usable: number;
+}
+
+/** Raises the shares by a few units in the last place, the last share with room first and never past a tank's usable fuel, until the loads, summed as the engine sums them, hold the ramp fuel and leave the takeoff fuel after start and taxi. */
+function topUpShares(
+  fuelLoads: readonly FuelLoad[],
+  shares: readonly TankShare[],
+  {
+    rampFuel,
+    startAndTaxiFuel,
+    takeoffFuel,
+  }: Pick<ResolvedFuelPlan, 'rampFuel' | 'startAndTaxiFuel' | 'takeoffFuel'>,
+): void {
+  for (let step = 0; step < 64; step += 1) {
+    const total = fuelLoads.reduce((sum, { weight }) => sum + weight, 0);
+    if (total >= rampFuel && total - startAndTaxiFuel >= takeoffFuel) {
+      return;
+    }
+    const share = [...shares]
+      .reverse()
+      .find(({ load, usable }) => load.weight < usable);
+    if (share === undefined) {
+      return;
+    }
+    share.load.weight = Math.min(
+      share.load.weight + Number.EPSILON * total,
+      share.usable,
+    );
+  }
 }
 
 function findAmountProblem(
@@ -307,7 +353,7 @@ function sumUsableCapacity(
 ): number {
   return tanks.reduce(
     (sum, { id, capacity, unusableFuel }) =>
-      sum + capacity - unusableFuel - (ballast.get(id) ?? 0),
+      sum + (capacity - unusableFuel - (ballast.get(id) ?? 0)),
     0,
   );
 }
