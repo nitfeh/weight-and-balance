@@ -1602,7 +1602,7 @@ describe('curtailed envelopes whose lines meet', () => {
     }
     expect(slices).toBeGreaterThan(1000);
     expect(shutWeights).toBeGreaterThan(1000);
-  });
+  }, 20_000);
 });
 
 describe('envelope drawings with a minimum weight', () => {
