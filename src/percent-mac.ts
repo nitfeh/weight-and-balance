@@ -90,7 +90,7 @@ export interface PercentMacEnvelope {
   points: PercentMacEnvelopeCorner[];
 }
 
-/** Returns each envelope in percent MAC in profile order, down to basic empty weight, using the profile's mean aerodynamic chord: one for each band of findEnvelopePolygonParts, lowest first, and one with no points for an envelope that has none. Pair them with envelopes by `envelopeIndex`, not by position. Throws a RangeError when the profile has no mean aerodynamic chord. */
+/** Returns each envelope in percent MAC in profile order, down to basic empty weight, or to the minimum weight when the profile's is higher, using the profile's mean aerodynamic chord: one for each band of findEnvelopePolygonParts, lowest first, and one with no points for an envelope that has none. Pair them with envelopes by `envelopeIndex`, not by position. Throws a RangeError when the profile has no mean aerodynamic chord. */
 export function findPercentMacEnvelopes(
   profile: AircraftProfile,
 ): PercentMacEnvelope[] {
@@ -102,7 +102,7 @@ export function findPercentMacEnvelopes(
     const parts = findPercentMacEnvelopeParts(
       envelope,
       mac,
-      profile.basicEmptyWeight,
+      Math.max(profile.basicEmptyWeight, profile.minWeight ?? 0),
     );
     return (parts.length === 0 ? [[]] : parts).map((points) => ({
       category: envelope.category,

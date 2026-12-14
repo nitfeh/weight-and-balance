@@ -155,3 +155,21 @@ describe('stationSchema', () => {
     expect(stationSchema.safeParse(station).success).toBe(false);
   });
 });
+
+describe('stationSchema with a seat minimum', () => {
+  // PIK-20 E Flight Manual §3.4 (p. I-10): pilot and parachute 55 to 110 kg.
+  it('accepts a minimum weight on a single seat', () => {
+    const pilot = { ...seat, minWeight: 55, maxWeight: 110 };
+    expect(stationSchema.parse(pilot)).toEqual(pilot);
+  });
+
+  it.each([
+    ['a row of seats', { ...seatRow, minWeight: 55 }],
+    ['a cargo area', { ...cargo, minWeight: 55 }],
+    ['an aircraft item', { ...aircraftItem, minWeight: 55 }],
+    ['a cargo hook', { ...cargoHook, minWeight: 55 }],
+    ['a seat with a zero minimum', { ...seat, minWeight: 0 }],
+  ])('rejects a minimum weight on %s', (_, station) => {
+    expect(stationSchema.safeParse(station).success).toBe(false);
+  });
+});

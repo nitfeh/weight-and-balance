@@ -6,7 +6,7 @@ import {
   findEnvelopeMaxWeight,
 } from '@/cg-envelope.js';
 import { findFuelMoment, hasMomentTable } from '@/fuel.js';
-import { findLoadingPhases } from '@/loading-phases.js';
+import { type LoadingPhases, findLoadingPhases } from '@/loading-phases.js';
 import type { CgLimitLine } from '@/profile-problems.js';
 import type {
   AdverseLoadingOptions,
@@ -23,6 +23,7 @@ import type {
   SeatRowStation,
   SeatStation,
 } from '@/schemas/station.js';
+import { checkStationWeights } from '@/station-checks.js';
 
 /** The FAA's assumptions for an adverse-loading check (FAA p. 7-7). The weights are in pounds and apply only to a profile in pounds: a pilot and each passenger at a nominal 170 lb, and a minimum fuel of METO horsepower ÷ 2 (1/12 gal per horsepower at 6 lb/gal). */
 export const faaAdverseLoadingDefaults = {
@@ -37,7 +38,7 @@ export const faaAdverseLoadingDefaults = {
   rule: AdverseLoadingRule;
 };
 
-/** The most forward or most aft loading for one envelope, with its weight, moment and CG arm and its check against that envelope. `unboundedStationIds` are cargo areas and aircraft items the check would load but which have no maximum weight and, for a cargo area, no maximum floor load with a floor area; they are left empty. */
+/** The most forward or most aft loading for one envelope, with its weight, moment and CG arm and its check against that envelope. `unboundedStationIds` are cargo areas and aircraft items the check would load but which have no maximum weight and, for a cargo area, no maximum floor load with a floor area; they are left empty. `isBelowMinimum` marks a loading below the profile's minimum weight at zero fuel or with a seat below its minimum, which is not a legal loading. */
 export interface AdverseLoading {
   loading: Loading;
   weight: number;
@@ -45,6 +46,7 @@ export interface AdverseLoading {
   arm: number;
   check: EnvelopeCheck;
   unboundedStationIds: string[];
+  isBelowMinimum?: true;
 }
 
 /** The most forward and most aft loadings for one envelope, identified by its index in the profile. */
@@ -80,6 +82,7 @@ interface Essentials {
   weight: number;
   moment: number;
   pilotStation: SeatStation | SeatRowStation;
+  pilotWeight: number;
   occupantWeight: number;
   minimumFuelShares: Map<string, number>;
   combinedRemaining: Map<string, number>;
@@ -92,7 +95,7 @@ interface Fill {
 }
 
 /**
- * Returns the most forward and most aft legal loading for each envelope (FAA p. 7-7), against the manufacturer's limits: an envelope's curtailment is left out. Each holds the basic operating weight, the pilot and the minimum fuel, and fills the items its rule picks, most adverse first, leaving cargo hooks empty, up to the lower of maximum takeoff weight and the envelope's highest weight. A cargo station with a maximum floor load and a floor area holds at most the two multiplied, which findViolations can judge a unit in the last place over its average floor load.
+ * Returns the most forward and most aft legal loading for each envelope (FAA p. 7-7), against the manufacturer's limits: an envelope's curtailment is left out. Each holds the basic operating weight, the pilot, at the occupant weight or the pilot seat's minimum weight when that is more, and the minimum fuel, and fills the items its rule picks, most adverse first, leaving cargo hooks empty, up to the lower of maximum takeoff weight and the envelope's highest weight. A cargo station with a maximum floor load and a floor area holds at most the two multiplied, which findViolations can judge a unit in the last place over its average floor load. A loading below the profile's minimum weight at zero fuel, or with a seat below its minimum, is marked `isBelowMinimum`: it is not a legal loading, and no weight is added elsewhere to make it one.
  * Throws a RangeError when the pilot station is unknown, isn't a seat or seat row or has a fixed weight; when a default weight is needed on a profile not in pounds; when neither minimum fuel nor METO horsepower is given; when the minimum fuel is more than the usable fuel; when a tank's minimum fuel share or full usable fuel is outside its moment table; or when `everyCombination` has more than 20 items to try. A partly filled variable-arm tank outside its moment table throws too, and so does a part with no lateral arm on a profile with lateral data.
  */
 export function findAdverseLoadings(
@@ -156,8 +159,9 @@ export function findAdverseLoadings(
     }
 
     const loading = buildLoading(profile, essentials, fill);
-    const { weight, moment, arm } = findLoadingPhases(profile, loading).takeoff;
-    return {
+    const phases = findLoadingPhases(profile, loading);
+    const { weight, moment, arm } = phases.takeoff;
+    const adverse: AdverseLoading = {
       loading,
       weight,
       moment,
@@ -165,6 +169,10 @@ export function findAdverseLoadings(
       check: checkCgEnvelope(envelope, weight, arm),
       unboundedStationIds,
     };
+    if (isBelowMinimum(profile, phases, loading.loads)) {
+      adverse.isBelowMinimum = true;
+    }
+    return adverse;
   };
 
   return {
@@ -180,6 +188,30 @@ export function findAdverseLoadings(
       }),
     ),
   };
+}
+
+/** Whether a loading is below the profile's minimum weight at zero fuel, less the weight on the cargo hooks, or has a seat below its minimum, compared as findViolations compares them. */
+function isBelowMinimum(
+  profile: AircraftProfile,
+  phases: LoadingPhases,
+  loads: readonly Load[],
+): boolean {
+  const hasSeatMinimum = profile.stations.some(
+    (station) => station.type === 'seat' && station.minWeight !== undefined,
+  );
+  if (profile.minWeight === undefined && !hasSeatMinimum) {
+    return false;
+  }
+  const { zeroFuel } = phases;
+  return (
+    (profile.minWeight !== undefined &&
+      zeroFuel.weight - (zeroFuel.externalLoadWeight ?? 0) <
+        profile.minWeight) ||
+    (hasSeatMinimum &&
+      (checkStationWeights(profile, loads).stationMinWeights ?? []).some(
+        ({ isWithinMinWeight }) => !isWithinMinWeight,
+      ))
+  );
 }
 
 function findPilotStation(
@@ -258,8 +290,12 @@ function findEssentials(
     profile,
     findEquipmentInBasicEmptyWeight(profile),
   );
-  let weight = base.weight + occupantWeight;
-  let moment = base.moment + occupantWeight * pilotStation.arm;
+  const pilotWeight = Math.max(
+    occupantWeight,
+    pilotStation.type === 'seat' ? (pilotStation.minWeight ?? 0) : 0,
+  );
+  let weight = base.weight + pilotWeight;
+  let moment = base.moment + pilotWeight * pilotStation.arm;
 
   const usableFuel = profile.fuelTanks.reduce(
     (sum, { capacity, unusableFuel }) => sum + capacity - unusableFuel,
@@ -280,7 +316,7 @@ function findEssentials(
     (profile.combinedLimits ?? []).map(({ id, stationIds, maxWeight }) => [
       id,
       stationIds.includes(pilotStation.id)
-        ? maxWeight - occupantWeight
+        ? maxWeight - pilotWeight
         : maxWeight,
     ]),
   );
@@ -289,6 +325,7 @@ function findEssentials(
     weight,
     moment,
     pilotStation,
+    pilotWeight,
     occupantWeight,
     minimumFuelShares,
     combinedRemaining,
@@ -320,7 +357,7 @@ function findItems(
       const isPilotStation = station.id === essentials.pilotStation.id;
       const seats = station.type === 'seat' ? 1 : station.seats;
       const occupants = isPilotStation ? seats - 1 : seats;
-      const pilotWeight = isPilotStation ? essentials.occupantWeight : 0;
+      const pilotWeight = isPilotStation ? essentials.pilotWeight : 0;
       const capacity = Math.min(
         occupants * essentials.occupantWeight,
         (station.maxWeight ?? Infinity) - pilotWeight,
@@ -492,7 +529,7 @@ function buildLoading(
       loads.push({
         stationId: station.id,
         kind: 'person',
-        weight: essentials.occupantWeight,
+        weight: essentials.pilotWeight,
       });
     }
 

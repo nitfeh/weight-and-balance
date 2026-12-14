@@ -243,12 +243,15 @@ function addMomentLineControls(
   });
 }
 
-/** Returns each envelope's polygons in profile order, down to basic empty weight: one for each band of findEnvelopePolygonParts, lowest first, and one with no points for an envelope that has none. Pair them with envelopes by `envelopeIndex`, not by position. */
+/** Returns each envelope's polygons in profile order, down to basic empty weight, or to the minimum weight when the profile's is higher: one for each band of findEnvelopePolygonParts, lowest first, and one with no points for an envelope that has none. Pair them with envelopes by `envelopeIndex`, not by position. */
 export function findEnvelopePolygons(
   profile: AircraftProfile,
 ): EnvelopePolygon[] {
   return profile.cgEnvelopes.flatMap((envelope, envelopeIndex) => {
-    const parts = findEnvelopePolygonParts(envelope, profile.basicEmptyWeight);
+    const parts = findEnvelopePolygonParts(
+      envelope,
+      Math.max(profile.basicEmptyWeight, profile.minWeight ?? 0),
+    );
     return (parts.length === 0 ? [[]] : parts).map((points) => ({
       category: envelope.category,
       envelopeIndex,
@@ -334,7 +337,7 @@ function drawMomentEnvelope(
   });
 }
 
-/** Returns each envelope's moment envelopes in profile order, down to basic empty weight, with moments divided by `reductionFactor`, 1 when it is left out: one for each band of findEnvelopePolygonParts, lowest first, and one with no points for an envelope that has none. Pair them with envelopes by `envelopeIndex`, not by position. */
+/** Returns each envelope's moment envelopes in profile order, down to basic empty weight, or to the minimum weight when the profile's is higher, with moments divided by `reductionFactor`, 1 when it is left out: one for each band of findEnvelopePolygonParts, lowest first, and one with no points for an envelope that has none. Pair them with envelopes by `envelopeIndex`, not by position. */
 export function findMomentEnvelopes(
   profile: AircraftProfile,
   reductionFactor: ReductionFactor = 1,
@@ -342,7 +345,7 @@ export function findMomentEnvelopes(
   return profile.cgEnvelopes.flatMap((envelope, envelopeIndex) => {
     const parts = findMomentEnvelopeParts(
       envelope,
-      profile.basicEmptyWeight,
+      Math.max(profile.basicEmptyWeight, profile.minWeight ?? 0),
       reductionFactor,
     );
     return (parts.length === 0 ? [[]] : parts).map((points) => ({

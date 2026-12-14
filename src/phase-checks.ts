@@ -51,7 +51,15 @@ export interface MaxLandingWeightLineCheck {
   isWithinMaxWeight: boolean;
 }
 
-/** One phase checked against its maximum weight and every envelope. `weightMargin` is the maximum weight minus the phase's weight on the landing gear: positive within, negative over. `aerodrome` is present at takeoff and landing when the loading gives that aerodrome's maximum weight. `externalLoad` is present at takeoff and landing when the phase carries an external load on a profile with a maximum external-load gross weight. `maxLandingWeightLines` is present at landing when the profile has a maximum landing weight line, one check for each envelope. `lateralEnvelopes` is present when the profile has lateral envelopes. */
+/** Zero fuel weight less the weight on the cargo hooks, against the profile's minimum weight. `weightMargin` is that weight minus the minimum: positive within, negative below. */
+export interface MinWeightCheck {
+  minWeight: number;
+  weight: number;
+  weightMargin: number;
+  isWithinMinWeight: boolean;
+}
+
+/** One phase checked against its maximum weight and every envelope. `weightMargin` is the maximum weight minus the phase's weight on the landing gear: positive within, negative over. `aerodrome` is present at takeoff and landing when the loading gives that aerodrome's maximum weight. `externalLoad` is present at takeoff and landing when the phase carries an external load on a profile with a maximum external-load gross weight. `maxLandingWeightLines` is present at landing when the profile has a maximum landing weight line, one check for each envelope. `minWeight` is present at zero fuel when the profile has a minimum weight. `lateralEnvelopes` is present when the profile has lateral envelopes. */
 export interface PhaseCheck {
   maxWeight: number;
   weightMargin: number;
@@ -59,6 +67,7 @@ export interface PhaseCheck {
   aerodrome?: AerodromeWeightCheck;
   externalLoad?: ExternalLoadCheck;
   maxLandingWeightLines?: MaxLandingWeightLineCheck[];
+  minWeight?: MinWeightCheck;
   envelopes: EnvelopeCheck[];
   lateralEnvelopes?: LateralEnvelopeCheck[];
 }
@@ -88,7 +97,7 @@ export function isMaxWeightChecked(
   return phase !== 'zeroFuel' || profile.maxZeroFuelWeight !== undefined;
 }
 
-/** Checks each phase's weight against its maximum and its CG against every envelope, with the margin to each limit, and its lateral CG against every lateral envelope. On a profile with a maximum external-load gross weight, a phase's maximum applies to its weight on the landing gear, and takeoff and landing with an external load also check their whole weight against the external-load maximum. A ramp weight above an envelope's or a lateral envelope's maximum weight is checked against the limits at that maximum weight, and so is any phase's weight with an external load on a profile with a maximum external-load gross weight when that maximum weight is at or above the phase's own; such a phase has no weight margin to that envelope. With an aerodrome's maximum weight, takeoff or landing also checks its whole weight against it. On a profile with a maximum landing weight line, landing also checks its whole weight against the line at its CG, gear down, for each envelope's curtailment. Each destination alternate's landing is checked against its aerodrome's maximum weight, the maximum landing weight line, and every envelope and lateral envelope as the destination's landing is; its other weight limits are left out, since its weight is never above the destination's landing weight. A weight equal to a limit is within it. Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes. */
+/** Checks each phase's weight against its maximum and its CG against every envelope, with the margin to each limit, and its lateral CG against every lateral envelope. On a profile with a maximum external-load gross weight, a phase's maximum applies to its weight on the landing gear, and takeoff and landing with an external load also check their whole weight against the external-load maximum. A ramp weight above an envelope's or a lateral envelope's maximum weight is checked against the limits at that maximum weight, and so is any phase's weight with an external load on a profile with a maximum external-load gross weight when that maximum weight is at or above the phase's own; such a phase has no weight margin to that envelope. With an aerodrome's maximum weight, takeoff or landing also checks its whole weight against it. On a profile with a maximum landing weight line, landing also checks its whole weight against the line at its CG, gear down, for each envelope's curtailment. On a profile with a minimum weight, zero fuel also checks its weight less the weight on the cargo hooks against it: an external load can be released, and no landing is lighter than zero fuel, but for rounding, so no other phase is checked. Each destination alternate's landing is checked against its aerodrome's maximum weight, the maximum landing weight line, and every envelope and lateral envelope as the destination's landing is; its other weight limits are left out, since its weight is never above the destination's landing weight. A weight equal to a limit is within it. Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes. */
 export function checkLoadingPhases(
   profile: AircraftProfile,
   phases: LoadingPhases,
@@ -119,6 +128,12 @@ export function checkLoadingPhases(
       aerodromeMaxWeights?.landing,
     ),
   };
+  if (profile.minWeight !== undefined) {
+    checks.zeroFuel.minWeight = checkMinWeight(
+      profile.minWeight,
+      phases.zeroFuel,
+    );
+  }
   if (phases.alternateLandings !== undefined) {
     checks.alternateLandings = phases.alternateLandings.map((phase, index) => {
       const { aerodrome, maxLandingWeightLines, envelopes, lateralEnvelopes } =
@@ -140,6 +155,19 @@ export function checkLoadingPhases(
     });
   }
   return checks;
+}
+
+function checkMinWeight(
+  minWeight: number,
+  phase: LoadingPhase,
+): MinWeightCheck {
+  const weight = phase.weight - (phase.externalLoadWeight ?? 0);
+  return {
+    minWeight,
+    weight,
+    weightMargin: weight - minWeight,
+    isWithinMinWeight: weight >= minWeight,
+  };
 }
 
 /** Returns an envelope or lateral envelope check without its weight margin to its top. */

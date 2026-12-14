@@ -1604,3 +1604,80 @@ describe('curtailed envelopes whose lines meet', () => {
     expect(shutWeights).toBeGreaterThan(1000);
   });
 });
+
+describe('envelope drawings with a minimum weight', () => {
+  // Robinson R22 Beta II POH: weight limits p. 2-3 (minimum gross weight
+  // 920 lb), CG limits read from the chart on p. 2-5, arms p. 6-4 and the
+  // sample loading p. 6-6. Tank capacities are usable fuel, with unusable
+  // fuel in basic empty weight (ours); lateral data left out.
+  const r22: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 880,
+    basicEmptyArm: 104.0,
+    maxRampWeight: 1370,
+    maxTakeoffWeight: 1370,
+    maxLandingWeight: 1370,
+    minWeight: 920,
+    stations: [
+      { type: 'seat', id: 'right-seat', arm: 78.0, maxWeight: 240 },
+      { type: 'seat', id: 'left-seat', arm: 78.0, maxWeight: 240 },
+      { type: 'cargo', id: 'accessory-mount', arm: 53.0 },
+    ],
+    fuelTanks: [
+      { id: 'main', arm: 108.6, capacity: 101.4, unusableFuel: 0 },
+      { id: 'aux', arm: 103.8, capacity: 56.4, unusableFuel: 0 },
+    ],
+    optionalEquipment: [
+      { id: 'right-door', weight: 5.2, arm: 77.5, inBasicEmptyWeight: true },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 920, arm: 95.5 },
+          { weight: 1275, arm: 95.5 },
+          { weight: 1370, arm: 96.5 },
+        ],
+        aftLimits: [
+          { weight: 920, arm: 102.0 },
+          { weight: 1175, arm: 102.0 },
+          { weight: 1370, arm: 100.0 },
+        ],
+      },
+    ],
+  };
+  it('draws down to the minimum weight, not basic empty weight, when the minimum is higher (R22, POH p. 2-5)', () => {
+    const { minWeight: _minWeight, ...withoutMinimum } = r22;
+
+    expect(findEnvelopePolygons(withoutMinimum)[0]?.points).toEqual([
+      { weight: 880, arm: 95.5 },
+      { weight: 920, arm: 95.5 },
+      { weight: 1275, arm: 95.5 },
+      { weight: 1370, arm: 96.5 },
+      { weight: 1370, arm: 100 },
+      { weight: 1175, arm: 102 },
+      { weight: 920, arm: 102 },
+      { weight: 880, arm: 102 },
+    ]);
+    expect(findEnvelopePolygons(r22)[0]?.points).toEqual([
+      { weight: 920, arm: 95.5 },
+      { weight: 1275, arm: 95.5 },
+      { weight: 1370, arm: 96.5 },
+      { weight: 1370, arm: 100 },
+      { weight: 1175, arm: 102 },
+      { weight: 920, arm: 102 },
+    ]);
+    expect(findMomentEnvelopes(r22)[0]?.points[0]).toEqual({
+      weight: 920,
+      moment: 87860,
+    });
+  });
+
+  // Ours: a minimum above where the lines start.
+  it('draws lines that start below the minimum weight as given, without cutting them', () => {
+    expect(
+      findEnvelopePolygons({ ...r22, minWeight: 1000 })[0]?.points[0],
+    ).toEqual({ weight: 920, arm: 95.5 });
+  });
+});

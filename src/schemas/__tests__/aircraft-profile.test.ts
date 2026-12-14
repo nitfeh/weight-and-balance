@@ -215,8 +215,15 @@ describe('aircraftProfileSchema', () => {
     expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
   });
 
+  // Robinson R22 POH p. 2-3: "Minimum gross weight 920 lb (417 kg)".
+  it('accepts a minimum weight', () => {
+    const profile = { ...c172s, minWeight: 920 };
+    expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+  });
+
   it.each([
     ['a zero weight', { basicEmptyWeight: 0 }],
+    ['a zero minimum weight', { minWeight: 0 }],
     ['a zero external-load gross weight', { maxExternalLoadGrossWeight: 0 }],
     [
       'an external-load gross weight of NaN',

@@ -2508,3 +2508,269 @@ describe('findProfileProblems: floor areas', () => {
     );
   });
 });
+
+describe('findProfileProblems with minimum weights', () => {
+  // Robinson R22 Beta II POH: weight limits p. 2-3 (minimum gross weight
+  // 920 lb), CG limits read from the chart on p. 2-5, arms p. 6-4 and the
+  // sample loading p. 6-6. Tank capacities are usable fuel, with unusable
+  // fuel in basic empty weight (ours); lateral data left out.
+  const r22: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 880,
+    basicEmptyArm: 104.0,
+    maxRampWeight: 1370,
+    maxTakeoffWeight: 1370,
+    maxLandingWeight: 1370,
+    minWeight: 920,
+    stations: [
+      { type: 'seat', id: 'right-seat', arm: 78.0, maxWeight: 240 },
+      { type: 'seat', id: 'left-seat', arm: 78.0, maxWeight: 240 },
+      { type: 'cargo', id: 'accessory-mount', arm: 53.0 },
+    ],
+    fuelTanks: [
+      { id: 'main', arm: 108.6, capacity: 101.4, unusableFuel: 0 },
+      { id: 'aux', arm: 103.8, capacity: 56.4, unusableFuel: 0 },
+    ],
+    optionalEquipment: [
+      { id: 'right-door', weight: 5.2, arm: 77.5, inBasicEmptyWeight: true },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 920, arm: 95.5 },
+          { weight: 1275, arm: 95.5 },
+          { weight: 1370, arm: 96.5 },
+        ],
+        aftLimits: [
+          { weight: 920, arm: 102.0 },
+          { weight: 1175, arm: 102.0 },
+          { weight: 1370, arm: 100.0 },
+        ],
+      },
+    ],
+  };
+  // Robinson R44 POH: weight limits p. 2-3 (minimum gross weight 1550 lb, 300
+  // lb a seat with its baggage, 50 lb a baggage compartment), CG limits read
+  // from the chart on p. 2-4, and the sample loading's arms p. 6-6. Tank
+  // capacities are usable fuel, with unusable fuel in basic empty weight
+  // (ours); lateral data left out.
+  const r44: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1460,
+    basicEmptyArm: 106.2,
+    maxRampWeight: 2400,
+    maxTakeoffWeight: 2400,
+    maxLandingWeight: 2400,
+    minWeight: 1550,
+    stations: [
+      { type: 'seat', id: 'right-front', arm: 49.5 },
+      { type: 'seat', id: 'left-front', arm: 49.5 },
+      { type: 'seat', id: 'right-aft', arm: 79.5 },
+      { type: 'seat', id: 'left-aft', arm: 79.5 },
+      { type: 'cargo', id: 'right-front-baggage', arm: 44.0, maxWeight: 50 },
+      { type: 'cargo', id: 'left-front-baggage', arm: 44.0, maxWeight: 50 },
+      { type: 'cargo', id: 'right-aft-baggage', arm: 79.5, maxWeight: 50 },
+      { type: 'cargo', id: 'left-aft-baggage', arm: 79.5, maxWeight: 50 },
+      { type: 'cargo', id: 'accessory-mount', arm: 25.0 },
+    ],
+    combinedLimits: [
+      {
+        id: 'right-front-seat',
+        stationIds: ['right-front', 'right-front-baggage'],
+        maxWeight: 300,
+      },
+      {
+        id: 'left-front-seat',
+        stationIds: ['left-front', 'left-front-baggage'],
+        maxWeight: 300,
+      },
+      {
+        id: 'right-aft-seat',
+        stationIds: ['right-aft', 'right-aft-baggage'],
+        maxWeight: 300,
+      },
+      {
+        id: 'left-aft-seat',
+        stationIds: ['left-aft', 'left-aft-baggage'],
+        maxWeight: 300,
+      },
+    ],
+    fuelTanks: [
+      { id: 'main', arm: 106.0, capacity: 177, unusableFuel: 0 },
+      { id: 'aux', arm: 102.0, capacity: 102, unusableFuel: 0 },
+    ],
+    optionalEquipment: [
+      {
+        id: 'forward-right-door',
+        weight: 7.5,
+        arm: 49.4,
+        inBasicEmptyWeight: true,
+      },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1550, arm: 92.0 },
+          { weight: 2200, arm: 92.0 },
+          { weight: 2400, arm: 93.0 },
+        ],
+        aftLimits: [
+          { weight: 1550, arm: 102.5 },
+          { weight: 2000, arm: 102.5 },
+          { weight: 2400, arm: 98.0 },
+        ],
+      },
+    ],
+  };
+  // PIK-20 E Flight Manual: §3.4 (p. I-10) pilot and parachute 55 to 110 kg
+  // and CG limits 2.267 to 2.443 m; §6.3 (p. I-40) empty weight 296.3 kg and
+  // moment 793.2 kgm, and the arms of the pilot, the water ballast and the
+  // fuel. The limits held from empty weight up, the water ballast as a load
+  // and the usable fuel as the tank's capacity are ours.
+  const pik20e: AircraftProfile = {
+    weightUnit: 'kg',
+    lengthUnit: 'm',
+    basicEmptyWeight: 296.3,
+    basicEmptyArm: 793.2 / 296.3,
+    maxRampWeight: 470,
+    maxTakeoffWeight: 470,
+    maxLandingWeight: 470,
+    stations: [
+      { type: 'seat', id: 'pilot', arm: 1.48, minWeight: 55, maxWeight: 110 },
+      { type: 'cargo', id: 'water', arm: 2.27, maxWeight: 80 },
+    ],
+    fuelTanks: [{ id: 'fuel', arm: 1.9, capacity: 23.2, unusableFuel: 0 }],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 296.3, arm: 2.267 },
+          { weight: 470, arm: 2.267 },
+        ],
+        aftLimits: [
+          { weight: 296.3, arm: 2.443 },
+          { weight: 470, arm: 2.443 },
+        ],
+      },
+    ],
+  };
+  it('doesn’t ask for envelope points below the minimum weight (R22, POH p. 2-5)', () => {
+    const { minWeight: _minWeight, ...withoutMinimum } = r22;
+
+    expect(findProfileProblems(r22)).toEqual([]);
+    expect(findProfileProblems(withoutMinimum)).toEqual([
+      {
+        code: 'noLimitPointAtEmptyWeight',
+        severity: 'warning',
+        envelopeIndex: 0,
+        category: 'normal',
+        line: 'forward',
+        basicEmptyWeight: 880,
+        lowestWeight: 920,
+      },
+      {
+        code: 'noLimitPointAtEmptyWeight',
+        severity: 'warning',
+        envelopeIndex: 0,
+        category: 'normal',
+        line: 'aft',
+        basicEmptyWeight: 880,
+        lowestWeight: 920,
+      },
+    ]);
+    expect(
+      findProfileProblems({ ...r22, minWeight: 900 }).map(({ code }) => code),
+    ).toEqual(['noLimitPointAtEmptyWeight', 'noLimitPointAtEmptyWeight']);
+  });
+
+  it('finds a minimum weight above the maximum weights', () => {
+    expect(findProfileProblems({ ...r44, minWeight: 2500 })).toEqual([
+      {
+        code: 'minWeightAboveMaxWeight',
+        severity: 'error',
+        minWeight: 2500,
+        maxWeight: 2400,
+      },
+      {
+        code: 'minWeightAboveEnvelope',
+        severity: 'warning',
+        envelopeIndex: 0,
+        category: 'normal',
+        minWeight: 2500,
+        maxWeight: 2400,
+      },
+    ]);
+    expect(findProfileProblems({ ...r44, maxZeroFuelWeight: 1500 })).toEqual([
+      {
+        code: 'minWeightAboveMaxZeroFuelWeight',
+        severity: 'error',
+        minWeight: 1550,
+        maxZeroFuelWeight: 1500,
+      },
+    ]);
+  });
+
+  it('finds an envelope whose top is below the minimum weight', () => {
+    // Ours: a utility envelope up to 1,500 lb, below the R44's 1,550 lb
+    // minimum, so no utility loading can be in balance.
+    const utility = (top: number): AircraftProfile => ({
+      ...r44,
+      cgEnvelopes: [
+        ...r44.cgEnvelopes,
+        {
+          category: 'utility',
+          forwardLimits: [
+            { weight: 1460, arm: 92.0 },
+            { weight: top, arm: 92.0 },
+          ],
+          aftLimits: [
+            { weight: 1460, arm: 110.0 },
+            { weight: top, arm: 110.0 },
+          ],
+        },
+      ],
+    });
+
+    expect(findProfileProblems(utility(1500))).toEqual([
+      {
+        code: 'minWeightAboveEnvelope',
+        severity: 'warning',
+        envelopeIndex: 1,
+        category: 'utility',
+        minWeight: 1550,
+        maxWeight: 1500,
+      },
+    ]);
+    expect(findProfileProblems(utility(1550))).toEqual([]);
+  });
+
+  it('finds a seat minimum above its maximum', () => {
+    expect(
+      findProfileProblems({
+        ...pik20e,
+        stations: [
+          {
+            type: 'seat',
+            id: 'pilot',
+            arm: 1.48,
+            minWeight: 120,
+            maxWeight: 110,
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        code: 'stationMinWeightAboveMaxWeight',
+        severity: 'error',
+        stationId: 'pilot',
+        minWeight: 120,
+        maxWeight: 110,
+      },
+    ]);
+    expect(findProfileProblems(pik20e)).toEqual([]);
+  });
+});

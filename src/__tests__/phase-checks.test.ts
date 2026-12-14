@@ -981,3 +981,161 @@ describe('checkLoadingPhases: maximum landing weight line', () => {
     ]);
   });
 });
+
+describe('checkLoadingPhases with a minimum weight', () => {
+  // Robinson R22 Beta II POH: weight limits p. 2-3 (minimum gross weight
+  // 920 lb), CG limits read from the chart on p. 2-5, arms p. 6-4 and the
+  // sample loading p. 6-6. Tank capacities are usable fuel, with unusable
+  // fuel in basic empty weight (ours); lateral data left out.
+  const r22: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 880,
+    basicEmptyArm: 104.0,
+    maxRampWeight: 1370,
+    maxTakeoffWeight: 1370,
+    maxLandingWeight: 1370,
+    minWeight: 920,
+    stations: [
+      { type: 'seat', id: 'right-seat', arm: 78.0, maxWeight: 240 },
+      { type: 'seat', id: 'left-seat', arm: 78.0, maxWeight: 240 },
+      { type: 'cargo', id: 'accessory-mount', arm: 53.0 },
+    ],
+    fuelTanks: [
+      { id: 'main', arm: 108.6, capacity: 101.4, unusableFuel: 0 },
+      { id: 'aux', arm: 103.8, capacity: 56.4, unusableFuel: 0 },
+    ],
+    optionalEquipment: [
+      { id: 'right-door', weight: 5.2, arm: 77.5, inBasicEmptyWeight: true },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 920, arm: 95.5 },
+          { weight: 1275, arm: 95.5 },
+          { weight: 1370, arm: 96.5 },
+        ],
+        aftLimits: [
+          { weight: 920, arm: 102.0 },
+          { weight: 1175, arm: 102.0 },
+          { weight: 1370, arm: 100.0 },
+        ],
+      },
+    ],
+  };
+  // p. 6-6: right door removed, pilot 170, passenger 160, accessory mount 5,
+  // main fuel 101.4 and aux fuel 56.4.
+  const r22Sample: Loading = {
+    installedEquipmentIds: [],
+    loads: [
+      { stationId: 'right-seat', kind: 'person', weight: 170 },
+      { stationId: 'left-seat', kind: 'person', weight: 160 },
+      { stationId: 'accessory-mount', kind: 'object', weight: 5 },
+    ],
+    fuelLoads: [
+      { tankId: 'main', weight: 101.4, basis: 'usable' },
+      { tankId: 'aux', weight: 56.4, basis: 'usable' },
+    ],
+    startAndTaxiFuel: 0,
+    fuelBurned: 0,
+  };
+  it('checks the R22 sample’s zero fuel weight against the 920 lb minimum (POH pp. 2-3, 6-6)', () => {
+    const phases = findLoadingPhases(r22, r22Sample);
+    const checks = checkLoadingPhases(r22, phases);
+
+    expect(phases.zeroFuel.weight).toBe(1209.8);
+    expect(phases.zeroFuel.moment).toBe(117122);
+    expect(phases.takeoff.weight).toBe(1367.6);
+    expect(phases.takeoff.moment).toBe(133988.36);
+    expect(checks.zeroFuel.minWeight).toEqual({
+      minWeight: 920,
+      weight: 1209.8,
+      weightMargin: 289.79999999999995,
+      isWithinMinWeight: true,
+    });
+    expect(checks.ramp.minWeight).toBeUndefined();
+    expect(checks.takeoff.minWeight).toBeUndefined();
+    expect(checks.landing.minWeight).toBeUndefined();
+  });
+
+  it('gives no minimum weight check on a profile without one', () => {
+    const { minWeight: _minWeight, ...withoutMinimum } = r22;
+    const checks = checkLoadingPhases(
+      withoutMinimum,
+      findLoadingPhases(withoutMinimum, r22Sample),
+    );
+
+    expect('minWeight' in checks.zeroFuel).toBe(false);
+  });
+
+  // Ours: a released external load leaves the aircraft at its weight less
+  // the hook loads, so that is what the minimum is checked against.
+  it('leaves the hook loads out of the weight checked against the minimum', () => {
+    const profile: AircraftProfile = {
+      weightUnit: 'lb',
+      lengthUnit: 'in',
+      basicEmptyWeight: 1000,
+      basicEmptyArm: 100,
+      maxRampWeight: 2000,
+      maxTakeoffWeight: 2000,
+      maxLandingWeight: 2000,
+      minWeight: 1200,
+      stations: [
+        { type: 'seat', id: 'pilot', arm: 100 },
+        { type: 'cargo', id: 'hold', arm: 100, maxWeight: 500 },
+        { type: 'cargoHook', id: 'hook', arm: 100, maxWeight: 500 },
+      ],
+      fuelTanks: [{ id: 'main', arm: 100, capacity: 200, unusableFuel: 0 }],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 1000, arm: 90 },
+            { weight: 2000, arm: 90 },
+          ],
+          aftLimits: [
+            { weight: 1000, arm: 105 },
+            { weight: 2000, arm: 105 },
+          ],
+        },
+      ],
+    };
+    const loading: Loading = {
+      installedEquipmentIds: [],
+      loads: [
+        { stationId: 'pilot', kind: 'person', weight: 150 },
+        { stationId: 'hook', kind: 'object', weight: 100 },
+      ],
+      fuelLoads: [{ tankId: 'main', weight: 100, basis: 'usable' }],
+      startAndTaxiFuel: 0,
+      fuelBurned: 50,
+    };
+    const phases = findLoadingPhases(profile, loading);
+
+    expect(phases.zeroFuel.weight).toBe(1250);
+    expect(checkLoadingPhases(profile, phases).zeroFuel.minWeight).toEqual({
+      minWeight: 1200,
+      weight: 1150,
+      weightMargin: -50,
+      isWithinMinWeight: false,
+    });
+
+    const withHold: Loading = {
+      ...loading,
+      loads: [
+        ...loading.loads,
+        { stationId: 'hold', kind: 'object', weight: 50 },
+      ],
+    };
+    expect(
+      checkLoadingPhases(profile, findLoadingPhases(profile, withHold)).zeroFuel
+        .minWeight,
+    ).toEqual({
+      minWeight: 1200,
+      weight: 1200,
+      weightMargin: 0,
+      isWithinMinWeight: true,
+    });
+  });
+});

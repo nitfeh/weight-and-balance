@@ -1130,3 +1130,189 @@ describe('findCautions with floor loads', () => {
     ]);
   });
 });
+
+describe('findCautions with minimum weights', () => {
+  // Robinson R44 POH: weight limits p. 2-3 (minimum gross weight 1550 lb, 300
+  // lb a seat with its baggage, 50 lb a baggage compartment), CG limits read
+  // from the chart on p. 2-4, and the sample loading's arms p. 6-6. Tank
+  // capacities are usable fuel, with unusable fuel in basic empty weight
+  // (ours); lateral data left out.
+  const r44: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1460,
+    basicEmptyArm: 106.2,
+    maxRampWeight: 2400,
+    maxTakeoffWeight: 2400,
+    maxLandingWeight: 2400,
+    minWeight: 1550,
+    stations: [
+      { type: 'seat', id: 'right-front', arm: 49.5 },
+      { type: 'seat', id: 'left-front', arm: 49.5 },
+      { type: 'seat', id: 'right-aft', arm: 79.5 },
+      { type: 'seat', id: 'left-aft', arm: 79.5 },
+      { type: 'cargo', id: 'right-front-baggage', arm: 44.0, maxWeight: 50 },
+      { type: 'cargo', id: 'left-front-baggage', arm: 44.0, maxWeight: 50 },
+      { type: 'cargo', id: 'right-aft-baggage', arm: 79.5, maxWeight: 50 },
+      { type: 'cargo', id: 'left-aft-baggage', arm: 79.5, maxWeight: 50 },
+      { type: 'cargo', id: 'accessory-mount', arm: 25.0 },
+    ],
+    combinedLimits: [
+      {
+        id: 'right-front-seat',
+        stationIds: ['right-front', 'right-front-baggage'],
+        maxWeight: 300,
+      },
+      {
+        id: 'left-front-seat',
+        stationIds: ['left-front', 'left-front-baggage'],
+        maxWeight: 300,
+      },
+      {
+        id: 'right-aft-seat',
+        stationIds: ['right-aft', 'right-aft-baggage'],
+        maxWeight: 300,
+      },
+      {
+        id: 'left-aft-seat',
+        stationIds: ['left-aft', 'left-aft-baggage'],
+        maxWeight: 300,
+      },
+    ],
+    fuelTanks: [
+      { id: 'main', arm: 106.0, capacity: 177, unusableFuel: 0 },
+      { id: 'aux', arm: 102.0, capacity: 102, unusableFuel: 0 },
+    ],
+    optionalEquipment: [
+      {
+        id: 'forward-right-door',
+        weight: 7.5,
+        arm: 49.4,
+        inBasicEmptyWeight: true,
+      },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1550, arm: 92.0 },
+          { weight: 2200, arm: 92.0 },
+          { weight: 2400, arm: 93.0 },
+        ],
+        aftLimits: [
+          { weight: 1550, arm: 102.5 },
+          { weight: 2000, arm: 102.5 },
+          { weight: 2400, arm: 98.0 },
+        ],
+      },
+    ],
+  };
+  // Ours: the forward right door removed, a 90 lb solo pilot (lighter than
+  // the 150 lb the POH says ensures the CG is within limits), 120 lb of main
+  // fuel, 90 lb burned and a destination alternate 30 lb away.
+  const r44LightPilot = (pilotWeight = 90): Loading => ({
+    installedEquipmentIds: [],
+    loads: [{ stationId: 'right-front', kind: 'person', weight: pilotWeight }],
+    fuelLoads: [{ tankId: 'main', weight: 120, basis: 'usable' }],
+    startAndTaxiFuel: 0,
+    fuelBurned: 90,
+    alternates: [{ alternateFuel: 30 }],
+  });
+  // PIK-20 E Flight Manual: §3.4 (p. I-10) pilot and parachute 55 to 110 kg
+  // and CG limits 2.267 to 2.443 m; §6.3 (p. I-40) empty weight 296.3 kg and
+  // moment 793.2 kgm, and the arms of the pilot, the water ballast and the
+  // fuel. The limits held from empty weight up, the water ballast as a load
+  // and the usable fuel as the tank's capacity are ours.
+  const pik20e: AircraftProfile = {
+    weightUnit: 'kg',
+    lengthUnit: 'm',
+    basicEmptyWeight: 296.3,
+    basicEmptyArm: 793.2 / 296.3,
+    maxRampWeight: 470,
+    maxTakeoffWeight: 470,
+    maxLandingWeight: 470,
+    stations: [
+      { type: 'seat', id: 'pilot', arm: 1.48, minWeight: 55, maxWeight: 110 },
+      { type: 'cargo', id: 'water', arm: 2.27, maxWeight: 80 },
+    ],
+    fuelTanks: [{ id: 'fuel', arm: 1.9, capacity: 23.2, unusableFuel: 0 }],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 296.3, arm: 2.267 },
+          { weight: 470, arm: 2.267 },
+        ],
+        aftLimits: [
+          { weight: 296.3, arm: 2.443 },
+          { weight: 470, arm: 2.443 },
+        ],
+      },
+    ],
+  };
+  const pik20eLoading = (
+    pilotWeight: number,
+    waterWeight: number,
+    fuelWeight: number,
+    fuelBurned: number,
+  ): Loading => ({
+    installedEquipmentIds: [],
+    loads: [
+      { stationId: 'pilot', kind: 'person', weight: pilotWeight },
+      ...(waterWeight > 0
+        ? [{ stationId: 'water', kind: 'object' as const, weight: waterWeight }]
+        : []),
+    ],
+    fuelLoads:
+      fuelWeight > 0
+        ? [{ tankId: 'fuel', weight: fuelWeight, basis: 'usable' as const }]
+        : [],
+    startAndTaxiFuel: 0,
+    fuelBurned,
+  });
+  it('cautions a zero fuel weight just above the minimum', () => {
+    const loading = r44LightPilot(100);
+
+    expect(
+      findCautions(r44, findLoadingPhases(r44, loading), loading.loads, {
+        phaseWeight: 5,
+      }),
+    ).toEqual([
+      {
+        code: 'nearMinWeight',
+        phase: 'zeroFuel',
+        limit: 1550,
+        actual: 1552.5,
+        margin: 2.5,
+      },
+    ]);
+  });
+
+  it('cautions a pilot just above the seat minimum', () => {
+    const loading = pik20eLoading(58, 0, 14.5, 10);
+
+    expect(
+      findCautions(pik20e, findLoadingPhases(pik20e, loading), loading.loads, {
+        stationWeight: 5,
+      }),
+    ).toEqual([
+      {
+        code: 'nearStationMinWeight',
+        stationId: 'pilot',
+        limit: 55,
+        actual: 58,
+        margin: 3,
+      },
+    ]);
+  });
+
+  it('gives no caution below a minimum, which is a violation', () => {
+    const loading = pik20eLoading(50, 0, 14.5, 10);
+
+    expect(
+      findCautions(pik20e, findLoadingPhases(pik20e, loading), loading.loads, {
+        stationWeight: 10,
+      }),
+    ).toEqual([]);
+  });
+});

@@ -1431,3 +1431,62 @@ describe('convertProfile and convertLoading with floor loads', () => {
     });
   });
 });
+
+describe('convertProfile with minimum weights', () => {
+  it('converts the minimum weight and a seat’s minimum', () => {
+    const profile: AircraftProfile = {
+      weightUnit: 'lb',
+      lengthUnit: 'in',
+      basicEmptyWeight: 1460,
+      basicEmptyArm: 106.2,
+      maxRampWeight: 2400,
+      maxTakeoffWeight: 2400,
+      maxLandingWeight: 2400,
+      // R44 POH p. 2-3: "Minimum gross weight 1550 lb (703 kg)".
+      minWeight: 1550,
+      stations: [
+        // Ours: 55 kg, the PIK-20 E's cockpit minimum, in pounds.
+        {
+          type: 'seat',
+          id: 'pilot',
+          arm: 49.5,
+          minWeight: 121.25424420168267,
+        },
+        { type: 'seat', id: 'passenger', arm: 49.5 },
+      ],
+      fuelTanks: [{ id: 'main', arm: 106.0, capacity: 177, unusableFuel: 0 }],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 1550, arm: 92.0 },
+            { weight: 2400, arm: 93.0 },
+          ],
+          aftLimits: [
+            { weight: 1550, arm: 102.5 },
+            { weight: 2400, arm: 98.0 },
+          ],
+        },
+      ],
+    };
+
+    const converted = convertProfile(profile, {
+      weightUnit: 'kg',
+      lengthUnit: 'in',
+    });
+    expect(converted.minWeight).toBe(703.0681735000001);
+    expect(converted.stations[0]).toEqual({
+      type: 'seat',
+      id: 'pilot',
+      arm: 49.5,
+      minWeight: 55,
+    });
+    expect('minWeight' in (converted.stations[1] ?? {})).toBe(false);
+
+    const { minWeight: _minWeight, ...withoutMinimum } = profile;
+    expect(
+      'minWeight' in
+        convertProfile(withoutMinimum, { weightUnit: 'kg', lengthUnit: 'in' }),
+    ).toBe(false);
+  });
+});

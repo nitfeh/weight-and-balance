@@ -2220,3 +2220,463 @@ describe('findPermanentBallast with a floor load', () => {
     expect(result.envelope.status).toBe('adverseLoadingOutside');
   });
 });
+
+describe('ballast with minimum weights', () => {
+  // Robinson R44 POH: weight limits p. 2-3 (minimum gross weight 1550 lb, 300
+  // lb a seat with its baggage, 50 lb a baggage compartment), CG limits read
+  // from the chart on p. 2-4, and the sample loading's arms p. 6-6. Tank
+  // capacities are usable fuel, with unusable fuel in basic empty weight
+  // (ours); lateral data left out.
+  const r44: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1460,
+    basicEmptyArm: 106.2,
+    maxRampWeight: 2400,
+    maxTakeoffWeight: 2400,
+    maxLandingWeight: 2400,
+    minWeight: 1550,
+    stations: [
+      { type: 'seat', id: 'right-front', arm: 49.5 },
+      { type: 'seat', id: 'left-front', arm: 49.5 },
+      { type: 'seat', id: 'right-aft', arm: 79.5 },
+      { type: 'seat', id: 'left-aft', arm: 79.5 },
+      { type: 'cargo', id: 'right-front-baggage', arm: 44.0, maxWeight: 50 },
+      { type: 'cargo', id: 'left-front-baggage', arm: 44.0, maxWeight: 50 },
+      { type: 'cargo', id: 'right-aft-baggage', arm: 79.5, maxWeight: 50 },
+      { type: 'cargo', id: 'left-aft-baggage', arm: 79.5, maxWeight: 50 },
+      { type: 'cargo', id: 'accessory-mount', arm: 25.0 },
+    ],
+    combinedLimits: [
+      {
+        id: 'right-front-seat',
+        stationIds: ['right-front', 'right-front-baggage'],
+        maxWeight: 300,
+      },
+      {
+        id: 'left-front-seat',
+        stationIds: ['left-front', 'left-front-baggage'],
+        maxWeight: 300,
+      },
+      {
+        id: 'right-aft-seat',
+        stationIds: ['right-aft', 'right-aft-baggage'],
+        maxWeight: 300,
+      },
+      {
+        id: 'left-aft-seat',
+        stationIds: ['left-aft', 'left-aft-baggage'],
+        maxWeight: 300,
+      },
+    ],
+    fuelTanks: [
+      { id: 'main', arm: 106.0, capacity: 177, unusableFuel: 0 },
+      { id: 'aux', arm: 102.0, capacity: 102, unusableFuel: 0 },
+    ],
+    optionalEquipment: [
+      {
+        id: 'forward-right-door',
+        weight: 7.5,
+        arm: 49.4,
+        inBasicEmptyWeight: true,
+      },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1550, arm: 92.0 },
+          { weight: 2200, arm: 92.0 },
+          { weight: 2400, arm: 93.0 },
+        ],
+        aftLimits: [
+          { weight: 1550, arm: 102.5 },
+          { weight: 2000, arm: 102.5 },
+          { weight: 2400, arm: 98.0 },
+        ],
+      },
+    ],
+  };
+  // Ours: the forward right door removed, a 90 lb solo pilot (lighter than
+  // the 150 lb the POH says ensures the CG is within limits), 120 lb of main
+  // fuel, 90 lb burned and a destination alternate 30 lb away.
+  const r44LightPilot = (pilotWeight = 90): Loading => ({
+    installedEquipmentIds: [],
+    loads: [{ stationId: 'right-front', kind: 'person', weight: pilotWeight }],
+    fuelLoads: [{ tankId: 'main', weight: 120, basis: 'usable' }],
+    startAndTaxiFuel: 0,
+    fuelBurned: 90,
+    alternates: [{ alternateFuel: 30 }],
+  });
+  // PIK-20 E Flight Manual: §3.4 (p. I-10) pilot and parachute 55 to 110 kg
+  // and CG limits 2.267 to 2.443 m; §6.3 (p. I-40) empty weight 296.3 kg and
+  // moment 793.2 kgm, and the arms of the pilot, the water ballast and the
+  // fuel. The limits held from empty weight up, the water ballast as a load
+  // and the usable fuel as the tank's capacity are ours.
+  const pik20e: AircraftProfile = {
+    weightUnit: 'kg',
+    lengthUnit: 'm',
+    basicEmptyWeight: 296.3,
+    basicEmptyArm: 793.2 / 296.3,
+    maxRampWeight: 470,
+    maxTakeoffWeight: 470,
+    maxLandingWeight: 470,
+    stations: [
+      { type: 'seat', id: 'pilot', arm: 1.48, minWeight: 55, maxWeight: 110 },
+      { type: 'cargo', id: 'water', arm: 2.27, maxWeight: 80 },
+    ],
+    fuelTanks: [{ id: 'fuel', arm: 1.9, capacity: 23.2, unusableFuel: 0 }],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 296.3, arm: 2.267 },
+          { weight: 470, arm: 2.267 },
+        ],
+        aftLimits: [
+          { weight: 296.3, arm: 2.443 },
+          { weight: 470, arm: 2.443 },
+        ],
+      },
+    ],
+  };
+  const pik20eLoading = (
+    pilotWeight: number,
+    waterWeight: number,
+    fuelWeight: number,
+    fuelBurned: number,
+  ): Loading => ({
+    installedEquipmentIds: [],
+    loads: [
+      { stationId: 'pilot', kind: 'person', weight: pilotWeight },
+      ...(waterWeight > 0
+        ? [{ stationId: 'water', kind: 'object' as const, weight: waterWeight }]
+        : []),
+    ],
+    fuelLoads:
+      fuelWeight > 0
+        ? [{ tankId: 'fuel', weight: fuelWeight, basis: 'usable' as const }]
+        : [],
+    startAndTaxiFuel: 0,
+    fuelBurned,
+  });
+  it.each<TemporaryBallastGoal>(['withinFlightLimits', 'withinAllLimits'])(
+    'finds R44 ballast under the left front seat for a light pilot, clearing the minimum on the way (%s)',
+    (goal) => {
+      const loading = r44LightPilot();
+      const result = findTemporaryBallast(
+        r44,
+        loading,
+        'left-front-baggage',
+        'normal',
+        goal,
+      );
+
+      expect(result.status).toBe('found');
+      if (result.status !== 'found') {
+        return;
+      }
+      // The aft limit at takeoff binds; the minimum alone needs 7.5 lb.
+      expect(result.weight).toBe(24.79059829059804);
+      const phases = findLoadingPhases(r44, result.loading);
+      expect(phases.zeroFuel.weight).toBe(1567.2905982905982);
+      expect(findViolations(r44, phases, result.loading.loads)).toEqual([]);
+    },
+  );
+
+  // Ours: the CG sits at every station's arm, so only the minimum weight
+  // calls for ballast.
+  const centred: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1000,
+    basicEmptyArm: 100,
+    maxRampWeight: 2000,
+    maxTakeoffWeight: 2000,
+    maxLandingWeight: 2000,
+    minWeight: 1200,
+    stations: [
+      { type: 'seat', id: 'pilot', arm: 100 },
+      { type: 'cargo', id: 'hold', arm: 100, maxWeight: 500 },
+    ],
+    fuelTanks: [{ id: 'main', arm: 100, capacity: 200, unusableFuel: 0 }],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1000, arm: 90 },
+          { weight: 2000, arm: 90 },
+        ],
+        aftLimits: [
+          { weight: 1000, arm: 105 },
+          { weight: 2000, arm: 105 },
+        ],
+      },
+    ],
+  };
+  const lightLoading: Loading = {
+    installedEquipmentIds: [],
+    loads: [{ stationId: 'pilot', kind: 'person', weight: 150 }],
+    fuelLoads: [{ tankId: 'main', weight: 100, basis: 'usable' }],
+    startAndTaxiFuel: 0,
+    fuelBurned: 50,
+  };
+
+  it('finds temporary ballast for zero fuel weight below the minimum', () => {
+    const result = findTemporaryBallast(
+      centred,
+      lightLoading,
+      'hold',
+      'normal',
+      'withinFlightLimits',
+    );
+
+    expect(result).toMatchObject({
+      status: 'found',
+      weight: 49.999999999999886,
+    });
+    if (result.status !== 'found') {
+      return;
+    }
+    expect(
+      findViolations(
+        centred,
+        findLoadingPhases(centred, result.loading),
+        result.loading.loads,
+      ),
+    ).toEqual([]);
+  });
+
+  it('finds ballast fuel for zero fuel weight below the minimum, as it counts at zero fuel', () => {
+    const result = findBallastFuel(centred, lightLoading, ['main'], 'normal');
+
+    expect(result).toMatchObject({
+      status: 'found',
+      weight: 49.999999999999886,
+    });
+  });
+
+  it('is blocked by a seat below its minimum, which ballast doesn’t count toward', () => {
+    const loading = pik20eLoading(50, 0, 14.5, 10);
+    const blocked = {
+      status: 'blocked',
+      violations: [
+        {
+          code: 'belowStationMinWeight',
+          severity: 'error',
+          stationId: 'pilot',
+          limit: 55,
+          actual: 50,
+          excess: 5,
+        },
+      ],
+    };
+
+    expect(
+      findTemporaryBallast(
+        pik20e,
+        loading,
+        'water',
+        'normal',
+        'withinFlightLimits',
+      ),
+    ).toEqual(blocked);
+    expect(findBallastFuel(pik20e, loading, ['fuel'], 'normal')).toEqual(
+      blocked,
+    );
+  });
+
+  it('still takes no ballast at an occupied seat with a minimum', () => {
+    expect(() =>
+      findTemporaryBallast(
+        pik20e,
+        pik20eLoading(65, 0, 14.5, 10),
+        'pilot',
+        'normal',
+        'withinFlightLimits',
+      ),
+    ).toThrow('Station "pilot" has no free seat');
+  });
+
+  // Ours: the hold is aft of the aft limit, and with a 150 lb pilot every
+  // adverse loading is below the 1,300 lb minimum.
+  const aftHold: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1000,
+    basicEmptyArm: 104,
+    maxRampWeight: 2000,
+    maxTakeoffWeight: 2000,
+    maxLandingWeight: 2000,
+    minWeight: 1300,
+    stations: [
+      { type: 'seat', id: 'pilot', arm: 104 },
+      { type: 'cargo', id: 'hold', arm: 150, maxWeight: 100 },
+    ],
+    fuelTanks: [],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1000, arm: 90 },
+          { weight: 2000, arm: 90 },
+        ],
+        aftLimits: [
+          { weight: 1000, arm: 105 },
+          { weight: 2000, arm: 105 },
+        ],
+      },
+    ],
+  };
+  const aftHoldOptions = {
+    installedEquipmentIds: [],
+    arm: 50,
+    category: 'normal',
+    adverseLoading: {
+      pilotStationId: 'pilot',
+      occupantWeight: 150,
+      minimumFuel: 0,
+    },
+  };
+
+  it('doesn’t call the permanent ballast found when an adverse loading below the minimum weight wasn’t judged', () => {
+    const result = findPermanentBallast(aftHold, aftHoldOptions);
+    expect(result.envelope).toMatchObject({
+      status: 'adverseLoadingNotJudged',
+      weight: 0,
+    });
+    if (result.envelope.status === 'none') {
+      return;
+    }
+    const [adverse] = result.envelope.adverseLoadings.envelopes;
+    expect(adverse?.forward).toMatchObject({
+      weight: 1150,
+      check: { status: 'within' },
+      isBelowMinimum: true,
+    });
+    expect(adverse?.aft).toMatchObject({
+      weight: 1250,
+      arm: 107.68,
+      check: { status: 'aftOfLimit' },
+      isBelowMinimum: true,
+    });
+
+    const { minWeight: _minWeight, ...withoutMinimum } = aftHold;
+    expect(
+      findPermanentBallast(withoutMinimum, aftHoldOptions).envelope.status,
+    ).toBe('adverseLoadingOutside');
+  });
+
+  it('has a legal loading of the aft-hold aircraft outside its envelope', () => {
+    const loading: Loading = {
+      installedEquipmentIds: [],
+      loads: [
+        { stationId: 'pilot', kind: 'person', weight: 200 },
+        { stationId: 'hold', kind: 'object', weight: 100 },
+      ],
+      fuelLoads: [],
+      startAndTaxiFuel: 0,
+      fuelBurned: 0,
+    };
+    const violations = findViolations(
+      aftHold,
+      findLoadingPhases(aftHold, loading),
+      loading.loads,
+    );
+
+    expect(violations.map(({ code }) => code)).not.toContain('belowMinWeight');
+    expect(violations).toContainEqual(
+      expect.objectContaining({
+        code: 'aftOfLimit',
+        severity: 'error',
+        phase: 'takeoff',
+      }),
+    );
+  });
+
+  it('puts a judged adverse loading outside before one not judged', () => {
+    // A 250 lb pilot: forward 1,250 lb, below the minimum; aft 1,350 lb,
+    // judged and aft of the limit.
+    const result = findPermanentBallast(aftHold, {
+      ...aftHoldOptions,
+      adverseLoading: { ...aftHoldOptions.adverseLoading, occupantWeight: 250 },
+    });
+
+    expect(result.envelope.status).toBe('adverseLoadingOutside');
+    if (result.envelope.status === 'none') {
+      return;
+    }
+    const [adverse] = result.envelope.adverseLoadings.envelopes;
+    expect(adverse?.forward).toMatchObject({
+      weight: 1250,
+      isBelowMinimum: true,
+    });
+    expect(adverse?.aft).toMatchObject({
+      weight: 1350,
+      check: { status: 'aftOfLimit' },
+    });
+    expect(adverse?.aft.isBelowMinimum).toBeUndefined();
+  });
+
+  // Ours: lateral envelopes with no lateral data, which findProfileProblems
+  // reports and the adverse loadings never check.
+  it('answers a profile with lateral envelopes and no lateral data as before', () => {
+    const profile: AircraftProfile = {
+      weightUnit: 'lb',
+      lengthUnit: 'in',
+      basicEmptyWeight: 1000,
+      basicEmptyArm: 40,
+      maxRampWeight: 2000,
+      maxTakeoffWeight: 2000,
+      maxLandingWeight: 2000,
+      stations: [
+        { type: 'seat', id: 'pilot', arm: 37 },
+        { type: 'seat', id: 'copilot', arm: 37 },
+        { type: 'cargo', id: 'baggage', arm: 95, maxWeight: 100 },
+      ],
+      fuelTanks: [{ id: 'main', arm: 45, capacity: 300, unusableFuel: 0 }],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 1000, arm: 35 },
+            { weight: 2000, arm: 35 },
+          ],
+          aftLimits: [
+            { weight: 1000, arm: 47 },
+            { weight: 2000, arm: 47 },
+          ],
+        },
+      ],
+      lateralEnvelopes: [
+        {
+          category: 'normal',
+          leftLimits: [
+            { weight: 1000, lateralArm: -5 },
+            { weight: 2000, lateralArm: -5 },
+          ],
+          rightLimits: [
+            { weight: 1000, lateralArm: 5 },
+            { weight: 2000, lateralArm: 5 },
+          ],
+        },
+      ],
+    };
+    const options = {
+      installedEquipmentIds: [],
+      arm: 10,
+      category: 'normal',
+      adverseLoading: { pilotStationId: 'pilot', minimumFuel: 20 },
+    };
+
+    expect(findPermanentBallast(profile, options).envelope).toMatchObject({
+      status: 'found',
+      weight: 0,
+    });
+    // Zero fuel is 1,170 lb forward, below a 1,250 lb minimum.
+    expect(
+      findPermanentBallast({ ...profile, minWeight: 1250 }, options).envelope
+        .status,
+    ).toBe('adverseLoadingNotJudged');
+  });
+});

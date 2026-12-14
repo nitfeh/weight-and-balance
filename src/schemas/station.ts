@@ -14,11 +14,12 @@ const fixedWeightField = {
   fixedWeight: weightSchema.optional(),
 };
 
-/** A single seat. */
+/** A single seat. `minWeight` is the least weight of persons the seat may carry, each with what they wear, such as a parachute, and with its fixed weight. It applies whether or not the seat is occupied, so it belongs on a seat that always carries a person, such as the pilot's. */
 export const seatStationSchema = z.strictObject({
   type: z.literal('seat'),
   ...stationFields,
   ...fixedWeightField,
+  minWeight: weightSchema.optional(),
 });
 export type SeatStation = z.infer<typeof seatStationSchema>;
 

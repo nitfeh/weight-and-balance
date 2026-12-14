@@ -42,6 +42,15 @@ export interface PhaseWeightCaution {
   margin: number;
 }
 
+/** Zero fuel weight less the weight on the cargo hooks at or above the profile's minimum weight by no more than the threshold. `margin` is the weight minus the minimum. */
+export interface MinWeightCaution {
+  code: 'nearMinWeight';
+  phase: LoadingPhaseName;
+  limit: number;
+  actual: number;
+  margin: number;
+}
+
 /** A takeoff or landing weight, external load included, at or below the maximum external-load gross weight by no more than the threshold. `margin` is the maximum minus the weight. */
 export interface ExternalLoadGrossWeightCaution {
   code: 'nearMaxExternalLoadGrossWeight';
@@ -98,6 +107,15 @@ export interface StationWeightCaution {
   margin: number;
 }
 
+/** A seat's weight of persons, with its fixed weight, at or above its minimum by no more than the threshold. `margin` is the weight minus the minimum. */
+export interface StationMinWeightCaution {
+  code: 'nearStationMinWeight';
+  stationId: string;
+  limit: number;
+  actual: number;
+  margin: number;
+}
+
 /** The weight across a combined limit's stations at or below its maximum by no more than the threshold. `margin` is the maximum minus the weight. */
 export interface CombinedLimitCaution {
   code: 'nearCombinedMaxWeight';
@@ -144,11 +162,13 @@ export interface FloorLoadNotCheckedCaution {
 /** A limit that holds with no more room than its threshold, a load whose floor load isn't checked, or contact areas adding up to more than their station's floor area. */
 export type Caution =
   | PhaseWeightCaution
+  | MinWeightCaution
   | ExternalLoadGrossWeightCaution
   | MaxLandingWeightLineCaution
   | EnvelopeCaution
   | LateralEnvelopeCaution
   | StationWeightCaution
+  | StationMinWeightCaution
   | CombinedLimitCaution
   | AverageFloorLoadCaution
   | ContactAreaCaution
@@ -166,7 +186,7 @@ const phaseNames: readonly LoadingPhaseName[] = [
 ];
 
 /**
- * Returns every limit that holds with a margin no greater than its threshold, in the order findViolations uses: for each phase in flight order, its maximum weight, at takeoff and landing the maximum external-load gross weight, at landing the maximum landing weight line for each envelope in profile order, and then each envelope's maximum weight, forward limit and aft limit in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each lateral envelope's left and right limits in profile order, and at takeoff and landing with the gear retracted, those of each lateral envelope in weight bands again; then each destination alternate's landing in the loading's order, its maximum landing weight line and CG limits only, as the destination's landing; then each station and each combined limit in profile order; then for each station with a floor area and a maximum floor load in profile order, its average floor load and `contactAreaOverFloorArea` when its loads' contact areas add up to more than its floor area; then in load order each load's floor load, or `floorLoadNotChecked` for a load with weight and no contact area at a station with a maximum floor load. `contactAreaOverFloorArea` and `floorLoadNotChecked` need no threshold. A loading on a limit has a margin of zero. A broken limit is a violation, not a caution. The ramp has no caution for an envelope's maximum weight, and a ramp weight above an envelope's or a lateral envelope's top is checked against the limits there; so is any phase with an external load on a profile with a maximum external-load gross weight, gear up too, when that top is at or above the phase's maximum weight. A lateral envelope's top and an aerodrome's maximum weight have no caution. The maximum landing weight line uses the phase weight threshold and has a caution only where findViolations would report it.
+ * Returns every limit that holds with a margin no greater than its threshold, in the order findViolations uses: for each phase in flight order, its maximum weight, at zero fuel the minimum weight, at takeoff and landing the maximum external-load gross weight, at landing the maximum landing weight line for each envelope in profile order, and then each envelope's maximum weight, forward limit and aft limit in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each lateral envelope's left and right limits in profile order, and at takeoff and landing with the gear retracted, those of each lateral envelope in weight bands again; then each destination alternate's landing in the loading's order, its maximum landing weight line and CG limits only, as the destination's landing; then each station's maximum, each seat's minimum and each combined limit in profile order; then for each station with a floor area and a maximum floor load in profile order, its average floor load and `contactAreaOverFloorArea` when its loads' contact areas add up to more than its floor area; then in load order each load's floor load, or `floorLoadNotChecked` for a load with weight and no contact area at a station with a maximum floor load. `contactAreaOverFloorArea` and `floorLoadNotChecked` need no threshold. A loading on a limit has a margin of zero. A broken limit is a violation, not a caution. The ramp has no caution for an envelope's maximum weight, and a ramp weight above an envelope's or a lateral envelope's top is checked against the limits there; so is any phase with an external load on a profile with a maximum external-load gross weight, gear up too, when that top is at or above the phase's maximum weight. A lateral envelope's top and an aerodrome's maximum weight have no caution. The minimum weight uses the phase weight threshold and a seat's minimum the station weight threshold. The maximum landing weight line uses the phase weight threshold and has a caution only where findViolations would report it.
  * A caution at a destination alternate's landing has `phase: 'landing'` and its `alternateIndex`: an app telling the destination's landing from an alternate's must read both.
  * Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes and a lateral threshold is given.
  */
@@ -212,6 +232,19 @@ export function findCautions(
         limit: check.maxWeight,
         actual: findWeightOnLandingGear(profile, phases[phase]),
         margin: check.weightMargin,
+      });
+    }
+
+    if (
+      check.minWeight !== undefined &&
+      isNear(check.minWeight.weightMargin, phaseWeight)
+    ) {
+      cautions.push({
+        code: 'nearMinWeight',
+        phase,
+        limit: check.minWeight.minWeight,
+        actual: check.minWeight.weight,
+        margin: check.minWeight.weightMargin,
       });
     }
 
@@ -359,6 +392,18 @@ export function findCautions(
         code: 'nearStationMaxWeight',
         stationId: station.stationId,
         limit: station.maxWeight,
+        actual: station.weight,
+        margin: station.weightMargin,
+      });
+    }
+  }
+
+  for (const station of stationChecks.stationMinWeights ?? []) {
+    if (isNear(station.weightMargin, stationWeight)) {
+      cautions.push({
+        code: 'nearStationMinWeight',
+        stationId: station.stationId,
+        limit: station.minWeight,
         actual: station.weight,
         margin: station.weightMargin,
       });

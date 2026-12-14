@@ -156,6 +156,7 @@ export function convertProfile(
     maxLandingWeightLine,
     maxZeroFuelWeight,
     maxExternalLoadGrossWeight,
+    minWeight,
     burnSequence,
     meanAerodynamicChord,
     gearRetractionMomentChange,
@@ -195,6 +196,7 @@ export function convertProfile(
     ...(maxExternalLoadGrossWeight !== undefined && {
       maxExternalLoadGrossWeight: weight(maxExternalLoadGrossWeight),
     }),
+    ...(minWeight !== undefined && { minWeight: weight(minWeight) }),
     stations: profile.stations.map((station) =>
       convertStation(station, weight, length, area, floorLoad),
     ),
@@ -498,6 +500,9 @@ function convertStation(
   }
   if ('fixedWeight' in converted && converted.fixedWeight !== undefined) {
     converted.fixedWeight = weight(converted.fixedWeight);
+  }
+  if (converted.type === 'seat' && converted.minWeight !== undefined) {
+    converted.minWeight = weight(converted.minWeight);
   }
   return converted;
 }

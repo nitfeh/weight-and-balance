@@ -195,3 +195,131 @@ describe('checkStationWeights', () => {
     });
   });
 });
+
+describe('checkStationWeights with seat minimums', () => {
+  // PIK-20 E Flight Manual §3.4 (p. I-10): pilot and parachute 55 to 110 kg.
+  const profile: AircraftProfile = {
+    weightUnit: 'kg',
+    lengthUnit: 'm',
+    basicEmptyWeight: 296.3,
+    basicEmptyArm: 793.2 / 296.3,
+    maxRampWeight: 470,
+    maxTakeoffWeight: 470,
+    maxLandingWeight: 470,
+    stations: [
+      { type: 'seat', id: 'pilot', arm: 1.48, minWeight: 55, maxWeight: 110 },
+      { type: 'cargo', id: 'water', arm: 2.27, maxWeight: 80 },
+    ],
+    fuelTanks: [{ id: 'fuel', arm: 1.9, capacity: 23.2, unusableFuel: 0 }],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 296.3, arm: 2.267 },
+          { weight: 470, arm: 2.267 },
+        ],
+        aftLimits: [
+          { weight: 296.3, arm: 2.443 },
+          { weight: 470, arm: 2.443 },
+        ],
+      },
+    ],
+  };
+
+  it('checks the persons at a seat against its minimum, leaving objects out', () => {
+    const loads: Load[] = [
+      { stationId: 'pilot', kind: 'person', weight: 50 },
+      { stationId: 'pilot', kind: 'object', weight: 10 },
+    ];
+
+    expect(checkStationWeights(profile, loads)).toEqual({
+      stations: [
+        {
+          stationId: 'pilot',
+          maxWeight: 110,
+          weight: 60,
+          weightMargin: 50,
+          isWithinMaxWeight: true,
+        },
+        {
+          stationId: 'water',
+          maxWeight: 80,
+          weight: 0,
+          weightMargin: 80,
+          isWithinMaxWeight: true,
+        },
+      ],
+      stationMinWeights: [
+        {
+          stationId: 'pilot',
+          minWeight: 55,
+          weight: 50,
+          weightMargin: -5,
+          isWithinMinWeight: false,
+        },
+      ],
+      combinedLimits: [],
+    });
+  });
+
+  it('holds a weight equal to the minimum within it, and counts a fixed weight', () => {
+    expect(
+      checkStationWeights(profile, [
+        { stationId: 'pilot', kind: 'person', weight: 55 },
+      ]).stationMinWeights,
+    ).toEqual([
+      {
+        stationId: 'pilot',
+        minWeight: 55,
+        weight: 55,
+        weightMargin: 0,
+        isWithinMinWeight: true,
+      },
+    ]);
+
+    const fixed: AircraftProfile = {
+      ...profile,
+      stations: [
+        {
+          type: 'seat',
+          id: 'pilot',
+          arm: 1.48,
+          minWeight: 55,
+          fixedWeight: 60,
+        },
+      ],
+    };
+    expect(checkStationWeights(fixed, []).stationMinWeights).toEqual([
+      {
+        stationId: 'pilot',
+        minWeight: 55,
+        weight: 60,
+        weightMargin: 5,
+        isWithinMinWeight: true,
+      },
+    ]);
+  });
+
+  it('holds an empty seat below its minimum', () => {
+    expect(checkStationWeights(profile, []).stationMinWeights).toEqual([
+      {
+        stationId: 'pilot',
+        minWeight: 55,
+        weight: 0,
+        weightMargin: -55,
+        isWithinMinWeight: false,
+      },
+    ]);
+  });
+
+  it('gives no seat minimums when no seat has one', () => {
+    const withoutMinimum: AircraftProfile = {
+      ...profile,
+      stations: [{ type: 'seat', id: 'pilot', arm: 1.48, maxWeight: 110 }],
+    };
+
+    expect('stationMinWeights' in checkStationWeights(withoutMinimum, [])).toBe(
+      false,
+    );
+  });
+});

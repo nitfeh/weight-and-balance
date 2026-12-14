@@ -75,7 +75,7 @@ export interface LimitPointAboveMaxWeightProblem {
   highestWeight: number;
 }
 
-/** A CG limit line whose lowest weight is above basic empty weight. Always a warning. Below the lowest point the line's arm holds, before any curtailment. */
+/** A CG limit line whose lowest weight is above basic empty weight and, on a profile with a minimum weight, above it. Always a warning. Below the lowest point the line's arm holds, before any curtailment. */
 export interface NoLimitPointAtEmptyWeightProblem {
   code: 'noLimitPointAtEmptyWeight';
   severity: ProfileProblemSeverity;
@@ -270,6 +270,41 @@ export interface MaxLandingWeightLineNeverBindsProblem {
   leastWeight: number;
 }
 
+/** A minimum weight above the least of the maximum ramp, takeoff and landing weights, so no flight can land within both. `maxWeight` is that least maximum. Always an error. */
+export interface MinWeightAboveMaxWeightProblem {
+  code: 'minWeightAboveMaxWeight';
+  severity: ProfileProblemSeverity;
+  minWeight: number;
+  maxWeight: number;
+}
+
+/** A minimum weight above the maximum zero-fuel weight, so no zero fuel weight is within both. Always an error. */
+export interface MinWeightAboveMaxZeroFuelWeightProblem {
+  code: 'minWeightAboveMaxZeroFuelWeight';
+  severity: ProfileProblemSeverity;
+  minWeight: number;
+  maxZeroFuelWeight: number;
+}
+
+/** An envelope whose highest weight is below the minimum weight, so no loading is within both and its category can't be flown. `maxWeight` is the envelope's highest weight. Always a warning. */
+export interface MinWeightAboveEnvelopeProblem {
+  code: 'minWeightAboveEnvelope';
+  severity: ProfileProblemSeverity;
+  envelopeIndex: number;
+  category: string;
+  minWeight: number;
+  maxWeight: number;
+}
+
+/** A seat whose minimum weight is above its maximum weight. Always an error. */
+export interface StationMinWeightAboveMaxWeightProblem {
+  code: 'stationMinWeightAboveMaxWeight';
+  severity: ProfileProblemSeverity;
+  stationId: string;
+  minWeight: number;
+  maxWeight: number;
+}
+
 /** A problem with a profile's data. */
 export type ProfileProblem =
   | TooFewLimitPointsProblem
@@ -297,6 +332,10 @@ export type ProfileProblem =
   | MomentTableBelowCapacityProblem
   | ExternalLoadGrossWeightWithoutHookProblem
   | MaxLandingWeightLineNeverBindsProblem
+  | MinWeightAboveMaxWeightProblem
+  | MinWeightAboveMaxZeroFuelWeightProblem
+  | MinWeightAboveEnvelopeProblem
+  | StationMinWeightAboveMaxWeightProblem
   | EmptyListProblem;
 
 /** What kind of problem a profile has. */
@@ -311,7 +350,7 @@ const categoriesWithoutFuel: ReadonlySet<AircraftCategory> = new Set([
   'lighterThanAir',
 ]);
 
-/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it and, on a profile with a cargo hook, above any maximum external-load gross weight, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then on a profile with lateral data the stations, fuel tanks and optional equipment with no lateral arm, or without lateral data any lateral arm given, then on a profile with no area unit each cargo station's maximum floor load and floor area, then cargo stations with a floor area and no maximum floor load, and those whose fixed weight alone is over their maximum floor load on their floor area, then repeated envelope categories, then lateral lines by weight with too few points, repeated lateral envelope categories, lateral envelopes whose category no CG envelope has, lateral envelopes whose maximum weight is below their category's CG envelope's, and lateral envelopes on a profile without lateral data, then combined limits naming an unknown station, then burn sequence steps naming an unknown tank and tanks the burn sequence leaves out, then fuel tanks whose moment table stops below usable capacity, then a maximum external-load gross weight with no cargo hook station, then a maximum landing weight line that never reads below the maximum landing weight, nor, on a profile with a cargo hook, the maximum external-load gross weight, between the envelopes' foremost and aftmost points, then empty station and fuel tank lists. Each check lists envelopes, lateral envelopes, stations and combined limits in profile order, the forward line before the aft line and the left before the right, the stations a limit names in the limit's order, burn sequence steps in order, and repeated values in order of first appearance. An empty list means none was found. */
+/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it and, on a profile with a cargo hook, above any maximum external-load gross weight, then lines of any envelope that start above basic empty weight and any minimum weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then on a profile with lateral data the stations, fuel tanks and optional equipment with no lateral arm, or without lateral data any lateral arm given, then on a profile with no area unit each cargo station's maximum floor load and floor area, then cargo stations with a floor area and no maximum floor load, and those whose fixed weight alone is over their maximum floor load on their floor area, then repeated envelope categories, then lateral lines by weight with too few points, repeated lateral envelope categories, lateral envelopes whose category no CG envelope has, lateral envelopes whose maximum weight is below their category's CG envelope's, and lateral envelopes on a profile without lateral data, then combined limits naming an unknown station, then burn sequence steps naming an unknown tank and tanks the burn sequence leaves out, then fuel tanks whose moment table stops below usable capacity, then a maximum external-load gross weight with no cargo hook station, then a maximum landing weight line that never reads below the maximum landing weight, nor, on a profile with a cargo hook, the maximum external-load gross weight, between the envelopes' foremost and aftmost points, then a minimum weight above the least of the maximum ramp, takeoff and landing weights, above the maximum zero-fuel weight and above each envelope's highest weight, then seats whose minimum weight is above their maximum, then empty station and fuel tank lists. Each check lists envelopes, lateral envelopes, stations and combined limits in profile order, the forward line before the aft line and the left before the right, the stations a limit names in the limit's order, burn sequence steps in order, and repeated values in order of first appearance. An empty list means none was found. */
 export function findProfileProblems(
   profile: AircraftProfile,
 ): ProfileProblem[] {
@@ -353,8 +392,73 @@ export function findProfileProblems(
         ]
       : []),
     ...findMaxLandingWeightLineProblems(profile),
+    ...findMinWeightProblems(profile),
     ...findEmptyListProblems(profile),
   ];
+}
+
+type MinWeightProblem =
+  | MinWeightAboveMaxWeightProblem
+  | MinWeightAboveMaxZeroFuelWeightProblem
+  | MinWeightAboveEnvelopeProblem
+  | StationMinWeightAboveMaxWeightProblem;
+
+function findMinWeightProblems(profile: AircraftProfile): MinWeightProblem[] {
+  const problems: MinWeightProblem[] = [];
+  const { minWeight, maxZeroFuelWeight } = profile;
+  if (minWeight !== undefined) {
+    const maxWeight = Math.min(
+      profile.maxRampWeight,
+      profile.maxTakeoffWeight,
+      profile.maxLandingWeight,
+    );
+    if (minWeight > maxWeight) {
+      problems.push({
+        code: 'minWeightAboveMaxWeight',
+        severity: 'error',
+        minWeight,
+        maxWeight,
+      });
+    }
+    if (maxZeroFuelWeight !== undefined && minWeight > maxZeroFuelWeight) {
+      problems.push({
+        code: 'minWeightAboveMaxZeroFuelWeight',
+        severity: 'error',
+        minWeight,
+        maxZeroFuelWeight,
+      });
+    }
+    profile.cgEnvelopes.forEach((envelope, envelopeIndex) => {
+      const envelopeMaxWeight = findEnvelopeMaxWeight(envelope);
+      if (minWeight > envelopeMaxWeight) {
+        problems.push({
+          code: 'minWeightAboveEnvelope',
+          severity: 'warning',
+          envelopeIndex,
+          category: envelope.category,
+          minWeight,
+          maxWeight: envelopeMaxWeight,
+        });
+      }
+    });
+  }
+  for (const station of profile.stations) {
+    if (
+      station.type === 'seat' &&
+      station.minWeight !== undefined &&
+      station.maxWeight !== undefined &&
+      station.minWeight > station.maxWeight
+    ) {
+      problems.push({
+        code: 'stationMinWeightAboveMaxWeight',
+        severity: 'error',
+        stationId: station.id,
+        minWeight: station.minWeight,
+        maxWeight: station.maxWeight,
+      });
+    }
+  }
+  return problems;
 }
 
 function findMaxLandingWeightLineProblems(
@@ -515,7 +619,10 @@ function findPointsAboveEmptyWeight(
 
   return lines.flatMap(([line, points]): NoLimitPointAtEmptyWeightProblem[] => {
     const lowestWeight = Math.min(...points.map(({ weight }) => weight));
-    if (lowestWeight <= profile.basicEmptyWeight) {
+    if (
+      lowestWeight <= profile.basicEmptyWeight ||
+      (profile.minWeight !== undefined && lowestWeight <= profile.minWeight)
+    ) {
       return [];
     }
     return [
