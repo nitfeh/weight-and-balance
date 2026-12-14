@@ -2,6 +2,7 @@ import {
   findBasicOperatingWeight,
   findPartsMissingLateralArm,
   hasLateralData,
+  isCgRangeOptional,
 } from '@/aircraft-profile.js';
 import {
   convertMomentLimitsToArms,
@@ -24,7 +25,10 @@ import {
 import { findLeastLimitLineValue } from '@/limit-line.js';
 import type { LoadingPhaseName } from '@/loading-phases.js';
 import { toMaxLandingWeightLinePoints } from '@/max-landing-weight-line.js';
-import type { AircraftCategory } from '@/schemas/aircraft-category.js';
+import type {
+  AircraftCategory,
+  LighterThanAirClass,
+} from '@/schemas/aircraft-category.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type {
   CgEnvelope,
@@ -250,11 +254,18 @@ export interface MomentTableBelowCapacityProblem {
   highestWeight: number;
 }
 
-/** A required list with nothing in it. No stations is always an error. No fuel tanks is a warning unless the aircraft category carries no fuel. */
+/** A required list with nothing in it. No stations is always an error. No fuel tanks is a warning unless the aircraft category carries no fuel. No CG envelopes is an error unless the profile's aircraft may have no CG range, as isCgRangeOptional says. */
 export interface EmptyListProblem {
   code: 'emptyList';
   severity: ProfileProblemSeverity;
-  list: 'stations' | 'fuelTanks';
+  list: 'stations' | 'fuelTanks' | 'cgEnvelopes';
+}
+
+/** A lighter-than-air class on a profile whose aircraft category is not lighter-than-air. Always a warning. */
+export interface LighterThanAirClassWithoutCategoryProblem {
+  code: 'lighterThanAirClassWithoutCategory';
+  severity: ProfileProblemSeverity;
+  lighterThanAirClass: LighterThanAirClass;
 }
 
 /** A maximum external-load gross weight on a profile with no cargo hook station, so no load can use it. Always a warning. */
@@ -268,6 +279,12 @@ export interface MaxLandingWeightLineNeverBindsProblem {
   code: 'maxLandingWeightLineNeverBinds';
   severity: ProfileProblemSeverity;
   leastWeight: number;
+}
+
+/** A maximum landing weight line on a profile with no CG envelope. The line is checked once for each envelope, so here it would never be checked: CG data that can't be checked is an error. Always an error. */
+export interface MaxLandingWeightLineWithoutCgEnvelopeProblem {
+  code: 'maxLandingWeightLineWithoutCgEnvelope';
+  severity: ProfileProblemSeverity;
 }
 
 /** A minimum weight above the least of the maximum ramp, takeoff and landing weights, so no flight can land within both. `maxWeight` is that least maximum. Always an error. */
@@ -332,11 +349,13 @@ export type ProfileProblem =
   | MomentTableBelowCapacityProblem
   | ExternalLoadGrossWeightWithoutHookProblem
   | MaxLandingWeightLineNeverBindsProblem
+  | MaxLandingWeightLineWithoutCgEnvelopeProblem
   | MinWeightAboveMaxWeightProblem
   | MinWeightAboveMaxZeroFuelWeightProblem
   | MinWeightAboveEnvelopeProblem
   | StationMinWeightAboveMaxWeightProblem
-  | EmptyListProblem;
+  | EmptyListProblem
+  | LighterThanAirClassWithoutCategoryProblem;
 
 /** What kind of problem a profile has. */
 export type ProfileProblemCode = ProfileProblem['code'];
@@ -350,7 +369,7 @@ const categoriesWithoutFuel: ReadonlySet<AircraftCategory> = new Set([
   'lighterThanAir',
 ]);
 
-/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it and, on a profile with a cargo hook, above any maximum external-load gross weight, then lines of any envelope that start above basic empty weight and any minimum weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then on a profile with lateral data the stations, fuel tanks and optional equipment with no lateral arm, or without lateral data any lateral arm given, then on a profile with no area unit each cargo station's maximum floor load and floor area, then cargo stations with a floor area and no maximum floor load, and those whose fixed weight alone is over their maximum floor load on their floor area, then repeated envelope categories, then lateral lines by weight with too few points, repeated lateral envelope categories, lateral envelopes whose category no CG envelope has, lateral envelopes whose maximum weight is below their category's CG envelope's, and lateral envelopes on a profile without lateral data, then combined limits naming an unknown station, then burn sequence steps naming an unknown tank and tanks the burn sequence leaves out, then fuel tanks whose moment table stops below usable capacity, then a maximum external-load gross weight with no cargo hook station, then a maximum landing weight line that never reads below the maximum landing weight, nor, on a profile with a cargo hook, the maximum external-load gross weight, between the envelopes' foremost and aftmost points, then a minimum weight above the least of the maximum ramp, takeoff and landing weights, above the maximum zero-fuel weight and above each envelope's highest weight, then seats whose minimum weight is above their maximum, then empty station and fuel tank lists. Each check lists envelopes, lateral envelopes, stations and combined limits in profile order, the forward line before the aft line and the left before the right, the stations a limit names in the limit's order, burn sequence steps in order, and repeated values in order of first appearance. An empty list means none was found. */
+/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it and, on a profile with a cargo hook, above any maximum external-load gross weight, then lines of any envelope that start above basic empty weight and any minimum weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then on a profile with lateral data the stations, fuel tanks and optional equipment with no lateral arm, or without lateral data any lateral arm given, then on a profile with no area unit each cargo station's maximum floor load and floor area, then cargo stations with a floor area and no maximum floor load, and those whose fixed weight alone is over their maximum floor load on their floor area, then repeated envelope categories, then lateral lines by weight with too few points, repeated lateral envelope categories, lateral envelopes whose category no CG envelope has, lateral envelopes whose maximum weight is below their category's CG envelope's, and lateral envelopes on a profile without lateral data, then combined limits naming an unknown station, then burn sequence steps naming an unknown tank and tanks the burn sequence leaves out, then fuel tanks whose moment table stops below usable capacity, then a maximum external-load gross weight with no cargo hook station, then a maximum landing weight line that never reads below the maximum landing weight, nor, on a profile with a cargo hook, the maximum external-load gross weight, between the envelopes' foremost and aftmost points, or on a profile with no CG envelope, any maximum landing weight line, then a minimum weight above the least of the maximum ramp, takeoff and landing weights, above the maximum zero-fuel weight and above each envelope's highest weight, then seats whose minimum weight is above their maximum, then empty station, fuel tank and CG envelope lists, then a lighter-than-air class on a profile whose aircraft category is not lighter-than-air. Each check lists envelopes, lateral envelopes, stations and combined limits in profile order, the forward line before the aft line and the left before the right, the stations a limit names in the limit's order, burn sequence steps in order, and repeated values in order of first appearance. An empty list means none was found. */
 export function findProfileProblems(
   profile: AircraftProfile,
 ): ProfileProblem[] {
@@ -394,6 +413,16 @@ export function findProfileProblems(
     ...findMaxLandingWeightLineProblems(profile),
     ...findMinWeightProblems(profile),
     ...findEmptyListProblems(profile),
+    ...(profile.lighterThanAirClass !== undefined &&
+    profile.aircraftCategory !== 'lighterThanAir'
+      ? [
+          {
+            code: 'lighterThanAirClassWithoutCategory',
+            severity: 'warning',
+            lighterThanAirClass: profile.lighterThanAirClass,
+          } as const,
+        ]
+      : []),
   ];
 }
 
@@ -463,10 +492,17 @@ function findMinWeightProblems(profile: AircraftProfile): MinWeightProblem[] {
 
 function findMaxLandingWeightLineProblems(
   profile: AircraftProfile,
-): MaxLandingWeightLineNeverBindsProblem[] {
+):
+  | MaxLandingWeightLineNeverBindsProblem[]
+  | MaxLandingWeightLineWithoutCgEnvelopeProblem[] {
   const line = profile.maxLandingWeightLine;
   if (line === undefined) {
     return [];
+  }
+  if (profile.cgEnvelopes.length === 0) {
+    return [
+      { code: 'maxLandingWeightLineWithoutCgEnvelope', severity: 'error' },
+    ];
   }
   const arms = profile.cgEnvelopes.flatMap(({ forwardLimits, aftLimits }) =>
     [...forwardLimits, ...aftLimits].map(({ arm }) => arm),
@@ -1134,6 +1170,14 @@ function findEmptyListProblems(profile: AircraftProfile): EmptyListProblem[] {
       code: 'emptyList',
       severity: 'warning',
       list: 'fuelTanks',
+    });
+  }
+
+  if (profile.cgEnvelopes.length === 0 && !isCgRangeOptional(profile)) {
+    problems.push({
+      code: 'emptyList',
+      severity: 'error',
+      list: 'cgEnvelopes',
     });
   }
 

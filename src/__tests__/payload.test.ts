@@ -1582,3 +1582,225 @@ describe('payload with a maximum landing weight line', () => {
     ]);
   });
 });
+
+describe('payload with no CG range', () => {
+  // UK HADS data sheet HM16 (Tanarg 912 / iXess 15), issue 7: 250 kg
+  // typical empty weight ((5)(f)), 450 kg maximum ((7)(A)), seats of 55-120
+  // kg front and up to 120 kg rear, 240 kg in all ((7)(B)), the cockpit
+  // weight including seats and baggage (Annex D(c)), front bags of 5 kg each
+  // side and a 14 kg luggage box (Annex D(f)), and 65 litres of fuel as 47 kg
+  // ((5)(h)). Its empty weight holds no unusable fuel, so none is in it here.
+  // The arms are ours: a weight-shift-control aircraft has no CG range
+  // (FAA-H-8083-1B p. 1-6).
+  const trike: AircraftProfile = {
+    aircraftCategory: 'weightShiftControl',
+    weightUnit: 'kg',
+    lengthUnit: 'mm',
+    basicEmptyWeight: 250,
+    basicEmptyArm: 0,
+    maxRampWeight: 450,
+    maxTakeoffWeight: 450,
+    maxLandingWeight: 450,
+    stations: [
+      { type: 'seat', id: 'front', arm: 0, maxWeight: 120, minWeight: 55 },
+      { type: 'seat', id: 'rear', arm: 0, maxWeight: 120 },
+      { type: 'cargo', id: 'frontBagLeft', arm: 0, maxWeight: 5 },
+      { type: 'cargo', id: 'frontBagRight', arm: 0, maxWeight: 5 },
+      { type: 'cargo', id: 'luggageBox', arm: 0, maxWeight: 14 },
+    ],
+    combinedLimits: [
+      {
+        id: 'cockpit',
+        stationIds: [
+          'front',
+          'rear',
+          'frontBagLeft',
+          'frontBagRight',
+          'luggageBox',
+        ],
+        maxWeight: 240,
+      },
+    ],
+    fuelTanks: [{ id: 'main', arm: 0, capacity: 47, unusableFuel: 0 }],
+    cgEnvelopes: [],
+  };
+
+  const person = (stationId: string, weight: number) =>
+    ({ stationId, kind: 'person', weight }) as const;
+  const object = (stationId: string, weight: number) =>
+    ({ stationId, kind: 'object', weight }) as const;
+  const loadingOf = (loads: Loading['loads'], fuel: number): Loading => ({
+    installedEquipmentIds: [],
+    loads,
+    fuelLoads: [{ tankId: 'main', weight: fuel, basis: 'usable' }],
+    startAndTaxiFuel: 0,
+    fuelBurned: 0,
+  });
+  // HADS (5)(g): 172 kg of crew and 22 litres, 16 kg, of fuel.
+  const crewAndHourOfFuel = loadingOf(
+    [person('front', 86), person('rear', 86)],
+    16,
+  );
+  // Ours: the same data on an airplane, which has a CG range.
+  const airplane: AircraftProfile = { ...trike, aircraftCategory: 'airplane' };
+  const noRange = new RangeError(
+    'The profile has no CG envelope, and its aircraft is not one that may have no CG range',
+  );
+  const weightLimits = (remaining: number) =>
+    (
+      [
+        ['maxRampWeight', 'ramp'],
+        ['maxTakeoffWeight', 'takeoff'],
+        ['maxLandingWeight', 'landing'],
+      ] as const
+    ).map(([limit, phase]) => ({
+      limit,
+      phase,
+      maxWeight: 450,
+      remaining,
+      isLimiting: true,
+    }));
+
+  it('finds the room left under the maximum weight', () => {
+    expect(findRemainingPayload(trike, crewAndHourOfFuel)).toEqual({
+      payload: 172,
+      remainingPayload: 12,
+      limits: weightLimits(12),
+    });
+    // HADS (5)(h): an 86 kg pilot and full fuel.
+    expect(
+      findRemainingPayload(trike, loadingOf([person('front', 86)], 47))
+        .remainingPayload,
+    ).toBe(67);
+  });
+
+  // HADS (5)(i) and its footnote: at 262 kg empty, 172 kg of crew leaves
+  // 16 kg for fuel.
+  it('leaves the fuel of HADS loading (g) at the most empty weight', () => {
+    const heavy = { ...trike, basicEmptyWeight: 262 };
+    expect(
+      findRemainingPayload(
+        heavy,
+        loadingOf([person('front', 86), person('rear', 86)], 0),
+      ).remainingPayload,
+    ).toBe(16);
+    expect(
+      findMaximumPayload(heavy, {
+        installedEquipmentIds: [],
+        fuelPlan: { startAndTaxiFuel: 0, takeoffFuel: 16, reserveFuel: 16 },
+      }),
+    ).toEqual({
+      payload: 172,
+      phaseWeights: { zeroFuel: 434, ramp: 450, takeoff: 450, landing: 450 },
+      limits: weightLimits(172).map(({ remaining, ...limit }) => ({
+        ...limit,
+        payload: remaining,
+      })),
+    });
+  });
+
+  // An Ultramagic H-65 hot air balloon with a C-2 basket (flight manual
+  // FM04US): 151 kg empty and 638 kg maximum (§5.2), two persons with two
+  // cylinders (Appendix D), and an M-30 cylinder 20 kg empty and 50 kg full
+  // (p. 6.23). The 86 kg pilot is ours, and so are the zero arms: a balloon
+  // has no CG range (FAA-H-8083-1B p. 1-6).
+  const balloon: AircraftProfile = {
+    aircraftCategory: 'lighterThanAir',
+    lighterThanAirClass: 'balloon',
+    weightUnit: 'kg',
+    lengthUnit: 'mm',
+    basicEmptyWeight: 151,
+    basicEmptyArm: 0,
+    maxRampWeight: 638,
+    maxTakeoffWeight: 638,
+    maxLandingWeight: 638,
+    stations: [
+      { type: 'seatRow', id: 'basket', arm: 0, seats: 2 },
+      { type: 'cargo', id: 'cylinders', arm: 0 },
+    ],
+    fuelTanks: [
+      { id: 'cylinder1', arm: 0, capacity: 30, unusableFuel: 0 },
+      { id: 'cylinder2', arm: 0, capacity: 30, unusableFuel: 0 },
+    ],
+    cgEnvelopes: [],
+  };
+
+  // The manual's 427 kg of lift is a maximum for this takeoff. Its 276 kg
+  // payload holds the cylinders, their propane and the pilot; what is left
+  // is 276 - 40 - 60 - 86 = 90 kg.
+  it("finds a balloon's room under its lift for the day", () => {
+    const loading: Loading = {
+      installedEquipmentIds: [],
+      loads: [
+        person('basket', 86),
+        object('cylinders', 20),
+        object('cylinders', 20),
+      ],
+      fuelLoads: [
+        { tankId: 'cylinder1', weight: 30, basis: 'total' },
+        { tankId: 'cylinder2', weight: 30, basis: 'total' },
+      ],
+      startAndTaxiFuel: 0,
+      fuelBurned: 45,
+      aerodromeMaxTakeoffWeight: 427,
+    };
+    expect(findRemainingPayload(balloon, loading)).toEqual({
+      payload: 126,
+      remainingPayload: 90,
+      limits: [
+        {
+          limit: 'maxRampWeight',
+          phase: 'ramp',
+          maxWeight: 638,
+          remaining: 301,
+          isLimiting: false,
+        },
+        {
+          limit: 'maxTakeoffWeight',
+          phase: 'takeoff',
+          maxWeight: 638,
+          remaining: 301,
+          isLimiting: false,
+        },
+        {
+          limit: 'aerodromeMaxWeight',
+          phase: 'takeoff',
+          maxWeight: 427,
+          remaining: 90,
+          isLimiting: true,
+        },
+        {
+          limit: 'maxLandingWeight',
+          phase: 'landing',
+          maxWeight: 638,
+          remaining: 346,
+          isLimiting: false,
+        },
+      ],
+    });
+    // The manual's 276 kg less the 60 kg of propane at takeoff: the
+    // cylinders count as payload here.
+    expect(
+      findMaximumPayload(balloon, {
+        installedEquipmentIds: [],
+        fuelPlan: { startAndTaxiFuel: 0, takeoffFuel: 60, tripFuel: 45 },
+        aerodromeMaxTakeoffWeight: 427,
+      }).payload,
+    ).toBe(216);
+  });
+
+  it('throws for a category, and for none on an aircraft that has a CG range', () => {
+    expect(() =>
+      findRemainingPayload(trike, crewAndHourOfFuel, { category: 'normal' }),
+    ).toThrow(new RangeError('No envelope in category "normal"'));
+    expect(() => findRemainingPayload(airplane, crewAndHourOfFuel)).toThrow(
+      noRange,
+    );
+    expect(() =>
+      findMaximumPayload(airplane, {
+        installedEquipmentIds: [],
+        fuelPlan: { startAndTaxiFuel: 0, takeoffFuel: 16, reserveFuel: 16 },
+      }),
+    ).toThrow(noRange);
+  });
+});

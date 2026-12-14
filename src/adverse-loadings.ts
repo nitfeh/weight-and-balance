@@ -1,4 +1,5 @@
 import { findBasicOperatingWeight } from '@/aircraft-profile.js';
+import { assertCgEnvelopes } from '@/assertions.js';
 import {
   type EnvelopeCheck,
   checkCgEnvelope,
@@ -96,12 +97,14 @@ interface Fill {
 
 /**
  * Returns the most forward and most aft legal loading for each envelope (FAA p. 7-7), against the manufacturer's limits: an envelope's curtailment is left out. Each holds the basic operating weight, the pilot, at the occupant weight or the pilot seat's minimum weight when that is more, and the minimum fuel, and fills the items its rule picks, most adverse first, leaving cargo hooks empty, up to the lower of maximum takeoff weight and the envelope's highest weight. A cargo station with a maximum floor load and a floor area holds at most the two multiplied, which findViolations can judge a unit in the last place over its average floor load. A loading below the profile's minimum weight at zero fuel, or with a seat below its minimum, is marked `isBelowMinimum`: it is not a legal loading, and no weight is added elsewhere to make it one.
- * Throws a RangeError when the pilot station is unknown, isn't a seat or seat row or has a fixed weight; when a default weight is needed on a profile not in pounds; when neither minimum fuel nor METO horsepower is given; when the minimum fuel is more than the usable fuel; when a tank's minimum fuel share or full usable fuel is outside its moment table; or when `everyCombination` has more than 20 items to try. A partly filled variable-arm tank outside its moment table throws too, and so does a part with no lateral arm on a profile with lateral data.
+ * On a profile with no CG envelope, `envelopes` is empty: the profile gives no CG range.
+ * Throws a RangeError on a profile with no CG envelope whose aircraft isCgRangeOptional says must have one, when the pilot station is unknown, isn't a seat or seat row or has a fixed weight; when a default weight is needed on a profile not in pounds; when neither minimum fuel nor METO horsepower is given; when the minimum fuel is more than the usable fuel; when a tank's minimum fuel share or full usable fuel is outside its moment table; or when `everyCombination` has more than 20 items to try. A partly filled variable-arm tank outside its moment table throws too, and so does a part with no lateral arm on a profile with lateral data.
  */
 export function findAdverseLoadings(
   profile: AircraftProfile,
   options: AdverseLoadingOptions,
 ): AdverseLoadings {
+  assertCgEnvelopes(profile);
   const pilotStation = findPilotStation(profile, options.pilotStationId);
   const occupantWeight = resolveOccupantWeight(profile, options);
   const minimumFuel = resolveMinimumFuel(profile, options);

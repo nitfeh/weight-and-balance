@@ -1,5 +1,5 @@
 import { resolveWeightLimits } from '@/aircraft-profile.js';
-import { assertLateralArm } from '@/assertions.js';
+import { assertCgEnvelopes, assertLateralArm } from '@/assertions.js';
 import {
   type EnvelopeCheck,
   checkCgEnvelope,
@@ -97,11 +97,12 @@ export function isMaxWeightChecked(
   return phase !== 'zeroFuel' || profile.maxZeroFuelWeight !== undefined;
 }
 
-/** Checks each phase's weight against its maximum and its CG against every envelope, with the margin to each limit, and its lateral CG against every lateral envelope. On a profile with a maximum external-load gross weight, a phase's maximum applies to its weight on the landing gear, and takeoff and landing with an external load also check their whole weight against the external-load maximum. A ramp weight above an envelope's or a lateral envelope's maximum weight is checked against the limits at that maximum weight, and so is any phase's weight with an external load on a profile with a maximum external-load gross weight when that maximum weight is at or above the phase's own; such a phase has no weight margin to that envelope. With an aerodrome's maximum weight, takeoff or landing also checks its whole weight against it. On a profile with a maximum landing weight line, landing also checks its whole weight against the line at its CG, gear down, for each envelope's curtailment. On a profile with a minimum weight, zero fuel also checks its weight less the weight on the cargo hooks against it: an external load can be released, and no landing is lighter than zero fuel, but for rounding, so no other phase is checked. Each destination alternate's landing is checked against its aerodrome's maximum weight, the maximum landing weight line, and every envelope and lateral envelope as the destination's landing is; its other weight limits are left out, since its weight is never above the destination's landing weight. A weight equal to a limit is within it. Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes. */
+/** Checks each phase's weight against its maximum and its CG against every envelope, with the margin to each limit, and its lateral CG against every lateral envelope. On a profile with a maximum external-load gross weight, a phase's maximum applies to its weight on the landing gear, and takeoff and landing with an external load also check their whole weight against the external-load maximum. A ramp weight above an envelope's or a lateral envelope's maximum weight is checked against the limits at that maximum weight, and so is any phase's weight with an external load on a profile with a maximum external-load gross weight when that maximum weight is at or above the phase's own; such a phase has no weight margin to that envelope. With an aerodrome's maximum weight, takeoff or landing also checks its whole weight against it. On a profile with a maximum landing weight line, landing also checks its whole weight against the line at its CG, gear down, for each envelope's curtailment. On a profile with a minimum weight, zero fuel also checks its weight less the weight on the cargo hooks against it: an external load can be released, and no landing is lighter than zero fuel, but for rounding, so no other phase is checked. Each destination alternate's landing is checked against its aerodrome's maximum weight, the maximum landing weight line, and every envelope and lateral envelope as the destination's landing is; its other weight limits are left out, since its weight is never above the destination's landing weight. A weight equal to a limit is within it. On a profile with no CG envelope, every phase has `envelopes: []`. Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes, and on a profile with no CG envelope whose aircraft isCgRangeOptional says must have one. */
 export function checkLoadingPhases(
   profile: AircraftProfile,
   phases: LoadingPhases,
 ): LoadingPhaseChecks {
+  assertCgEnvelopes(profile);
   const limits = resolveWeightLimits(profile);
   const aerodromeMaxWeights = phases.aerodromeMaxWeights;
 

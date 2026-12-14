@@ -2774,3 +2774,169 @@ describe('findProfileProblems with minimum weights', () => {
     expect(findProfileProblems(pik20e)).toEqual([]);
   });
 });
+
+describe('findProfileProblems: no CG range', () => {
+  // UK HADS data sheet HM16 (Tanarg 912 / iXess 15), issue 7: 250 kg
+  // typical empty weight ((5)(f)), 450 kg maximum ((7)(A)), seats of 55-120
+  // kg front and up to 120 kg rear, 240 kg in all ((7)(B)), the cockpit
+  // weight including seats and baggage (Annex D(c)), front bags of 5 kg each
+  // side and a 14 kg luggage box (Annex D(f)), and 65 litres of fuel as 47 kg
+  // ((5)(h)). Its empty weight holds no unusable fuel, so none is in it here.
+  // The arms are ours: a weight-shift-control aircraft has no CG range
+  // (FAA-H-8083-1B p. 1-6).
+  const trike: AircraftProfile = {
+    aircraftCategory: 'weightShiftControl',
+    weightUnit: 'kg',
+    lengthUnit: 'mm',
+    basicEmptyWeight: 250,
+    basicEmptyArm: 0,
+    maxRampWeight: 450,
+    maxTakeoffWeight: 450,
+    maxLandingWeight: 450,
+    stations: [
+      { type: 'seat', id: 'front', arm: 0, maxWeight: 120, minWeight: 55 },
+      { type: 'seat', id: 'rear', arm: 0, maxWeight: 120 },
+      { type: 'cargo', id: 'frontBagLeft', arm: 0, maxWeight: 5 },
+      { type: 'cargo', id: 'frontBagRight', arm: 0, maxWeight: 5 },
+      { type: 'cargo', id: 'luggageBox', arm: 0, maxWeight: 14 },
+    ],
+    combinedLimits: [
+      {
+        id: 'cockpit',
+        stationIds: [
+          'front',
+          'rear',
+          'frontBagLeft',
+          'frontBagRight',
+          'luggageBox',
+        ],
+        maxWeight: 240,
+      },
+    ],
+    fuelTanks: [{ id: 'main', arm: 0, capacity: 47, unusableFuel: 0 }],
+    cgEnvelopes: [],
+  };
+
+  it('passes a weight-shift-control aircraft with no envelope', () => {
+    expect(findProfileProblems(trike)).toEqual([]);
+  });
+
+  // FAA-H-8083-1B p. 1-6: a powered parachute has no CG limitation. One
+  // whose manual gives balance limits lists them as envelopes.
+  it('passes a powered parachute with no envelope', () => {
+    expect(
+      findProfileProblems({ ...trike, aircraftCategory: 'poweredParachute' }),
+    ).toEqual([]);
+  });
+
+  // FAA-H-8083-1B p. 1-6: a balloon has no CG range; 14 CFR 61.5(b)(4)
+  // names the balloon and airship classes.
+  it('passes a balloon with no envelope', () => {
+    expect(
+      findProfileProblems({
+        ...trike,
+        aircraftCategory: 'lighterThanAir',
+        lighterThanAirClass: 'balloon',
+      }),
+    ).toEqual([]);
+  });
+
+  it.each([
+    [
+      'an airship',
+      { aircraftCategory: 'lighterThanAir', lighterThanAirClass: 'airship' },
+    ],
+    [
+      'a lighter-than-air aircraft with no class',
+      { aircraftCategory: 'lighterThanAir' },
+    ],
+    ['an airplane', { aircraftCategory: 'airplane' }],
+    ['a rotorcraft', { aircraftCategory: 'rotorcraft' }],
+    ['a glider', { aircraftCategory: 'glider' }],
+    ['a powered-lift', { aircraftCategory: 'poweredLift' }],
+  ] as const)('finds no envelope on %s as an error', (_, aircraft) => {
+    expect(findProfileProblems({ ...trike, ...aircraft })).toEqual([
+      { code: 'emptyList', severity: 'error', list: 'cgEnvelopes' },
+    ]);
+  });
+
+  it('finds no envelope as an error when the aircraft category is left out', () => {
+    const { aircraftCategory: _, ...uncategorized } = trike;
+    expect(findProfileProblems(uncategorized)).toEqual([
+      { code: 'emptyList', severity: 'error', list: 'cgEnvelopes' },
+    ]);
+  });
+
+  it('lists no envelope after no stations and no tanks', () => {
+    expect(
+      findProfileProblems({
+        ...trike,
+        aircraftCategory: 'airplane',
+        stations: [],
+        combinedLimits: [],
+        fuelTanks: [],
+      }),
+    ).toEqual([
+      { code: 'emptyList', severity: 'error', list: 'stations' },
+      { code: 'emptyList', severity: 'warning', list: 'fuelTanks' },
+      { code: 'emptyList', severity: 'error', list: 'cgEnvelopes' },
+    ]);
+  });
+
+  // Ours: a line that would bind, on a profile with no envelope to check it in.
+  it('finds a maximum landing weight line with no envelope as an error', () => {
+    expect(
+      findProfileProblems({
+        ...trike,
+        maxLandingWeightLine: [
+          { arm: 0, weight: 440 },
+          { arm: 1, weight: 450 },
+        ],
+      }),
+    ).toEqual([
+      { code: 'maxLandingWeightLineWithoutCgEnvelope', severity: 'error' },
+    ]);
+  });
+
+  // Ours: an empty-weight CG range is data that can still be checked.
+  it('still checks an empty-weight CG range', () => {
+    expect(
+      findProfileProblems({
+        ...trike,
+        emptyWeightCgRange: { forwardArm: 10, aftArm: 20 },
+      }).map(({ code }) => code),
+    ).toEqual(['emptyWeightCgOutsideRange']);
+  });
+
+  it('warns of a lighter-than-air class on another category, last', () => {
+    expect(
+      findProfileProblems({
+        ...trike,
+        lighterThanAirClass: 'balloon',
+        stations: [],
+        combinedLimits: [],
+      }),
+    ).toEqual([
+      { code: 'emptyList', severity: 'error', list: 'stations' },
+      {
+        code: 'lighterThanAirClassWithoutCategory',
+        severity: 'warning',
+        lighterThanAirClass: 'balloon',
+      },
+    ]);
+  });
+
+  it('warns of a lighter-than-air class with no category', () => {
+    const { aircraftCategory: _, ...uncategorized } = trike;
+    expect(
+      findProfileProblems({ ...uncategorized, lighterThanAirClass: 'balloon' }),
+    ).toEqual([
+      { code: 'emptyList', severity: 'error', list: 'cgEnvelopes' },
+      {
+        code: 'lighterThanAirClassWithoutCategory',
+        severity: 'warning',
+        lighterThanAirClass: 'balloon',
+      },
+    ]);
+  });
+});

@@ -11,3 +11,7 @@ export const aircraftCategorySchema = z.enum([
   'weightShiftControl',
 ]);
 export type AircraftCategory = z.infer<typeof aircraftCategorySchema>;
+
+/** The class of a lighter-than-air aircraft, as 14 CFR names the classes for airmen (14 CFR 61.5(b)(4)). */
+export const lighterThanAirClassSchema = z.enum(['airship', 'balloon']);
+export type LighterThanAirClass = z.infer<typeof lighterThanAirClassSchema>;

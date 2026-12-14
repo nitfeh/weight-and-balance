@@ -7,6 +7,7 @@ import {
   findMaxLandingWeightOnLine,
   findPartsMissingLateralArm,
   hasLateralData,
+  isCgRangeOptional,
   resolveWeightLimits,
 } from '@/weight-and-balance.js';
 
@@ -401,5 +402,32 @@ describe('findMaxLandingWeightOnLine', () => {
     expect(findMaxLandingWeightOnLine([...line].reverse(), 142)).toBe(
       findMaxLandingWeightOnLine(line, 142),
     );
+  });
+});
+
+describe('isCgRangeOptional', () => {
+  // FAA-H-8083-1B p. 1-6: no CG range on a weight-shift-control aircraft, a
+  // powered parachute or a balloon; 14 CFR 61.5(b)(4): a balloon is a
+  // lighter-than-air class.
+  it.each([
+    [{ aircraftCategory: 'weightShiftControl' }, true],
+    [{ aircraftCategory: 'poweredParachute' }, true],
+    [
+      { aircraftCategory: 'lighterThanAir', lighterThanAirClass: 'balloon' },
+      true,
+    ],
+    [
+      { aircraftCategory: 'lighterThanAir', lighterThanAirClass: 'airship' },
+      false,
+    ],
+    [{ aircraftCategory: 'lighterThanAir' }, false],
+    [{ aircraftCategory: 'airplane' }, false],
+    [{ aircraftCategory: 'rotorcraft' }, false],
+    [{ aircraftCategory: 'glider' }, false],
+    [{ aircraftCategory: 'poweredLift' }, false],
+    [{ aircraftCategory: 'airplane', lighterThanAirClass: 'balloon' }, false],
+    [{}, false],
+  ] as const)('is %o: %s', (aircraft, expected) => {
+    expect(isCgRangeOptional(aircraft)).toBe(expected);
   });
 });

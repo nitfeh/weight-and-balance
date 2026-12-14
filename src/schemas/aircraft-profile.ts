@@ -1,6 +1,9 @@
 import { z } from 'zod';
 
-import { aircraftCategorySchema } from '@/schemas/aircraft-category.js';
+import {
+  aircraftCategorySchema,
+  lighterThanAirClassSchema,
+} from '@/schemas/aircraft-category.js';
 import { burnSequenceSchema } from '@/schemas/burn-sequence.js';
 import { cgEnvelopeSchema } from '@/schemas/cg-envelope.js';
 import { combinedLimitSchema } from '@/schemas/combined-limit.js';
@@ -22,9 +25,10 @@ import { weightSchema } from '@/schemas/weight.js';
 export const oilInEmptyWeightSchema = z.enum(['full', 'undrainable']);
 export type OilInEmptyWeight = z.infer<typeof oilInEmptyWeightSchema>;
 
-/** An aircraft's fixed data. Weight is what ICAO calls mass. Arms are positive aft of the datum. `basicEmptyLateralArm` is the basic empty weight's lateral arm, positive right of butt line zero; with it the profile has lateral data, and every station, fuel tank and optional equipment item needs a `lateralArm`. `lateralEnvelopes` are the lateral CG limits, each named by the category of a CG envelope. `gearRetractionMomentChange` is the full moment the landing gear adds when it retracts, positive aft. `maxExternalLoadGrossWeight` is the maximum weight with a load on a cargo hook; with it, the other maximums apply to the weight less the hook loads. `maxLandingWeightLine` is a maximum landing weight that depends on the CG, which applies with `maxLandingWeight`. `minWeight` is the minimum weight, the lowest weight the aircraft may fly at, checked against zero fuel weight less the hook loads. `areaUnit` is the unit of floor areas, and of the area in floor loads. */
+/** An aircraft's fixed data. Weight is what ICAO calls mass. Arms are positive aft of the datum. `lighterThanAirClass` is a lighter-than-air aircraft's class. An empty `cgEnvelopes` means the profile gives no CG range, which only a weight-shift-control aircraft, a powered parachute or a balloon may have; on any other aircraft it is a profile problem, and the functions that judge a loading throw. `basicEmptyLateralArm` is the basic empty weight's lateral arm, positive right of butt line zero; with it the profile has lateral data, and every station, fuel tank and optional equipment item needs a `lateralArm`. `lateralEnvelopes` are the lateral CG limits, each named by the category of a CG envelope. `gearRetractionMomentChange` is the full moment the landing gear adds when it retracts, positive aft. `maxExternalLoadGrossWeight` is the maximum weight with a load on a cargo hook; with it, the other maximums apply to the weight less the hook loads. `maxLandingWeightLine` is a maximum landing weight that depends on the CG, which applies with `maxLandingWeight`. `minWeight` is the minimum weight, the lowest weight the aircraft may fly at, checked against zero fuel weight less the hook loads. `areaUnit` is the unit of floor areas, and of the area in floor loads. */
 export const aircraftProfileSchema = z.strictObject({
   aircraftCategory: aircraftCategorySchema.optional(),
+  lighterThanAirClass: lighterThanAirClassSchema.optional(),
   weightUnit: weightUnitSchema,
   lengthUnit: lengthUnitSchema,
   areaUnit: areaUnitSchema.optional(),
@@ -43,7 +47,7 @@ export const aircraftProfileSchema = z.strictObject({
   stations: z.array(stationSchema),
   fuelTanks: z.array(fuelTankSchema),
   burnSequence: burnSequenceSchema.optional(),
-  cgEnvelopes: z.array(cgEnvelopeSchema).min(1),
+  cgEnvelopes: z.array(cgEnvelopeSchema),
   lateralEnvelopes: z.array(anyLateralEnvelopeSchema).optional(),
   meanAerodynamicChord: meanAerodynamicChordSchema.optional(),
   gearRetractionMomentChange: z.number().optional(),

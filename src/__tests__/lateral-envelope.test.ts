@@ -350,4 +350,28 @@ describe('checkLateralEnvelopes', () => {
     const { lateralEnvelopes: _, ...withoutLateral } = profile;
     expect(checkLateralEnvelopes(withoutLateral, 2100, 95, 0)).toEqual([]);
   });
+
+  it('checks the lateral envelopes of an aircraft that may have no CG range', () => {
+    const trike: AircraftProfile = {
+      ...profile,
+      aircraftCategory: 'weightShiftControl',
+      cgEnvelopes: [],
+    };
+    expect(checkLateralEnvelopes(trike, 2100, 104.5, -2.5)).toEqual(
+      checkLateralEnvelopes(profile, 2100, 104.5, -2.5),
+    );
+  });
+
+  it('throws with no CG envelope on an aircraft that must have a CG range', () => {
+    const airplane: AircraftProfile = {
+      ...profile,
+      aircraftCategory: 'airplane',
+      cgEnvelopes: [],
+    };
+    expect(() => checkLateralEnvelopes(airplane, 2100, 104.5, -2.5)).toThrow(
+      new RangeError(
+        'The profile has no CG envelope, and its aircraft is not one that may have no CG range',
+      ),
+    );
+  });
 });

@@ -34,12 +34,13 @@ export type FuelBurnBeforeLanding =
 /**
  * Returns the least fuel burned after takeoff after which every point to the planned landing meets the landing weight limits as checkLoadingPhases checks them at landing: the maximum landing weight, on the weight on the landing gear, and on a profile with a maximum landing weight line, the line for each of the category's envelopes. Fuel burns as findLoadingPhases burns it, along the CG path.
  * Destination alternates are ignored: neither their landings nor a problem with them count. The destination's aerodrome maximum landing weight is left out too. CG limits in flight are checkCgPath's.
- * Throws a RangeError when the profile has no envelope in the category, and for any problem findCgPath throws for on the loading without its destination alternates.
+ * On a profile with no CG envelope, the category is left out, and the only limit is the maximum landing weight.
+ * Throws a RangeError when the profile has no envelope in the category, when no category is given on a profile with CG envelopes, on a profile with no CG envelope whose aircraft isCgRangeOptional says must have one, and for any problem findCgPath throws for on the loading without its destination alternates.
  */
 export function findFuelBurnBeforeLanding(
   profile: AircraftProfile,
   loading: Loading,
-  { category }: FuelBurnBeforeLandingOptions,
+  { category }: FuelBurnBeforeLandingOptions = {},
 ): FuelBurnBeforeLanding {
   assertCategory(profile, category);
   const { alternates: _alternates, ...flight } = loading;
@@ -182,7 +183,7 @@ function findLeastPassing(
 /** The fuel used strictly between two neighbouring path points at which the weight on the landing gear meets the maximum landing weight, or the weight meets a point of the maximum landing weight line or the line's weight at an end of a CG range the category's curtailments leave, or an end of such a range reaches a point of the line. Between them, each landing weight limit is met or broken throughout. Weight and moment are straight lines in fuel used between the points, so each is a root of a straight line or a quadratic. */
 function findCrossings(
   profile: AircraftProfile,
-  category: string,
+  category: string | undefined,
   start: CgPathPoint,
   end: CgPathPoint,
 ): number[] {

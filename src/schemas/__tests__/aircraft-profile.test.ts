@@ -186,6 +186,29 @@ describe('aircraftProfileSchema', () => {
     expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
   });
 
+  // FAA-H-8083-1B p. 1-6: a weight-shift-control aircraft has no CG range.
+  it('accepts no envelope, which is a profile problem on most aircraft', () => {
+    const profile: AircraftProfile = {
+      ...c172s,
+      aircraftCategory: 'weightShiftControl',
+      cgEnvelopes: [],
+    };
+    expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+  });
+
+  // 14 CFR 61.5(b)(4): the lighter-than-air classes.
+  it.each(['airship', 'balloon'] as const)(
+    'accepts the lighter-than-air class %s',
+    (lighterThanAirClass) => {
+      const profile: AircraftProfile = {
+        ...c172s,
+        aircraftCategory: 'lighterThanAir',
+        lighterThanAirClass,
+      };
+      expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+    },
+  );
+
   it('accepts repeated ids and empty lists, which are profile problems', () => {
     const profile = { ...c172s, stations: [seat, { ...seat, arm: 73 }] };
     expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
@@ -250,7 +273,7 @@ describe('aircraftProfileSchema', () => {
       'an invalid fuel tank',
       { fuelTanks: [{ id: 'left', arm: 61, capacity: 12, unusableFuel: 12 }] },
     ],
-    ['no envelope', { cgEnvelopes: [] }],
+    ['an unknown lighter-than-air class', { lighterThanAirClass: 'blimp' }],
     [
       'an invalid envelope',
       {

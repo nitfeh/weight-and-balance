@@ -34,6 +34,10 @@ describe('maximumPayloadOptionsSchema', () => {
         ],
       },
     ],
+    [
+      'no category, for a profile with no CG envelope',
+      { installedEquipmentIds: [], fuelPlan: options.fuelPlan },
+    ],
   ])('accepts %s', (_, value) => {
     expect(maximumPayloadOptionsSchema.parse(value)).toEqual(value);
   });
@@ -78,6 +82,10 @@ describe('remainingPayloadOptionsSchema', () => {
     expect(remainingPayloadOptionsSchema.parse({ category: 'normal' })).toEqual(
       { category: 'normal' },
     );
+  });
+
+  it('accepts no category, for a profile with no CG envelope', () => {
+    expect(remainingPayloadOptionsSchema.parse({})).toEqual({});
   });
 
   it.each([

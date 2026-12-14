@@ -1,4 +1,4 @@
-import { assertAmount } from '@/assertions.js';
+import { assertAmount, assertCgEnvelopes } from '@/assertions.js';
 import { findLimitLineValue } from '@/limit-line.js';
 import { findMomentIndex } from '@/moment-index.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
@@ -136,12 +136,13 @@ export function checkCgEnvelope(
   return check;
 }
 
-/** Returns the check of a weight and CG arm against each of the profile's envelopes, in profile order. */
+/** Returns the check of a weight and CG arm against each of the profile's envelopes, in profile order. Throws a RangeError on a profile with no CG envelope whose aircraft isCgRangeOptional says must have one. */
 export function checkCgEnvelopes(
   profile: AircraftProfile,
   weight: number,
   arm: number,
 ): EnvelopeCheck[] {
+  assertCgEnvelopes(profile);
   return profile.cgEnvelopes.map((envelope) =>
     checkCgEnvelope(envelope, weight, arm),
   );

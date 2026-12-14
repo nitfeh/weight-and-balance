@@ -1,3 +1,4 @@
+import { isCgRangeOptional } from '@/aircraft-profile.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type { VolumeUnit, WeightUnit } from '@/schemas/units.js';
 
@@ -30,11 +31,35 @@ export function assertLateralArm(lateralArm: number | undefined): number {
   return lateralArm;
 }
 
-/** Throws a RangeError when the profile has no envelope in the category. */
-export function assertCategory(
-  profile: Pick<AircraftProfile, 'cgEnvelopes'>,
-  category: string,
+/** Throws a RangeError when the profile has no CG envelope and its aircraft is not one that may have no CG range. */
+export function assertCgEnvelopes(
+  profile: Pick<
+    AircraftProfile,
+    'cgEnvelopes' | 'aircraftCategory' | 'lighterThanAirClass'
+  >,
 ): void {
+  if (profile.cgEnvelopes.length === 0 && !isCgRangeOptional(profile)) {
+    throw new RangeError(
+      'The profile has no CG envelope, and its aircraft is not one that may have no CG range',
+    );
+  }
+}
+
+/** Throws a RangeError when the profile has no envelope in the category, or with no category, when the profile has an envelope or assertCgEnvelopes throws. */
+export function assertCategory(
+  profile: Pick<
+    AircraftProfile,
+    'cgEnvelopes' | 'aircraftCategory' | 'lighterThanAirClass'
+  >,
+  category: string | undefined,
+): void {
+  if (category === undefined) {
+    if (profile.cgEnvelopes.length > 0) {
+      throw new RangeError('The profile has CG envelopes; give a category');
+    }
+    assertCgEnvelopes(profile);
+    return;
+  }
   if (!profile.cgEnvelopes.some((envelope) => envelope.category === category)) {
     throw new RangeError(`No envelope in category "${category}"`);
   }

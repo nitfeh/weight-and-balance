@@ -1316,3 +1316,98 @@ describe('findCautions with minimum weights', () => {
     ).toEqual([]);
   });
 });
+
+describe('findCautions with no CG range', () => {
+  // UK HADS data sheet HM16 (Tanarg 912 / iXess 15), issue 7: 250 kg
+  // typical empty weight ((5)(f)), 450 kg maximum ((7)(A)), seats of 55-120
+  // kg front and up to 120 kg rear, 240 kg in all ((7)(B)), the cockpit
+  // weight including seats and baggage (Annex D(c)), front bags of 5 kg each
+  // side and a 14 kg luggage box (Annex D(f)), and 65 litres of fuel as 47 kg
+  // ((5)(h)). Its empty weight holds no unusable fuel, so none is in it here.
+  // The arms are ours: a weight-shift-control aircraft has no CG range
+  // (FAA-H-8083-1B p. 1-6).
+  const trike: AircraftProfile = {
+    aircraftCategory: 'weightShiftControl',
+    weightUnit: 'kg',
+    lengthUnit: 'mm',
+    basicEmptyWeight: 250,
+    basicEmptyArm: 0,
+    maxRampWeight: 450,
+    maxTakeoffWeight: 450,
+    maxLandingWeight: 450,
+    stations: [
+      { type: 'seat', id: 'front', arm: 0, maxWeight: 120, minWeight: 55 },
+      { type: 'seat', id: 'rear', arm: 0, maxWeight: 120 },
+      { type: 'cargo', id: 'frontBagLeft', arm: 0, maxWeight: 5 },
+      { type: 'cargo', id: 'frontBagRight', arm: 0, maxWeight: 5 },
+      { type: 'cargo', id: 'luggageBox', arm: 0, maxWeight: 14 },
+    ],
+    combinedLimits: [
+      {
+        id: 'cockpit',
+        stationIds: [
+          'front',
+          'rear',
+          'frontBagLeft',
+          'frontBagRight',
+          'luggageBox',
+        ],
+        maxWeight: 240,
+      },
+    ],
+    fuelTanks: [{ id: 'main', arm: 0, capacity: 47, unusableFuel: 0 }],
+    cgEnvelopes: [],
+  };
+
+  const person = (stationId: string, weight: number) =>
+    ({ stationId, kind: 'person', weight }) as const;
+  const loadingOf = (loads: Loading['loads'], fuel: number): Loading => ({
+    installedEquipmentIds: [],
+    loads,
+    fuelLoads: [{ tankId: 'main', weight: fuel, basis: 'usable' }],
+    startAndTaxiFuel: 0,
+    fuelBurned: 0,
+  });
+  // HADS (5)(g): 172 kg of crew and 22 litres, 16 kg, of fuel.
+  const crewAndHourOfFuel = loadingOf(
+    [person('front', 86), person('rear', 86)],
+    16,
+  );
+  // Ours: the same data on an airplane, which has a CG range.
+  const airplane: AircraftProfile = { ...trike, aircraftCategory: 'airplane' };
+  const noRange = new RangeError(
+    'The profile has no CG envelope, and its aircraft is not one that may have no CG range',
+  );
+
+  // HADS (5)(i): at 262 kg empty, loading (g) is exactly 450 kg.
+  it('finds the maximum weight with no margin', () => {
+    const heavy = { ...trike, basicEmptyWeight: 262 };
+    expect(
+      findCautions(
+        heavy,
+        findLoadingPhases(heavy, crewAndHourOfFuel),
+        crewAndHourOfFuel.loads,
+        { phaseWeight: 5 },
+      ),
+    ).toEqual(
+      (['ramp', 'takeoff', 'landing'] as const).map((phase) => ({
+        code: 'nearMaxWeight',
+        phase,
+        limit: 450,
+        actual: 450,
+        margin: 0,
+      })),
+    );
+  });
+
+  it('throws on an aircraft that has a CG range', () => {
+    expect(() =>
+      findCautions(
+        airplane,
+        findLoadingPhases(airplane, crewAndHourOfFuel),
+        crewAndHourOfFuel.loads,
+        { phaseWeight: 5 },
+      ),
+    ).toThrow(noRange);
+  });
+});

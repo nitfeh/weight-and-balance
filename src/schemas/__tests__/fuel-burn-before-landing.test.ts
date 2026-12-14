@@ -9,8 +9,11 @@ describe('fuelBurnBeforeLandingOptionsSchema', () => {
     ).toEqual({ category: 'normal' });
   });
 
+  it('accepts no category, for a profile with no CG envelope', () => {
+    expect(fuelBurnBeforeLandingOptionsSchema.parse({})).toEqual({});
+  });
+
   it.each([
-    ['no category', {}],
     ['an empty category', { category: '' }],
     ['a misspelled key', { categry: 'normal' }],
   ])('rejects %s', (_, value) => {

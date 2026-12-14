@@ -1,3 +1,4 @@
+import { assertCgEnvelopes } from '@/assertions.js';
 import { findEnvelopeMaxWeight } from '@/cg-envelope.js';
 import {
   findExhaustedPath,
@@ -42,13 +43,15 @@ export function findCgPath(
  * With `toFuelExhausted`, the path goes on past the last landing until no usable fuel is left, as holding or the reserve fuel can take it: fuel burns by the burn sequence, each step burning at most what its tanks hold, then from every tank together, or with no burn sequence from every tank in proportion to its usable fuel.
  * Past the destination's landing, where a tank's fuel, with its ballast fuel, is below its moment table's lowest row, the table gives no moment, so the path there is checked only where the tank reaches that row and where it is empty; a point checked on its own and outside is a stretch from its fuel used to the same.
  * Before takeoff, a weight above an envelope's maximum weight is checked against the CG limits at that maximum weight, as the ramp is, and all the way when the loading has an external load on a profile with a maximum external-load gross weight and the envelope's maximum weight is at or above both maximum takeoff and maximum landing weight; when maximum landing weight is lower, the path may show an envelope outside at landing that the landing check holds at its top. A point on a limit is within.
- * Throws a RangeError for any problem findLoadingPhases throws for, when a burn sequence step ends with a tank below its moment table, and when a tank's fuel passes below its moment table before the destination's landing.
+ * On a profile with no CG envelope, returns an empty list: the profile gives no CG range.
+ * Throws a RangeError for any problem findLoadingPhases throws for, when a burn sequence step ends with a tank below its moment table, when a tank's fuel passes below its moment table before the destination's landing, and on a profile with no CG envelope whose aircraft isCgRangeOptional says must have one.
  */
 export function checkCgPath(
   profile: AircraftProfile,
   loading: Loading,
   { toFuelExhausted = false }: CgPathOptions = {},
 ): CgPathCheck[] {
+  assertCgEnvelopes(profile);
   const runs = toFuelExhausted
     ? findExhaustedPath(profile, loading)
     : findLandingPath(profile, loading);

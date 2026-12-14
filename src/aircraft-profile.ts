@@ -154,3 +154,18 @@ function toWeightAndBalance(
     ? { ...result, lateralMoment, lateralArm: lateralMoment / weight }
     : result;
 }
+
+/** Whether the profile's aircraft may have no CG range, so no CG envelope: a weight-shift-control aircraft, a powered parachute or a balloon (FAA-H-8083-1B p. 1‑6). */
+export function isCgRangeOptional(
+  profile: Pick<AircraftProfile, 'aircraftCategory' | 'lighterThanAirClass'>,
+): boolean {
+  switch (profile.aircraftCategory) {
+    case 'weightShiftControl':
+    case 'poweredParachute':
+      return true;
+    case 'lighterThanAir':
+      return profile.lighterThanAirClass === 'balloon';
+    default:
+      return false;
+  }
+}

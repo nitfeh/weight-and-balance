@@ -230,6 +230,27 @@ describe('findProfileFileProblems', () => {
     ]);
   });
 
+  // Ours: A-675 marked a weight-shift-control aircraft with no CG range. The
+  // empty list states something its source must back.
+  it('finds no CG envelopes uncited', () => {
+    const file: ProfileFile = {
+      ...a675File,
+      sources: [
+        {
+          ...tcds,
+          covers: tcds.covers.filter((part) => part !== 'cgEnvelopes'),
+        },
+        ...a675File.sources.slice(1),
+      ],
+      profile: {
+        ...a675,
+        aircraftCategory: 'weightShiftControl',
+        cgEnvelopes: [],
+      },
+    };
+    expect(findProfileFileProblems(file)).toEqual([uncited('cgEnvelopes')]);
+  });
+
   it('counts a part cited by any citation', () => {
     const file: ProfileFile = {
       ...a675File,

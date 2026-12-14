@@ -2063,3 +2063,161 @@ describe('findViolations with minimum weights', () => {
     ]);
   });
 });
+
+describe('findViolations with no CG range', () => {
+  // UK HADS data sheet HM16 (Tanarg 912 / iXess 15), issue 7: 250 kg
+  // typical empty weight ((5)(f)), 450 kg maximum ((7)(A)), seats of 55-120
+  // kg front and up to 120 kg rear, 240 kg in all ((7)(B)), the cockpit
+  // weight including seats and baggage (Annex D(c)), front bags of 5 kg each
+  // side and a 14 kg luggage box (Annex D(f)), and 65 litres of fuel as 47 kg
+  // ((5)(h)). Its empty weight holds no unusable fuel, so none is in it here.
+  // The arms are ours: a weight-shift-control aircraft has no CG range
+  // (FAA-H-8083-1B p. 1-6).
+  const trike: AircraftProfile = {
+    aircraftCategory: 'weightShiftControl',
+    weightUnit: 'kg',
+    lengthUnit: 'mm',
+    basicEmptyWeight: 250,
+    basicEmptyArm: 0,
+    maxRampWeight: 450,
+    maxTakeoffWeight: 450,
+    maxLandingWeight: 450,
+    stations: [
+      { type: 'seat', id: 'front', arm: 0, maxWeight: 120, minWeight: 55 },
+      { type: 'seat', id: 'rear', arm: 0, maxWeight: 120 },
+      { type: 'cargo', id: 'frontBagLeft', arm: 0, maxWeight: 5 },
+      { type: 'cargo', id: 'frontBagRight', arm: 0, maxWeight: 5 },
+      { type: 'cargo', id: 'luggageBox', arm: 0, maxWeight: 14 },
+    ],
+    combinedLimits: [
+      {
+        id: 'cockpit',
+        stationIds: [
+          'front',
+          'rear',
+          'frontBagLeft',
+          'frontBagRight',
+          'luggageBox',
+        ],
+        maxWeight: 240,
+      },
+    ],
+    fuelTanks: [{ id: 'main', arm: 0, capacity: 47, unusableFuel: 0 }],
+    cgEnvelopes: [],
+  };
+
+  const person = (stationId: string, weight: number) =>
+    ({ stationId, kind: 'person', weight }) as const;
+  const object = (stationId: string, weight: number) =>
+    ({ stationId, kind: 'object', weight }) as const;
+  const loadingOf = (loads: Loading['loads'], fuel: number): Loading => ({
+    installedEquipmentIds: [],
+    loads,
+    fuelLoads: [{ tankId: 'main', weight: fuel, basis: 'usable' }],
+    startAndTaxiFuel: 0,
+    fuelBurned: 0,
+  });
+  // HADS (5)(g): 172 kg of crew and 22 litres, 16 kg, of fuel.
+  const crewAndHourOfFuel = loadingOf(
+    [person('front', 86), person('rear', 86)],
+    16,
+  );
+  // Ours: the same data on an airplane, which has a CG range.
+  const airplane: AircraftProfile = { ...trike, aircraftCategory: 'airplane' };
+  const noRange = new RangeError(
+    'The profile has no CG envelope, and its aircraft is not one that may have no CG range',
+  );
+  const violationsOf = (profile: AircraftProfile, loading: Loading) =>
+    findViolations(profile, findLoadingPhases(profile, loading), loading.loads);
+
+  it('passes the HADS loadings (g) and (h)', () => {
+    expect(violationsOf(trike, crewAndHourOfFuel)).toEqual([]);
+    // HADS (5)(h): an 86 kg pilot and 65 litres, 47 kg, of fuel.
+    expect(violationsOf(trike, loadingOf([person('front', 86)], 47))).toEqual(
+      [],
+    );
+  });
+
+  // HADS (5)(i): at 262 kg empty, loading (g) is exactly 450 kg.
+  it('passes a loading at the maximum weight and breaks one a kilogram over', () => {
+    const heavy = { ...trike, basicEmptyWeight: 262 };
+    expect(violationsOf(heavy, crewAndHourOfFuel)).toEqual([]);
+    expect(
+      violationsOf(
+        heavy,
+        loadingOf([person('front', 86), person('rear', 86)], 17),
+      ),
+    ).toEqual(
+      (['ramp', 'takeoff', 'landing'] as const).map((phase) => ({
+        code: 'overMaxWeight',
+        severity: 'error',
+        phase,
+        limit: 450,
+        actual: 451,
+        excess: 1,
+      })),
+    );
+  });
+
+  // Ours: the loading. The cockpit's 240 kg is never broken alone, since
+  // 250 kg empty and more than 240 kg in it is over 450 kg.
+  it('breaks the cockpit limit only with the maximum weight', () => {
+    expect(
+      violationsOf(
+        trike,
+        loadingOf(
+          [
+            person('front', 100),
+            person('rear', 120),
+            object('luggageBox', 14),
+            object('frontBagLeft', 5),
+            object('frontBagRight', 5),
+          ],
+          0,
+        ),
+      ),
+    ).toEqual([
+      ...(['ramp', 'takeoff', 'landing'] as const).map((phase) => ({
+        code: 'overMaxWeight',
+        severity: 'error',
+        phase,
+        limit: 450,
+        actual: 494,
+        excess: 44,
+      })),
+      {
+        code: 'overCombinedMaxWeight',
+        severity: 'error',
+        combinedLimitId: 'cockpit',
+        limit: 240,
+        actual: 244,
+        excess: 4,
+      },
+    ]);
+  });
+
+  // HADS (7)(B): 55 kg minimum in the front seat, which a pilot flying
+  // solo from the rear seat leaves empty.
+  it.each([
+    ['a light pilot', [person('front', 50)], 50, 5],
+    ['a pilot in the rear seat', [person('rear', 86)], 0, 55],
+  ] as const)(
+    'breaks the front seat minimum with %s',
+    (_, loads, actual, excess) => {
+      expect(violationsOf(trike, loadingOf([...loads], 20))).toEqual([
+        {
+          code: 'belowStationMinWeight',
+          severity: 'error',
+          stationId: 'front',
+          limit: 55,
+          actual,
+          excess,
+        },
+      ]);
+    },
+  );
+
+  it('throws on an aircraft that has a CG range', () => {
+    expect(() => violationsOf(airplane, crewAndHourOfFuel)).toThrow(noRange);
+  });
+});

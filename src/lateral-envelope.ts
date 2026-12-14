@@ -1,3 +1,4 @@
+import { assertCgEnvelopes } from '@/assertions.js';
 import { findLimitLineValue } from '@/limit-line.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type {
@@ -137,13 +138,14 @@ export function checkLateralEnvelope(
   return check;
 }
 
-/** Returns the check of a weight, longitudinal CG arm and lateral CG arm against each of the profile's lateral envelopes, in profile order. */
+/** Returns the check of a weight, longitudinal CG arm and lateral CG arm against each of the profile's lateral envelopes, in profile order. Throws a RangeError on a profile with no CG envelope whose aircraft isCgRangeOptional says must have one. */
 export function checkLateralEnvelopes(
   profile: AircraftProfile,
   weight: number,
   arm: number,
   lateralArm: number,
 ): LateralEnvelopeCheck[] {
+  assertCgEnvelopes(profile);
   return (profile.lateralEnvelopes ?? []).map((envelope) =>
     checkLateralEnvelope(envelope, weight, arm, lateralArm),
   );
