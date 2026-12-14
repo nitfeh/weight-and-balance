@@ -1,5 +1,9 @@
 import { assertLateralArm } from '@/assertions.js';
-import { findCgLimits, findEnvelopeMaxWeight } from '@/cg-envelope.js';
+import {
+  findCgLimits,
+  findEnvelopeMaxWeight,
+  findUncurtailedCgLimits,
+} from '@/cg-envelope.js';
 import {
   findWeightOnLandingGear,
   isCheckedAtEnvelopeTop,
@@ -41,13 +45,14 @@ export interface ExternalLoadGrossWeightViolation {
   excess: number;
 }
 
-/** A phase outside an envelope. Above the envelope's top, `limit` and `actual` are weights; forward or aft of a limit, they are CG arms. `excess` is how far past the limit, always positive. `isGearUp` marks a takeoff or landing CG out of limits with the landing gear retracted. */
+/** A phase outside an envelope. Above the envelope's top, `limit` and `actual` are weights; forward or aft of a limit, they are CG arms. `excess` is how far past the limit, always positive. On a curtailed envelope, `limit` is the curtailed limit and `uncurtailedLimit` the manufacturer's. `isGearUp` marks a takeoff or landing CG out of limits with the landing gear retracted. */
 export interface EnvelopeViolation {
   code: 'aboveEnvelope' | 'forwardOfLimit' | 'aftOfLimit';
   severity: ViolationSeverity;
   phase: LoadingPhaseName;
   category: string;
   limit: number;
+  uncurtailedLimit?: number;
   actual: number;
   excess: number;
   isGearUp?: true;
@@ -325,6 +330,10 @@ function findCgLimitViolation(
   }
 
   const { category } = envelope;
+  const uncurtailed =
+    envelope.curtailment === undefined
+      ? undefined
+      : findUncurtailedCgLimits(envelope, weight);
   if (arm < limits.forwardArm) {
     return {
       code: 'forwardOfLimit',
@@ -332,6 +341,7 @@ function findCgLimitViolation(
       phase,
       category,
       limit: limits.forwardArm,
+      ...(uncurtailed && { uncurtailedLimit: uncurtailed.forwardArm }),
       actual: arm,
       excess: limits.forwardArm - arm,
     };
@@ -343,6 +353,7 @@ function findCgLimitViolation(
       phase,
       category,
       limit: limits.aftArm,
+      ...(uncurtailed && { uncurtailedLimit: uncurtailed.aftArm }),
       actual: arm,
       excess: arm - limits.aftArm,
     };

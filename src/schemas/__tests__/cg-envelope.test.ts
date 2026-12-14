@@ -95,8 +95,8 @@ describe('cgEnvelopeSchema', () => {
   );
 });
 
-// FF §2.5.3.4 (p. 32): 88.2 (moment/1,000) at 2,300 lb. The aft point is ours.
-const ffMoments: CgMomentLimits = {
+// Ours: 88.2 (moment/1,000) and 108.1 at 2,300 lb.
+const reducedMoments: CgMomentLimits = {
   category: 'normal',
   reductionFactor: 1000,
   forwardLimits: [{ weight: 2300, moment: 88.2 }],
@@ -105,11 +105,11 @@ const ffMoments: CgMomentLimits = {
 
 describe('cgMomentLimitsSchema', () => {
   it('accepts moment limits', () => {
-    expect(cgMomentLimitsSchema.parse(ffMoments)).toEqual(ffMoments);
+    expect(cgMomentLimitsSchema.parse(reducedMoments)).toEqual(reducedMoments);
   });
 
   it('accepts full moments with no reduction factor, and a negative moment', () => {
-    const { reductionFactor: _factor, ...full } = ffMoments;
+    const { reductionFactor: _factor, ...full } = reducedMoments;
     const limits = {
       ...full,
       forwardLimits: [{ weight: 2300, moment: -4600 }],
@@ -133,7 +133,7 @@ describe('cgMomentLimitsSchema', () => {
     ['a reduction factor of 10', { reductionFactor: 10 }],
     ['an interpolation', { interpolation: 'moment' }],
   ])('rejects %s', (_, change) => {
-    const limits = { ...ffMoments, ...change };
+    const limits = { ...reducedMoments, ...change };
     expect(cgMomentLimitsSchema.safeParse(limits).success).toBe(false);
   });
 });

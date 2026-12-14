@@ -1,5 +1,9 @@
 import { assertLateralArm } from '@/assertions.js';
-import { findCgLimits, findEnvelopeMaxWeight } from '@/cg-envelope.js';
+import {
+  findCgLimits,
+  findEnvelopeMaxWeight,
+  findUncurtailedCgLimits,
+} from '@/cg-envelope.js';
 import {
   findWeightOnLandingGear,
   isCheckedAtEnvelopeTop,
@@ -37,12 +41,13 @@ export interface ExternalLoadGrossWeightCaution {
   margin: number;
 }
 
-/** A phase within an envelope but near one of its limits. Near the envelope's top, `limit` and `actual` are weights; near a forward or aft limit, they are CG arms. `margin` is how far inside the limit, never negative. `isGearUp` marks a takeoff or landing CG near a limit with the landing gear retracted. */
+/** A phase within an envelope but near one of its limits. Near the envelope's top, `limit` and `actual` are weights; near a forward or aft limit, they are CG arms. `margin` is how far inside the limit, never negative. On a curtailed envelope, `limit` is the curtailed limit and `uncurtailedLimit` the manufacturer's. `isGearUp` marks a takeoff or landing CG near a limit with the landing gear retracted. */
 export interface EnvelopeCaution {
   code: 'nearEnvelopeTop' | 'nearForwardLimit' | 'nearAftLimit';
   phase: LoadingPhaseName;
   category: string;
   limit: number;
+  uncurtailedLimit?: number;
   actual: number;
   margin: number;
   isGearUp?: true;
@@ -293,6 +298,10 @@ function findCgLimitCautions(
   }
 
   const { category } = envelope;
+  const uncurtailed =
+    envelope.curtailment === undefined
+      ? undefined
+      : findUncurtailedCgLimits(envelope, weight);
   const cautions: EnvelopeCaution[] = [];
   const forwardMargin = arm - limits.forwardArm;
   if (isNear(forwardMargin, threshold)) {
@@ -301,6 +310,7 @@ function findCgLimitCautions(
       phase,
       category,
       limit: limits.forwardArm,
+      ...(uncurtailed && { uncurtailedLimit: uncurtailed.forwardArm }),
       actual: arm,
       margin: forwardMargin,
     });
@@ -312,6 +322,7 @@ function findCgLimitCautions(
       phase,
       category,
       limit: limits.aftArm,
+      ...(uncurtailed && { uncurtailedLimit: uncurtailed.aftArm }),
       actual: arm,
       margin: aftMargin,
     });

@@ -348,6 +348,54 @@ describe('convertProfile', () => {
     );
   });
 
+  // 7,980 lb-in, AC 120-27F's zone 1 at 133 lb, on our envelope of 200 to
+  // 220 in.
+  it('converts a curtailment by both factors, so the limits convert with it', () => {
+    const curtailed: AircraftProfile = {
+      ...everyPart,
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 6000, arm: 200 },
+            { weight: 12500, arm: 200 },
+          ],
+          aftLimits: [
+            { weight: 6000, arm: 220 },
+            { weight: 12500, arm: 220 },
+          ],
+          curtailment: { forwardMoment: 7980, aftMoment: 3990 },
+        },
+      ],
+    };
+    const converted = convertProfile(curtailed, kgMm);
+    const [envelope] = converted.cgEnvelopes;
+    const [original] = curtailed.cgEnvelopes;
+    if (envelope === undefined || original === undefined) {
+      throw new RangeError('No envelope');
+    }
+
+    expect(envelope.curtailment).toEqual({
+      forwardMoment: convertMoment(7980, lbIn, kgMm),
+      aftMoment: convertMoment(3990, lbIn, kgMm),
+    });
+    expect(envelope.curtailment?.forwardMoment).toBeCloseTo(
+      7980 * lb * 25.4,
+      9,
+    );
+    // 0.798 in at 10,000 lb is 20.2692 mm at 4,535.9237 kg.
+    expect(findCgLimits(envelope, 10000 * lb)?.forwardArm).toBeCloseTo(
+      (200 + 0.798) * 25.4,
+      9,
+    );
+    expect(findCgLimits(envelope, 10000 * lb)?.aftArm).toBeCloseTo(
+      (220 - 0.399) * 25.4,
+      9,
+    );
+    expect(aircraftProfileSchema.parse(converted)).toEqual(converted);
+    expect(convertProfile(curtailed, lbIn)).toEqual(curtailed);
+  });
+
   it('gives a profile that parses', () => {
     const converted = convertProfile(everyPart, kgMm);
 

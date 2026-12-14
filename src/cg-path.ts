@@ -12,7 +12,7 @@ import {
 } from '@/fuel.js';
 import { type LoadingPhase, findLoadingAtFuelUsed } from '@/loading-phases.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
-import type { CgEnvelope } from '@/schemas/cg-envelope.js';
+import type { CgCurtailment, CgEnvelope } from '@/schemas/cg-envelope.js';
 import type { Loading } from '@/schemas/loading.js';
 
 /** A point of the CG path: the loading after an amount of fuel used. */
@@ -220,12 +220,23 @@ function findLimitCrossings(
 
   const weightChange = end.weight - start.weight;
   const momentChange = end.moment - start.moment;
-  const limitPairs: [number, number][] = [
-    [startLimits.forwardArm, endLimits.forwardArm],
-    [startLimits.aftArm, endLimits.aftArm],
-  ];
+  // A curtailment adds a moment to a line that is straight in arm, so the line is read without it and the moment taken off, unless the limits are held at the top, where they are constant.
+  const { curtailment, ...uncurtailed } = envelope;
+  const isHeld = isAtTop && Math.min(start.weight, end.weight) >= maxWeight;
+  const limitPairs: [number, number, number][] =
+    curtailment === undefined || isHeld || envelope.interpolation === 'moment'
+      ? [
+          [startLimits.forwardArm, endLimits.forwardArm, 0],
+          [startLimits.aftArm, endLimits.aftArm, 0],
+        ]
+      : findUncurtailedPairs(
+          uncurtailed,
+          isAtTop ? Math.min(start.weight, maxWeight) : start.weight,
+          isAtTop ? Math.min(end.weight, maxWeight) : end.weight,
+          curtailment,
+        );
 
-  return limitPairs.flatMap(([startArm, endArm]) => {
+  return limitPairs.flatMap(([startArm, endArm, shift]) => {
     if (envelope.interpolation === 'moment') {
       const startLimitMoment = startArm * start.weight;
       const endLimitMoment = endArm * end.weight;
@@ -241,12 +252,29 @@ function findLimitCrossings(
     const roots = findRoots(
       -armChange * weightChange,
       momentChange - startArm * weightChange - armChange * start.weight,
-      start.moment - startArm * start.weight,
+      start.moment - startArm * start.weight - shift,
     );
     return roots
       .filter((t) => t > 0 && t < 1)
       .map((t) => from + t * (to - from));
   });
+}
+
+function findUncurtailedPairs(
+  envelope: CgEnvelope,
+  startWeight: number,
+  endWeight: number,
+  curtailment: CgCurtailment,
+): [number, number, number][] {
+  const startLimits = findCgLimits(envelope, startWeight);
+  const endLimits = findCgLimits(envelope, endWeight);
+  if (startLimits === undefined || endLimits === undefined) {
+    return [];
+  }
+  return [
+    [startLimits.forwardArm, endLimits.forwardArm, curtailment.forwardMoment],
+    [startLimits.aftArm, endLimits.aftArm, -curtailment.aftMoment],
+  ];
 }
 
 /** Real roots of a t² + b t + c. */

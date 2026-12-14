@@ -10,8 +10,10 @@ import {
   findArmFromPercentMac,
   findCgLimits,
   findEnvelopePolygon,
+  findEnvelopePolygonParts,
   findPercentMac,
   findPercentMacEnvelope,
+  findPercentMacEnvelopeParts,
   findPercentMacEnvelopes,
 } from '@/weight-and-balance.js';
 
@@ -316,10 +318,12 @@ describe('findPercentMacEnvelopes', () => {
     expect(findPercentMacEnvelopes(profile)).toEqual([
       {
         category: 'normal',
+        envelopeIndex: 0,
         points: findPercentMacEnvelope(fig76Envelope, fig76, 1876),
       },
       {
         category: 'utility',
+        envelopeIndex: 1,
         points: [
           { weight: 1876, percentMac: findPercentMac(36, fig76) },
           { weight: 2500, percentMac: findPercentMac(36, fig76) },
@@ -341,5 +345,87 @@ describe('findPercentMacEnvelopes', () => {
     const { meanAerodynamicChord: _mac, ...withoutMac } = profile;
 
     expect(() => findPercentMacEnvelopes(withoutMac)).toThrow(RangeError);
+  });
+});
+
+describe('curtailed envelopes in percent MAC', () => {
+  // Ours: a MAC from 190 in, 40 in long, and forward 200 in at 6,000 lb to
+  // 212 in at 9,000 lb and back to 200 in at 12,000 lb, aft 220 in, curtailed
+  // 50,000 lb-in a side, so its lines part, meet and part again.
+  const mac: MeanAerodynamicChord = { leadingEdgeArm: 190, length: 40 };
+  const waisted: CgEnvelope = {
+    category: 'normal',
+    forwardLimits: [
+      { weight: 6000, arm: 200 },
+      { weight: 9000, arm: 212 },
+      { weight: 12000, arm: 200 },
+    ],
+    aftLimits: [
+      { weight: 6000, arm: 220 },
+      { weight: 12000, arm: 220 },
+    ],
+    curtailment: { forwardMoment: 50000, aftMoment: 50000 },
+  };
+  const inPercentMac = (
+    points: ReturnType<typeof findEnvelopePolygon>,
+  ): ReturnType<typeof findPercentMacEnvelope> =>
+    points.map(({ weight, arm, control }) => ({
+      weight,
+      percentMac: findPercentMac(arm, mac),
+      ...(control && {
+        control: {
+          weight: control.weight,
+          percentMac: findPercentMac(control.arm, mac),
+        },
+      }),
+    }));
+
+  it('converts each band of the curtailed polygon', () => {
+    const parts = findEnvelopePolygonParts(waisted);
+    expect(parts).toHaveLength(2);
+    expect(findPercentMacEnvelopeParts(waisted, mac)).toEqual(
+      parts.map(inPercentMac),
+    );
+    expect(findPercentMacEnvelope(waisted, mac)).toEqual(
+      inPercentMac(parts[1] ?? []),
+    );
+    // Where the lines meet, both limits are at one percentage.
+    const [low] = findPercentMacEnvelopeParts(waisted, mac);
+    const topIndex = (low ?? []).findIndex(
+      ({ weight }, index, points) => weight === points[index + 1]?.weight,
+    );
+    expect(low?.[topIndex]?.percentMac).toBeCloseTo(
+      low?.[topIndex + 1]?.percentMac ?? 0,
+      9,
+    );
+  });
+
+  it('gives one envelope for each band, in profile order', () => {
+    const profile: AircraftProfile = {
+      weightUnit: 'lb',
+      lengthUnit: 'in',
+      basicEmptyWeight: 6000,
+      basicEmptyArm: 210,
+      maxRampWeight: 12000,
+      maxTakeoffWeight: 12000,
+      maxLandingWeight: 12000,
+      stations: [],
+      fuelTanks: [],
+      cgEnvelopes: [
+        waisted,
+        {
+          ...waisted,
+          category: 'utility',
+          curtailment: { forwardMoment: 200000, aftMoment: 200000 },
+        },
+      ],
+      meanAerodynamicChord: mac,
+    };
+    const parts = findPercentMacEnvelopeParts(waisted, mac, 6000);
+    expect(findPercentMacEnvelopes(profile)).toEqual([
+      { category: 'normal', envelopeIndex: 0, points: parts[0] },
+      { category: 'normal', envelopeIndex: 0, points: parts[1] },
+      { category: 'utility', envelopeIndex: 1, points: [] },
+    ]);
   });
 });

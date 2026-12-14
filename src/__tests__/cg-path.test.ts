@@ -520,3 +520,166 @@ describe('findCgPath with lateral data', () => {
     expect(path.at(-1)?.lateralArm).toBe(phases.landing.lateralArm);
   });
 });
+
+describe('checkCgPath against a curtailed envelope', () => {
+  // The Fig. 6-10 lines above, curtailed by 1,000 lb-in forward. Straight in
+  // arm, 106.6 + 4 (W − 3,250) ÷ 650 + 1,000 ÷ W = 108.7 has the root
+  // W = (22.1 + √(22.1² − 4 × 4 ÷ 650 × 1,000)) ÷ (2 × 4 ÷ 650); straight in
+  // moment, 347,450 + 130.6 (W − 3,250) = 108.7 W gives W = 77,000 ÷ 21.9.
+  const curtailed = (interpolation: 'arm' | 'moment'): AircraftProfile => ({
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 3250,
+    basicEmptyArm: 108.7,
+    maxRampWeight: 3900,
+    maxTakeoffWeight: 3900,
+    maxLandingWeight: 3900,
+    stations: [],
+    fuelTanks: [{ id: 'main', arm: 108.7, capacity: 650, unusableFuel: 0 }],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 3250, arm: 106.6 },
+          { weight: 3900, arm: 110.6 },
+        ],
+        aftLimits: [
+          { weight: 3250, arm: 117.5 },
+          { weight: 3900, arm: 117.5 },
+        ],
+        interpolation,
+        curtailment: { forwardMoment: 1000, aftMoment: 0 },
+      },
+    ],
+  });
+  const loading: Loading = {
+    installedEquipmentIds: [],
+    loads: [],
+    fuelLoads: [{ tankId: 'main', weight: 650, basis: 'usable' }],
+    startAndTaxiFuel: 0,
+    fuelBurned: 650,
+  };
+  const slope = 4 / 650;
+  const armRoot =
+    (22.1 + Math.sqrt(22.1 * 22.1 - 4 * slope * 1000)) / (2 * slope);
+
+  it.each([
+    ['arm', 3900 - armRoot],
+    ['moment', 3900 - 77000 / 21.9],
+  ] as const)(
+    'finds where the CG passes a curtailed limit straight in %s',
+    (interpolation, toFuelUsed) => {
+      const [check] = checkCgPath(curtailed(interpolation), loading);
+      const [stretch] = check?.stretchesOutside ?? [];
+
+      expect(check?.stretchesOutside).toHaveLength(1);
+      expect(stretch?.status).toBe('forwardOfLimit');
+      expect(stretch?.fromFuelUsed).toBe(0);
+      expect(stretch?.toFuelUsed).toBeCloseTo(toFuelUsed, 9);
+    },
+  );
+
+  // 9,000 lb at 225 in and 1,000 lb of fuel at 100 in, 900 lb of it burned,
+  // against an aft limit of 220 in curtailed by 10,000 lb-in:
+  // 2,125,000 − 100 u = 220 (10,000 − u) − 10,000 at u = 65,000 ÷ 120.
+  // Uncurtailed, the path leaves at 75,000 ÷ 120.
+  it('finds the curtailed aft limit as fuel burns', () => {
+    const profile: AircraftProfile = {
+      weightUnit: 'lb',
+      lengthUnit: 'in',
+      basicEmptyWeight: 9000,
+      basicEmptyArm: 225,
+      maxRampWeight: 12500,
+      maxTakeoffWeight: 12500,
+      maxLandingWeight: 12500,
+      stations: [],
+      fuelTanks: [{ id: 'main', arm: 100, capacity: 1000, unusableFuel: 0 }],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 6000, arm: 200 },
+            { weight: 12500, arm: 200 },
+          ],
+          aftLimits: [
+            { weight: 6000, arm: 220 },
+            { weight: 12500, arm: 220 },
+          ],
+          curtailment: { forwardMoment: 0, aftMoment: 10000 },
+        },
+      ],
+    };
+    const fuelLoading: Loading = {
+      installedEquipmentIds: [],
+      loads: [],
+      fuelLoads: [{ tankId: 'main', weight: 1000, basis: 'usable' }],
+      startAndTaxiFuel: 0,
+      fuelBurned: 900,
+    };
+    const [envelope] = profile.cgEnvelopes as [CgEnvelope];
+    const { curtailment: _curtailment, ...uncurtailed } = envelope;
+
+    const stretchesOf = (checked: AircraftProfile) => {
+      const [check] = checkCgPath(checked, fuelLoading);
+      return check?.stretchesOutside ?? [];
+    };
+    const [curtailedStretch, ...curtailedRest] = stretchesOf(profile);
+    const [plainStretch, ...plainRest] = stretchesOf({
+      ...profile,
+      cgEnvelopes: [uncurtailed],
+    });
+
+    expect(curtailedRest).toEqual([]);
+    expect(curtailedStretch?.status).toBe('aftOfLimit');
+    expect(curtailedStretch?.fromFuelUsed).toBeCloseTo(65000 / 120, 9);
+    expect(curtailedStretch?.toFuelUsed).toBe(900);
+    expect(plainRest).toEqual([]);
+    expect(plainStretch?.status).toBe('aftOfLimit');
+    expect(plainStretch?.fromFuelUsed).toBeCloseTo(75000 / 120, 9);
+    expect(plainStretch?.toFuelUsed).toBe(900);
+  });
+  // 9,100 lb at 212 in and 1,000 lb of fuel at 100 in: a 10,100 lb ramp at
+  // 2,029,200 lb-in, held at the 10,000 lb top until takeoff, where the
+  // curtailed forward limit is 200 + 10,000 ÷ 10,000 = 201 in.
+  // 2,029,200 − 100 u = 201 (10,100 − u) at u = 900 ÷ 101.
+  it('holds the curtailed limits at the top before takeoff', () => {
+    const profile: AircraftProfile = {
+      weightUnit: 'lb',
+      lengthUnit: 'in',
+      basicEmptyWeight: 9100,
+      basicEmptyArm: 212,
+      maxRampWeight: 10100,
+      maxTakeoffWeight: 10000,
+      maxLandingWeight: 10000,
+      stations: [],
+      fuelTanks: [{ id: 'main', arm: 100, capacity: 1000, unusableFuel: 0 }],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 6000, arm: 200 },
+            { weight: 10000, arm: 200 },
+          ],
+          aftLimits: [
+            { weight: 6000, arm: 230 },
+            { weight: 10000, arm: 230 },
+          ],
+          curtailment: { forwardMoment: 10000, aftMoment: 0 },
+        },
+      ],
+    };
+    const [check] = checkCgPath(profile, {
+      installedEquipmentIds: [],
+      loads: [],
+      fuelLoads: [{ tankId: 'main', weight: 1000, basis: 'usable' }],
+      startAndTaxiFuel: 100,
+      fuelBurned: 500,
+    });
+    const [stretch, ...rest] = check?.stretchesOutside ?? [];
+
+    expect(rest).toEqual([]);
+    expect(stretch?.status).toBe('forwardOfLimit');
+    expect(stretch?.fromFuelUsed).toBe(0);
+    expect(stretch?.toFuelUsed).toBeCloseTo(900 / 101, 9);
+  });
+});

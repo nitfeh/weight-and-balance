@@ -72,7 +72,7 @@ export interface LimitPointAboveMaxWeightProblem {
   highestWeight: number;
 }
 
-/** A CG limit line whose lowest weight is above basic empty weight. Always a warning. Below the lowest point the line's arm holds. */
+/** A CG limit line whose lowest weight is above basic empty weight. Always a warning. Below the lowest point the line's arm holds, before any curtailment. */
 export interface NoLimitPointAtEmptyWeightProblem {
   code: 'noLimitPointAtEmptyWeight';
   severity: ProfileProblemSeverity;
@@ -83,7 +83,7 @@ export interface NoLimitPointAtEmptyWeightProblem {
   lowestWeight: number;
 }
 
-/** An envelope that no loading can be within at `weight`, above basic operating weight. Always a warning. `forwardArm` and `aftArm` are the envelope's limits there; `foremostArm` and `aftmostArm` bound every CG a loading can reach there. `reductionFactor`, when present, is the first factor that brings the envelope within reach when every arm is read as a moment divided by it. */
+/** An envelope that no loading can be within at `weight`, above basic operating weight, or on a curtailed envelope whose lines cross there, at basic operating weight. Always a warning. `forwardArm` and `aftArm` are the envelope's limits there, curtailed when it has a curtailment; `foremostArm` and `aftmostArm` bound every CG a loading can reach there. `reductionFactor`, when present, is the first factor that brings the envelope within reach when every arm is read as a moment divided by it. `isCausedByCurtailment` marks an envelope that every weight can reach without its curtailment. */
 export interface EnvelopeOutOfReachProblem {
   code: 'envelopeOutOfReach';
   severity: ProfileProblemSeverity;
@@ -95,6 +95,7 @@ export interface EnvelopeOutOfReachProblem {
   foremostArm: number;
   aftmostArm: number;
   reductionFactor?: ReductionFactor;
+  isCausedByCurtailment?: true;
 }
 
 /** An aircraft item holding oil or unusable fuel that basic empty weight already includes: unusable fuel when any tank has some, oil when `oilInEmptyWeight` is `full`. Always an error. */
@@ -524,6 +525,14 @@ function findEnvelopesOutOfReach(
         ...outOfReach,
       };
 
+      if (envelope.curtailment !== undefined) {
+        const { curtailment: _curtailment, ...uncurtailed } = envelope;
+        if (findFirstOutOfReach(uncurtailed, reach) === undefined) {
+          problem.isCausedByCurtailment = true;
+          return [problem];
+        }
+      }
+
       const reductionFactor = reductionFactors.find(
         (factor) =>
           findFirstOutOfReach(readAsMoments(envelope, factor), reach) ===
@@ -543,6 +552,20 @@ function findFirstOutOfReach(
   envelope: CgEnvelope,
   reach: Reach,
 ): OutOfReach | undefined {
+  // A curtailment narrows an envelope most at its lowest weights, so a curtailed envelope is also checked for crossed lines at basic operating weight. Between there and each limit point the gap between the lines can only close at an end.
+  if (envelope.curtailment !== undefined) {
+    const limits = findCgLimits(envelope, reach.baseWeight);
+    if (limits !== undefined && limits.forwardArm > limits.aftArm) {
+      const baseArm = reach.baseMoment / reach.baseWeight;
+      return {
+        weight: reach.baseWeight,
+        ...limits,
+        foremostArm: baseArm,
+        aftmostArm: baseArm,
+      };
+    }
+  }
+
   const maxWeight = findEnvelopeMaxWeight(envelope);
   const weights = [
     ...new Set(
@@ -583,12 +606,15 @@ function readAsMoments(
   const readLine = (points: readonly CgLimitPoint[]): MomentLimitPoint[] =>
     points.map(({ weight, arm }) => ({ weight, moment: arm }));
 
-  return convertMomentLimitsToArms({
+  const read = convertMomentLimitsToArms({
     category: envelope.category,
     forwardLimits: readLine(envelope.forwardLimits),
     aftLimits: readLine(envelope.aftLimits),
     reductionFactor,
   });
+  return envelope.curtailment === undefined
+    ? read
+    : { ...read, curtailment: envelope.curtailment };
 }
 
 function findCountedTwiceProblems(

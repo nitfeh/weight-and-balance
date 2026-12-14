@@ -13,9 +13,11 @@ import {
   findCgMargins,
   findEnvelopeMaxWeight,
   findEnvelopePolygon,
+  findEnvelopePolygonParts,
   findEnvelopePolygons,
   findEnvelopeStatus,
   findMomentEnvelope,
+  findMomentEnvelopeParts,
   findMomentEnvelopes,
 } from '@/weight-and-balance.js';
 
@@ -299,8 +301,8 @@ describe('checkCgEnvelopes', () => {
 
 describe('findEnvelopePolygon', () => {
   it('draws single limits entered at maximum weight and BEW as a rectangle', () => {
-    // FF §2.5.3.2 (p. 30): forward 78.3 in, aft 108.5 in, 3,200 lb maximum,
-    // 1,785.2 lb basic empty weight.
+    // Ours: forward 78.3 in, aft 108.5 in, 3,200 lb maximum, 1,785.2 lb basic
+    // empty weight.
     const envelope: CgEnvelope = {
       category: 'normal',
       forwardLimits: [
@@ -340,7 +342,7 @@ describe('findEnvelopePolygon', () => {
   });
 
   it('draws a bend in the forward line', () => {
-    // FF15 §2.5.3: forward 89 in at 2,400 lb and 81 in at 1,920 and 1,500 lb,
+    // Ours: forward 89 in at 2,400 lb and 81 in at 1,920 and 1,500 lb,
     // aft 92.5 in at 2,400 and 1,500 lb.
     const envelope: CgEnvelope = {
       category: 'normal',
@@ -479,9 +481,14 @@ describe('findEnvelopePolygons', () => {
 
   it('gives each envelope’s polygon down to basic empty weight, in profile order', () => {
     expect(findEnvelopePolygons(profile)).toEqual([
-      { category: 'normal', points: findEnvelopePolygon(fig51, 1874) },
+      {
+        category: 'normal',
+        envelopeIndex: 0,
+        points: findEnvelopePolygon(fig51, 1874),
+      },
       {
         category: 'utility',
+        envelopeIndex: 1,
         points: [
           { weight: 1874, arm: 35 },
           { weight: 2500, arm: 35 },
@@ -620,8 +627,8 @@ describe('findMomentEnvelope', () => {
   });
 
   it('draws constant-arm envelopes with straight edges only', () => {
-    // FF §2.5.3.2 (p. 30): forward 78.3 in, aft 108.5 in, 3,200 lb maximum,
-    // 1,785.2 lb basic empty weight.
+    // Ours: forward 78.3 in, aft 108.5 in, 3,200 lb maximum, 1,785.2 lb basic
+    // empty weight.
     const envelope: CgEnvelope = {
       category: 'normal',
       forwardLimits: [{ weight: 3200, arm: 78.3 }],
@@ -769,9 +776,14 @@ describe('findMomentEnvelopes', () => {
 
   it('gives each envelope’s moment envelope down to basic empty weight, in profile order', () => {
     expect(findMomentEnvelopes(profile)).toEqual([
-      { category: 'normal', points: findMomentEnvelope(fig51, 1874) },
+      {
+        category: 'normal',
+        envelopeIndex: 0,
+        points: findMomentEnvelope(fig51, 1874),
+      },
       {
         category: 'utility',
+        envelopeIndex: 1,
         points: [
           { weight: 1874, moment: 1874 * 35 },
           { weight: 2500, moment: 2500 * 35 },
@@ -784,9 +796,14 @@ describe('findMomentEnvelopes', () => {
 
   it('divides every envelope by the reduction factor', () => {
     expect(findMomentEnvelopes(profile, 1000)).toEqual([
-      { category: 'normal', points: findMomentEnvelope(fig51, 1874, 1000) },
+      {
+        category: 'normal',
+        envelopeIndex: 0,
+        points: findMomentEnvelope(fig51, 1874, 1000),
+      },
       {
         category: 'utility',
+        envelopeIndex: 1,
         points: findMomentEnvelope(profile.cgEnvelopes[1] ?? fig51, 1874, 1000),
       },
     ]);
@@ -794,9 +811,8 @@ describe('findMomentEnvelopes', () => {
 });
 
 describe('convertMomentLimitsToArms', () => {
-  // FF §2.5.3.4 (p. 32): 88.2 (moment/1,000) at 2,300 lb is 38.35 in. The aft
-  // point is ours.
-  it('converts ForeFlight’s worked point', () => {
+  // Ours: 88.2 (moment/1,000) at 2,300 lb is 38.35 in.
+  it('converts a point with a reduction factor', () => {
     expect(
       convertMomentLimitsToArms({
         category: 'normal',
@@ -935,7 +951,7 @@ describe('an envelope straight in moment', () => {
   });
 
   it('agrees with arm lines when every line is a constant arm', () => {
-    // FF §2.5.3.2 (p. 30): forward 78.3 in, aft 108.5 in, 3,200 lb maximum.
+    // Ours: forward 78.3 in, aft 108.5 in, 3,200 lb maximum.
     const rectangle: CgEnvelope = {
       category: 'normal',
       forwardLimits: [
@@ -1045,5 +1061,545 @@ describe('findEnvelopePolygon of an envelope straight in moment', () => {
       { weight: 3250, moment: 3250 * 117.5 },
       { weight: 2400, moment: 2400 * 117.5 },
     ]);
+  });
+});
+
+describe('curtailed envelopes', () => {
+  // Fig. 5-1's limits curtailed by 2,000 lb-in forward and 3,000 lb-in aft.
+  const curtailed: CgEnvelope = {
+    ...fig51,
+    curtailment: { forwardMoment: 2000, aftMoment: 3000 },
+  };
+  const limitsAt = (weight: number) => {
+    const limits = findCgLimits(curtailed, weight);
+    if (limits === undefined) {
+      throw new RangeError(`No limits at ${weight}`);
+    }
+    return limits;
+  };
+
+  it('narrows each limit by its moment over the weight, below the lowest point too', () => {
+    expect(findCgLimits(curtailed, 3100)).toEqual({
+      forwardArm: 40.9 + 2000 / 3100,
+      aftArm: 46.0 - 3000 / 3100,
+    });
+    expect(findCgLimits(curtailed, 2000)).toEqual({
+      forwardArm: 33.0 + 2000 / 2000,
+      aftArm: 46.0 - 3000 / 2000,
+    });
+    expect(findEnvelopeMaxWeight(curtailed)).toBe(3100);
+  });
+
+  it('puts the polygon corners on the curtailed limits', () => {
+    const polygon = findEnvelopePolygon(curtailed, 2000);
+    expect(polygon.map(({ weight, arm }) => ({ weight, arm }))).toEqual([
+      { weight: 2000, arm: limitsAt(2000).forwardArm },
+      { weight: 2250, arm: limitsAt(2250).forwardArm },
+      { weight: 3100, arm: limitsAt(3100).forwardArm },
+      { weight: 3100, arm: limitsAt(3100).aftArm },
+      { weight: 2250, arm: limitsAt(2250).aftArm },
+      { weight: 2000, arm: limitsAt(2000).aftArm },
+    ]);
+  });
+
+  // Each curved edge's control point is where the limit's tangents at its
+  // two corners meet, so the curve meets the limit there with its slope and
+  // stays close to it between.
+  it('draws curved edges that follow the curtailed limits', () => {
+    const polygon = findEnvelopePolygon(curtailed, 2000);
+    const edges: [number, 'forwardArm' | 'aftArm'][] = [
+      [1, 'forwardArm'],
+      [2, 'forwardArm'],
+      [4, 'aftArm'],
+      [5, 'aftArm'],
+    ];
+    for (const [index, side] of edges) {
+      const corner = polygon[index];
+      const previous = polygon[index - 1];
+      const control = corner?.control;
+      if (corner === undefined || previous === undefined || !control) {
+        throw new RangeError(`Edge ${index} has no control point`);
+      }
+      const low = Math.min(previous.weight, corner.weight);
+      const high = Math.max(previous.weight, corner.weight);
+      const step = 1e-6;
+      const slopeAt = (weight: number, inward: number) =>
+        (limitsAt(weight + inward * step)[side] - limitsAt(weight)[side]) /
+        (inward * step);
+      expect(
+        (control.arm - previous.arm) / (control.weight - previous.weight),
+      ).toBeCloseTo(
+        slopeAt(previous.weight, previous.weight === low ? 1 : -1),
+        4,
+      );
+      expect(
+        (corner.arm - control.arm) / (corner.weight - control.weight),
+      ).toBeCloseTo(slopeAt(corner.weight, corner.weight === low ? 1 : -1), 4);
+
+      const midWeight =
+        0.25 * previous.weight + 0.5 * control.weight + 0.25 * corner.weight;
+      const midArm =
+        0.25 * previous.arm + 0.5 * control.arm + 0.25 * corner.arm;
+      expect(midWeight).toBeGreaterThan(low);
+      expect(midWeight).toBeLessThan(high);
+      expect(Math.abs(midArm - limitsAt(midWeight)[side])).toBeLessThan(0.01);
+    }
+    expect(polygon[0]?.control).toBeUndefined();
+    expect(polygon[3]?.control).toBeUndefined();
+  });
+
+  // A constant arm plus a moment over the weight is straight in moment, so
+  // its control point is the one a line straight in moment gets.
+  it('draws a curtailed constant arm as a line straight in moment', () => {
+    const [, , , top, middle] = findEnvelopePolygon(curtailed, 2000);
+    const weightSum = (top?.weight ?? 0) + (middle?.weight ?? 0);
+    expect(middle?.control?.weight).toBeCloseTo(
+      (2 * (top?.weight ?? 0) * (middle?.weight ?? 0)) / weightSum,
+      9,
+    );
+    expect(middle?.control?.arm).toBeCloseTo(
+      ((top?.weight ?? 0) * (top?.arm ?? 0) +
+        (middle?.weight ?? 0) * (middle?.arm ?? 0)) /
+        weightSum,
+      9,
+    );
+  });
+
+  it('draws a curtailed envelope straight in moment with straight moment edges', () => {
+    const inMoment: CgEnvelope = { ...curtailed, interpolation: 'moment' };
+    const polygon = findEnvelopePolygon(inMoment, 2000);
+    const [, corner] = polygon;
+    const previous = polygon[0];
+    const weightSum = (previous?.weight ?? 0) + (corner?.weight ?? 0);
+
+    expect(corner?.arm).toBe(findCgLimits(inMoment, 2250)?.forwardArm);
+    expect(corner?.control).toEqual({
+      weight: (2 * (previous?.weight ?? 0) * (corner?.weight ?? 0)) / weightSum,
+      arm:
+        ((previous?.weight ?? 0) * (previous?.arm ?? 0) +
+          (corner?.weight ?? 0) * (corner?.arm ?? 0)) /
+        weightSum,
+    });
+    expect(
+      findMomentEnvelope(inMoment, 2000).some(
+        (point) => point.control !== undefined,
+      ),
+    ).toBe(false);
+  });
+
+  // The forward line's moments rise by 2,000 and the aft line's fall by
+  // 3,000; the sloping edge's control point moves with them, and the curve
+  // still meets the limit exactly halfway.
+  it('moves the moment envelope by the curtailment', () => {
+    const moments = findMomentEnvelope(curtailed, 2000);
+    expect(moments).toEqual([
+      { weight: 2000, moment: 2000 * 33.0 + 2000 },
+      { weight: 2250, moment: 2250 * 33.0 + 2000 },
+      {
+        weight: 3100,
+        moment: 3100 * 40.9 + 2000,
+        control: {
+          weight: 2675,
+          moment: (2250 * 40.9 + 3100 * 33.0) / 2 + 2000,
+        },
+      },
+      { weight: 3100, moment: 3100 * 46.0 - 3000 },
+      { weight: 2250, moment: 2250 * 46.0 - 3000 },
+      { weight: 2000, moment: 2000 * 46.0 - 3000 },
+    ]);
+
+    const [, start, end] = moments;
+    const midMoment =
+      0.25 * (start?.moment ?? 0) +
+      0.5 * (end?.control?.moment ?? 0) +
+      0.25 * (end?.moment ?? 0);
+    expect(midMoment).toBeCloseTo(2675 * limitsAt(2675).forwardArm, 9);
+  });
+
+  it('leaves an envelope with no curtailment as it was', () => {
+    const zero: CgEnvelope = {
+      ...fig51,
+      curtailment: { forwardMoment: 0, aftMoment: 0 },
+    };
+    expect(findCgLimits(zero, 2675)).toEqual(findCgLimits(fig51, 2675));
+    expect(findEnvelopePolygon(zero, 2000)).toEqual(
+      findEnvelopePolygon(fig51, 2000),
+    );
+    expect(findMomentEnvelope(zero, 2000, 1000)).toEqual(
+      findMomentEnvelope(fig51, 2000, 1000),
+    );
+  });
+
+  // Ours: 200 to 210 in forward, 220 in aft, 5,000 to 13,000 lb, straight in
+  // moment; and fig. 5-1 drawn down to a floor of 0 lb.
+  it('draws a zero curtailment as none, in moment mode and down to 0 lb', () => {
+    const inMoment: CgEnvelope = {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 5000, arm: 200 },
+        { weight: 13000, arm: 210 },
+      ],
+      aftLimits: [
+        { weight: 5000, arm: 220 },
+        { weight: 13000, arm: 220 },
+      ],
+      interpolation: 'moment',
+    };
+    const none = { forwardMoment: 0, aftMoment: 0 };
+    for (const [envelope, floor] of [
+      [inMoment, undefined],
+      [inMoment, 0],
+      [fig51, 0],
+    ] as const) {
+      const zero: CgEnvelope = { ...envelope, curtailment: none };
+      expect(findEnvelopePolygon(zero, floor)).toEqual(
+        findEnvelopePolygon(envelope, floor),
+      );
+      expect(findEnvelopePolygonParts(zero, floor)).toEqual([
+        findEnvelopePolygon(envelope, floor),
+      ]);
+      expect(findMomentEnvelope(zero, floor)).toEqual(
+        findMomentEnvelope(envelope, floor),
+      );
+    }
+    expect(findEnvelopePolygon(inMoment)).toHaveLength(4);
+    expect(findEnvelopePolygon(fig51, 0)).toHaveLength(6);
+  });
+
+  // With only the aft line curtailed, the forward line's corners are the
+  // manufacturer's.
+  it('leaves a side with no moment as the manufacturer drew it', () => {
+    const aftOnly: CgEnvelope = {
+      ...fig51,
+      curtailment: { forwardMoment: 0, aftMoment: 3000 },
+    };
+    const polygon = findEnvelopePolygon(aftOnly, 2000);
+    expect(polygon.slice(0, 3)).toEqual(
+      findEnvelopePolygon(fig51, 2000).slice(0, 3),
+    );
+    expect(polygon[3]).toEqual({ weight: 3100, arm: 46 - 3000 / 3100 });
+  });
+});
+
+describe('curtailed envelopes whose lines meet', () => {
+  const profileOf = (...cgEnvelopes: CgEnvelope[]): AircraftProfile => ({
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 6000,
+    basicEmptyArm: 210,
+    maxRampWeight: 12500,
+    maxTakeoffWeight: 12500,
+    maxLandingWeight: 12500,
+    stations: [],
+    fuelTanks: [],
+    cgEnvelopes,
+  });
+  const weightsOf = (part: readonly { weight: number }[]) =>
+    part.map(({ weight }) => weight);
+  const rangeOf = (part: readonly { weight: number }[]) => [
+    Math.min(...weightsOf(part)),
+    Math.max(...weightsOf(part)),
+  ];
+
+  // Ours: forward 200 in at 6,000 lb to 210 in at 12,500 lb, aft 220 in, and
+  // 65,000 lb-in each side. The uncurtailed gap is (19,000 − W) ÷ 650, so the
+  // lines meet where W² − 19,000 W + 84,500,000 = 0: they are apart from
+  // (19,000 − √23,000,000) ÷ 2 to (19,000 + √23,000,000) ÷ 2.
+  const narrowing: CgEnvelope = {
+    category: 'normal',
+    forwardLimits: [
+      { weight: 6000, arm: 200 },
+      { weight: 12500, arm: 210 },
+    ],
+    aftLimits: [
+      { weight: 6000, arm: 220 },
+      { weight: 12500, arm: 220 },
+    ],
+    curtailment: { forwardMoment: 65000, aftMoment: 65000 },
+  };
+  const opens = (19000 - Math.sqrt(23000000)) / 2;
+  const shuts = (19000 + Math.sqrt(23000000)) / 2;
+
+  it('draws an envelope whose lines are apart only in the middle', () => {
+    expect(opens).toBeCloseTo(7102.08, 2);
+    expect(shuts).toBeCloseTo(11897.92, 2);
+    expect(findEnvelopeStatus(narrowing, 6000, 210)).toBe('forwardOfLimit');
+    expect(findEnvelopeStatus(narrowing, 9000, 212.3)).toBe('within');
+    expect(findEnvelopeStatus(narrowing, 12500, 215)).toBe('forwardOfLimit');
+
+    const parts = findEnvelopePolygonParts(narrowing);
+    expect(parts).toHaveLength(1);
+    const polygon = findEnvelopePolygon(narrowing);
+    expect(polygon).toEqual(parts[0]);
+
+    const first = polygon[0];
+    const last = polygon.at(-1);
+    const topIndex = polygon.findIndex(({ weight }) => weight === shuts);
+    expect(first?.weight).toBe(opens);
+    expect(last?.weight).toBe(opens);
+    expect(polygon[topIndex + 1]?.weight).toBe(shuts);
+    expect(first?.arm).toBeCloseTo(220 - 65000 / opens, 9);
+    expect(first?.arm).toBeCloseTo(last?.arm ?? 0, 9);
+    expect(polygon[topIndex]?.arm).toBeCloseTo(
+      polygon[topIndex + 1]?.arm ?? 0,
+      9,
+    );
+    expect(Math.min(...weightsOf(polygon))).toBe(opens);
+    expect(Math.max(...weightsOf(polygon))).toBe(shuts);
+
+    const moments = findMomentEnvelope(narrowing);
+    expect(rangeOf(moments)).toEqual([opens, shuts]);
+    expect(moments[0]?.moment).toBeCloseTo(moments.at(-1)?.moment ?? 0, 6);
+    expect(findMomentEnvelopeParts(narrowing)).toEqual([moments]);
+  });
+
+  // Ours: the same lines straight in moment, forward 200 in at 6,000 lb to
+  // 214 in at 12,500 lb, and 50,000 lb-in each side. The uncurtailed gap times
+  // the weight falls from 120,000 to 75,000 lb-in, a straight line in weight,
+  // and passes 100,000 at 80,000 ÷ 9 lb.
+  it('stops an envelope straight in moment where its lines meet at the top', () => {
+    const inMoment: CgEnvelope = {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 6000, arm: 200 },
+        { weight: 12500, arm: 214 },
+      ],
+      aftLimits: [
+        { weight: 6000, arm: 220 },
+        { weight: 12500, arm: 220 },
+      ],
+      interpolation: 'moment',
+      curtailment: { forwardMoment: 50000, aftMoment: 50000 },
+    };
+    const meets = 80000 / 9;
+    expect(findEnvelopeStatus(inMoment, 8800, 214.3)).toBe('within');
+    expect(findEnvelopeStatus(inMoment, 9000, 214.3)).toBe('forwardOfLimit');
+
+    const polygon = findEnvelopePolygon(inMoment);
+    expect(rangeOf(polygon)[0]).toBe(6000);
+    expect(rangeOf(polygon)[1]).toBeCloseTo(meets, 9);
+    const moments = findMomentEnvelope(inMoment);
+    expect(rangeOf(moments)[1]).toBeCloseTo(meets, 9);
+    expect(moments.some(({ control }) => control !== undefined)).toBe(false);
+  });
+
+  // Ours: forward 200 in at 6,000 lb, 212 in at 9,000 lb and 200 in at
+  // 12,000 lb, aft 220 in, and 50,000 lb-in each side. The lines meet where
+  // W² − 11,000 W + 25,000,000 = 0 below 9,000 lb and where
+  // W² − 7,000 W − 25,000,000 = 0 above it.
+  const waisted: CgEnvelope = {
+    category: 'normal',
+    forwardLimits: [
+      { weight: 6000, arm: 200 },
+      { weight: 9000, arm: 212 },
+      { weight: 12000, arm: 200 },
+    ],
+    aftLimits: [
+      { weight: 6000, arm: 220 },
+      { weight: 12000, arm: 220 },
+    ],
+    curtailment: { forwardMoment: 50000, aftMoment: 50000 },
+  };
+  const lowShuts = (11000 + Math.sqrt(21000000)) / 2;
+  const highOpens = (7000 + Math.sqrt(149000000)) / 2;
+
+  it('draws each band where the lines part again', () => {
+    expect(lowShuts).toBeCloseTo(7791.29, 2);
+    expect(highOpens).toBeCloseTo(9603.28, 2);
+    expect(findEnvelopeStatus(waisted, 7000, 212)).toBe('within');
+    expect(findEnvelopeStatus(waisted, 9000, 212)).toBe('forwardOfLimit');
+    expect(findEnvelopeStatus(waisted, 11000, 210)).toBe('within');
+
+    const parts = findEnvelopePolygonParts(waisted);
+    expect(parts.map(rangeOf)).toEqual([
+      [6000, expect.closeTo(lowShuts, 9)],
+      [expect.closeTo(highOpens, 9), 12000],
+    ]);
+    expect(findEnvelopePolygon(waisted)).toEqual(parts[1]);
+    expect(findMomentEnvelopeParts(waisted).map(rangeOf)).toEqual(
+      parts.map(rangeOf),
+    );
+    expect(findMomentEnvelope(waisted)).toEqual(
+      findMomentEnvelopeParts(waisted)[1],
+    );
+
+    const profile = profileOf(waisted, { ...narrowing, category: 'utility' });
+    expect(
+      findEnvelopePolygons(profile).map(
+        ({ category, envelopeIndex, points }) => [
+          category,
+          envelopeIndex,
+          rangeOf(points),
+        ],
+      ),
+    ).toEqual([
+      ['normal', 0, rangeOf(parts[0] ?? [])],
+      ['normal', 0, rangeOf(parts[1] ?? [])],
+      ['utility', 1, [opens, shuts]],
+    ]);
+    // Paired by envelopeIndex, each entry finds its own envelope.
+    for (const { category, envelopeIndex } of findMomentEnvelopes(profile)) {
+      expect(profile.cgEnvelopes[envelopeIndex]?.category).toBe(category);
+    }
+    expect(
+      findMomentEnvelopes(profile).map(({ envelopeIndex }) => envelopeIndex),
+    ).toEqual([0, 0, 1]);
+  });
+
+  it('gives one polygon with no points for an envelope whose lines never part', () => {
+    const shut: CgEnvelope = {
+      ...narrowing,
+      curtailment: { forwardMoment: 100000, aftMoment: 100000 },
+    };
+    expect(findEnvelopePolygonParts(shut)).toEqual([]);
+    expect(findEnvelopePolygon(shut)).toEqual([]);
+    expect(findMomentEnvelope(shut)).toEqual([]);
+    expect(findEnvelopePolygons(profileOf(shut))).toEqual([
+      { category: 'normal', envelopeIndex: 0, points: [] },
+    ]);
+    expect(findMomentEnvelopes(profileOf(shut))).toEqual([
+      { category: 'normal', envelopeIndex: 0, points: [] },
+    ]);
+  });
+
+  // Random envelopes, both kinds of line, with curtailments up to 80,000
+  // lb-in a side. At each sampled weight the polygon has a slice where the
+  // checks have an open envelope, and at each sampled arm inside or outside
+  // that slice the checks agree, away from the drawn edge by more than the
+  // drawing's tolerance: a thousandth of the envelope's arm span.
+  it('agrees with the envelope check at sampled points', () => {
+    let seed = 20261213;
+    const random = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    const slice = (part: readonly EnvelopePolygonPoint[], weight: number) =>
+      part.flatMap((corner, index) => {
+        const previous = part[index - 1];
+        if (previous === undefined) {
+          return [];
+        }
+        const { control } = corner;
+        if (control === undefined) {
+          if (
+            previous.weight === corner.weight ||
+            (previous.weight - weight) * (corner.weight - weight) > 0
+          ) {
+            return [];
+          }
+          return [
+            previous.arm +
+              ((corner.arm - previous.arm) * (weight - previous.weight)) /
+                (corner.weight - previous.weight),
+          ];
+        }
+        // weight(t) = (1 − t)² w0 + 2t(1 − t) wc + t² w1, solved for t.
+        const a = previous.weight - 2 * control.weight + corner.weight;
+        const b = 2 * (control.weight - previous.weight);
+        const c = previous.weight - weight;
+        const roots =
+          Math.abs(a) < 1e-9
+            ? [-c / b]
+            : b * b - 4 * a * c < 0
+              ? []
+              : [1, -1].map(
+                  (sign) =>
+                    (-b + sign * Math.sqrt(b * b - 4 * a * c)) / (2 * a),
+                );
+        return roots
+          .filter((t) => t >= 0 && t <= 1)
+          .map(
+            (t) =>
+              (1 - t) * (1 - t) * previous.arm +
+              2 * t * (1 - t) * control.arm +
+              t * t * corner.arm,
+          );
+      });
+
+    let slices = 0;
+    let shutWeights = 0;
+    for (let run = 0; run < 150; run += 1) {
+      const low = 1500 + random() * 4500;
+      const top = low + 1000 + random() * 8000;
+      const line = (from: number, to: number) =>
+        Array.from({ length: 1 + Math.floor(random() * 3) }, (_, index) => ({
+          weight: index === 0 ? top : low + random() * (top - low),
+          arm: from + random() * (to - from),
+        }));
+      const envelope: CgEnvelope = {
+        category: 'normal',
+        forwardLimits: line(190, 205),
+        aftLimits: line(208, 222),
+        interpolation: random() < 0.5 ? 'arm' : 'moment',
+        curtailment: {
+          forwardMoment: random() * 80000,
+          aftMoment: random() * 80000,
+        },
+      };
+      const floor = low * 0.9;
+      const arms = [...envelope.forwardLimits, ...envelope.aftLimits].map(
+        ({ arm }) => arm,
+      );
+      const tolerance = (Math.max(...arms) - Math.min(...arms)) / 1000;
+      const parts = findEnvelopePolygonParts(envelope, floor);
+      const bands = parts.map(rangeOf);
+      expect(findMomentEnvelopeParts(envelope, floor).map(rangeOf)).toEqual(
+        bands,
+      );
+
+      for (let step = 0; step <= 100; step += 1) {
+        const weight = floor + ((top - floor) * step) / 100;
+        if (
+          bands.some((band) =>
+            band.some((end) => Math.abs(end - weight) < 0.01),
+          )
+        ) {
+          continue;
+        }
+        const limits = findCgLimits(envelope, weight);
+        if (limits === undefined) {
+          throw new RangeError(`No limits at ${weight}`);
+        }
+        const isOpen = limits.aftArm >= limits.forwardArm;
+        const partIndex = bands.findIndex(
+          ([from = 0, to = 0]) => from <= weight && weight <= to,
+        );
+        expect(partIndex >= 0).toBe(isOpen);
+
+        const part = parts[partIndex];
+        if (part === undefined) {
+          shutWeights += 1;
+          for (const arm of [190, 200, 210, 220]) {
+            expect(findEnvelopeStatus(envelope, weight, arm)).not.toBe(
+              'within',
+            );
+          }
+          continue;
+        }
+        slices += 1;
+        const drawn = slice(part, weight);
+        const forward = Math.min(...drawn);
+        const aft = Math.max(...drawn);
+        expect(Math.abs(forward - limits.forwardArm)).toBeLessThanOrEqual(
+          1.5 * tolerance,
+        );
+        expect(Math.abs(aft - limits.aftArm)).toBeLessThanOrEqual(
+          1.5 * tolerance,
+        );
+        for (let arm = 185; arm <= 225; arm += 1) {
+          if (
+            Math.abs(arm - forward) <= 1.5 * tolerance ||
+            Math.abs(arm - aft) <= 1.5 * tolerance
+          ) {
+            continue;
+          }
+          expect(findEnvelopeStatus(envelope, weight, arm) === 'within').toBe(
+            forward <= arm && arm <= aft,
+          );
+        }
+      }
+    }
+    expect(slices).toBeGreaterThan(1000);
+    expect(shutWeights).toBeGreaterThan(1000);
   });
 });

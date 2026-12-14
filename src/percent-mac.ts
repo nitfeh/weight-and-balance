@@ -1,4 +1,4 @@
-import { findEnvelopePolygon } from '@/cg-envelope.js';
+import { findEnvelopePolygonParts } from '@/cg-envelope.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type {
   CgEnvelope,
@@ -54,14 +54,23 @@ export interface PercentMacEnvelopeCorner extends PercentMacPoint {
   control?: PercentMacPoint;
 }
 
-/** Returns an envelope's corners in percent MAC, in the order and down to the floor of findEnvelopePolygon, with each control point converted too. Percent MAC is a straight-line function of arm, so straight edges stay straight and curved edges keep their shape. Throws a RangeError for a floor weight findEnvelopePolygon rejects. */
+/** Returns an envelope's corners in percent MAC, in the order and down to the floor of findEnvelopePolygon, and with a curtailment for the same band, with each control point converted too. Percent MAC is a straight-line function of arm, so straight edges stay straight and curved edges keep their shape. Throws a RangeError for a floor weight findEnvelopePolygon rejects. */
 export function findPercentMacEnvelope(
   envelope: CgEnvelope,
   mac: MeanAerodynamicChord,
   floorWeight?: number,
 ): PercentMacEnvelopeCorner[] {
-  return findEnvelopePolygon(envelope, floorWeight).map(
-    ({ weight, arm, control }) => ({
+  return findPercentMacEnvelopeParts(envelope, mac, floorWeight).at(-1) ?? [];
+}
+
+/** Returns an envelope in percent MAC for each band of findEnvelopePolygonParts, lowest first, each converted as findPercentMacEnvelope converts one. */
+export function findPercentMacEnvelopeParts(
+  envelope: CgEnvelope,
+  mac: MeanAerodynamicChord,
+  floorWeight?: number,
+): PercentMacEnvelopeCorner[][] {
+  return findEnvelopePolygonParts(envelope, floorWeight).map((part) =>
+    part.map(({ weight, arm, control }) => ({
       weight,
       percentMac: findPercentMac(arm, mac),
       ...(control && {
@@ -70,17 +79,18 @@ export function findPercentMacEnvelope(
           percentMac: findPercentMac(control.arm, mac),
         },
       }),
-    }),
+    })),
   );
 }
 
-/** One envelope in percent MAC, named by its category. */
+/** One envelope in percent MAC, named by its category and by `envelopeIndex`, the envelope's index in the profile. */
 export interface PercentMacEnvelope {
   category: string;
+  envelopeIndex: number;
   points: PercentMacEnvelopeCorner[];
 }
 
-/** Returns each envelope in percent MAC in profile order, down to basic empty weight, using the profile's mean aerodynamic chord. Throws a RangeError when the profile has none. */
+/** Returns each envelope in percent MAC in profile order, down to basic empty weight, using the profile's mean aerodynamic chord: one for each band of findEnvelopePolygonParts, lowest first, and one with no points for an envelope that has none. Pair them with envelopes by `envelopeIndex`, not by position. Throws a RangeError when the profile has no mean aerodynamic chord. */
 export function findPercentMacEnvelopes(
   profile: AircraftProfile,
 ): PercentMacEnvelope[] {
@@ -88,10 +98,18 @@ export function findPercentMacEnvelopes(
   if (mac === undefined) {
     throw new RangeError('The profile has no mean aerodynamic chord');
   }
-  return profile.cgEnvelopes.map((envelope) => ({
-    category: envelope.category,
-    points: findPercentMacEnvelope(envelope, mac, profile.basicEmptyWeight),
-  }));
+  return profile.cgEnvelopes.flatMap((envelope, envelopeIndex) => {
+    const parts = findPercentMacEnvelopeParts(
+      envelope,
+      mac,
+      profile.basicEmptyWeight,
+    );
+    return (parts.length === 0 ? [[]] : parts).map((points) => ({
+      category: envelope.category,
+      envelopeIndex,
+      points,
+    }));
+  });
 }
 
 function assertFinite(name: string, value: number): void {

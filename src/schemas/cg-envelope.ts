@@ -28,12 +28,20 @@ export const envelopeCategorySchema = z.string().min(1);
 export const cgLimitInterpolationSchema = z.enum(['arm', 'moment']);
 export type CgLimitInterpolation = z.infer<typeof cgLimitInterpolationSchema>;
 
-/** CG limits for one category, as a forward and an aft line of points in any order, with a straight line between neighbouring points. The line is straight in arm, or in moment when `interpolation` is `moment`. */
+/** A narrowing of CG limits by a full moment on each side, zero or more: at a weight, the forward limit moves aft by `forwardMoment` divided by the weight, and the aft limit moves forward by `aftMoment` divided by the weight. */
+export const cgCurtailmentSchema = z.strictObject({
+  forwardMoment: z.number().nonnegative(),
+  aftMoment: z.number().nonnegative(),
+});
+export type CgCurtailment = z.infer<typeof cgCurtailmentSchema>;
+
+/** CG limits for one category, as a forward and an aft line of points in any order, with a straight line between neighbouring points. The line is straight in arm, or in moment when `interpolation` is `moment`. A `curtailment` narrows both lines at every weight. */
 export const cgEnvelopeSchema = z.strictObject({
   category: envelopeCategorySchema,
   forwardLimits: makeLimitLineSchema(cgLimitPointSchema, 'weight'),
   aftLimits: makeLimitLineSchema(cgLimitPointSchema, 'weight'),
   interpolation: cgLimitInterpolationSchema.optional(),
+  curtailment: cgCurtailmentSchema.optional(),
 });
 export type CgEnvelope = z.infer<typeof cgEnvelopeSchema>;
 

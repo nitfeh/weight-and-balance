@@ -147,6 +147,16 @@ export function convertProfile(
       ...envelope,
       forwardLimits: envelope.forwardLimits.map(point),
       aftLimits: envelope.aftLimits.map(point),
+      ...(envelope.curtailment && {
+        curtailment: {
+          forwardMoment: convertMoment(
+            envelope.curtailment.forwardMoment,
+            from,
+            units,
+          ),
+          aftMoment: convertMoment(envelope.curtailment.aftMoment, from, units),
+        },
+      }),
     })),
     ...(lateralEnvelopes && {
       lateralEnvelopes: lateralEnvelopes.map((envelope) =>

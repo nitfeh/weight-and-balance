@@ -87,7 +87,7 @@ interface Fill {
 }
 
 /**
- * Returns the most forward and most aft legal loading for each envelope (FAA p. 7-7). Each holds the basic operating weight, the pilot and the minimum fuel, and fills the items its rule picks, most adverse first, leaving cargo hooks empty, up to the lower of maximum takeoff weight and the envelope's highest weight.
+ * Returns the most forward and most aft legal loading for each envelope (FAA p. 7-7), against the manufacturer's limits: an envelope's curtailment is left out. Each holds the basic operating weight, the pilot and the minimum fuel, and fills the items its rule picks, most adverse first, leaving cargo hooks empty, up to the lower of maximum takeoff weight and the envelope's highest weight.
  * Throws a RangeError when the pilot station is unknown, isn't a seat or seat row or has a fixed weight; when a default weight is needed on a profile not in pounds; when neither minimum fuel nor METO horsepower is given; when the minimum fuel is more than the usable fuel; when a tank's minimum fuel share or full usable fuel is outside its moment table; or when `everyCombination` has more than 20 items to try. A partly filled variable-arm tank outside its moment table throws too, and so does a part with no lateral arm on a profile with lateral data.
  */
 export function findAdverseLoadings(
@@ -166,12 +166,14 @@ export function findAdverseLoadings(
     occupantWeight,
     minimumFuel,
     rule,
-    envelopes: profile.cgEnvelopes.map((envelope, envelopeIndex) => ({
-      envelopeIndex,
-      category: envelope.category,
-      forward: findOne(envelope, 'forward'),
-      aft: findOne(envelope, 'aft'),
-    })),
+    envelopes: profile.cgEnvelopes.map(
+      ({ curtailment: _curtailment, ...envelope }, envelopeIndex) => ({
+        envelopeIndex,
+        category: envelope.category,
+        forward: findOne(envelope, 'forward'),
+        aft: findOne(envelope, 'aft'),
+      }),
+    ),
   };
 }
 

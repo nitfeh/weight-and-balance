@@ -184,6 +184,38 @@ describe('findProfileFileProblems', () => {
     ]);
   });
 
+  it('finds a curtailment uncited until the operator program is cited', () => {
+    const [envelope] = a675.cgEnvelopes;
+    if (envelope === undefined) {
+      throw new RangeError('No envelope');
+    }
+    const curtailed: ProfileFile = {
+      ...a675File,
+      profile: {
+        ...a675,
+        cgEnvelopes: [
+          { ...envelope, curtailment: { forwardMoment: 100, aftMoment: 100 } },
+        ],
+      },
+    };
+    expect(findProfileFileProblems(curtailed)).toEqual([
+      uncited('curtailments'),
+    ]);
+    expect(
+      findProfileFileProblems({
+        ...curtailed,
+        sources: [
+          ...curtailed.sources,
+          {
+            document: 'other',
+            title: 'Weight and balance control program',
+            covers: ['curtailments'],
+          },
+        ],
+      }),
+    ).toEqual([]);
+  });
+
   it('lists uncited parts in part order', () => {
     const file: ProfileFile = {
       ...a675File,
