@@ -9,6 +9,7 @@ import {
   findEnvelopeMaxWeight,
 } from '@/cg-envelope.js';
 import { hasCargoHook } from '@/external-load.js';
+import { findFloorLoad } from '@/floor-loading.js';
 import {
   type BurnSequenceTankLeftOutProblem,
   type BurnSequenceUnknownTankProblem,
@@ -145,6 +146,29 @@ export interface MissingEmptyLateralArmProblem {
   severity: ProfileProblemSeverity;
 }
 
+/** A cargo station's maximum floor load or floor area on a profile with no area unit, so the figure's unit is unknown and it can't be converted. Always an error. */
+export interface MissingAreaUnitProblem {
+  code: 'maxFloorLoadWithoutAreaUnit' | 'floorAreaWithoutAreaUnit';
+  severity: ProfileProblemSeverity;
+  stationId: string;
+}
+
+/** A cargo station's floor area with no maximum floor load, so nothing is checked against it. Always a warning. */
+export interface FloorAreaWithoutMaxFloorLoadProblem {
+  code: 'floorAreaWithoutMaxFloorLoad';
+  severity: ProfileProblemSeverity;
+  stationId: string;
+}
+
+/** A cargo station whose fixed weight alone on its floor area is over its maximum floor load, so every loading is over it. `floorLoad` is the fixed weight divided by the floor area. Always an error. */
+export interface FixedWeightOverMaxFloorLoadProblem {
+  code: 'fixedWeightOverMaxFloorLoad';
+  severity: ProfileProblemSeverity;
+  stationId: string;
+  floorLoad: number;
+  maxFloorLoad: number;
+}
+
 /** A category given to more than one envelope. Always an error. */
 export interface DuplicateCategoryProblem {
   code: 'duplicateCategory';
@@ -258,6 +282,9 @@ export type ProfileProblem =
   | DuplicateIdProblem
   | MissingLateralArmProblem
   | MissingEmptyLateralArmProblem
+  | MissingAreaUnitProblem
+  | FloorAreaWithoutMaxFloorLoadProblem
+  | FixedWeightOverMaxFloorLoadProblem
   | DuplicateCategoryProblem
   | TooFewLateralLimitPointsProblem
   | DuplicateLateralCategoryProblem
@@ -284,7 +311,7 @@ const categoriesWithoutFuel: ReadonlySet<AircraftCategory> = new Set([
   'lighterThanAir',
 ]);
 
-/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it and, on a profile with a cargo hook, above any maximum external-load gross weight, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then on a profile with lateral data the stations, fuel tanks and optional equipment with no lateral arm, or without lateral data any lateral arm given, then repeated envelope categories, then lateral lines by weight with too few points, repeated lateral envelope categories, lateral envelopes whose category no CG envelope has, lateral envelopes whose maximum weight is below their category's CG envelope's, and lateral envelopes on a profile without lateral data, then combined limits naming an unknown station, then burn sequence steps naming an unknown tank and tanks the burn sequence leaves out, then fuel tanks whose moment table stops below usable capacity, then a maximum external-load gross weight with no cargo hook station, then a maximum landing weight line that never reads below the maximum landing weight, nor, on a profile with a cargo hook, the maximum external-load gross weight, between the envelopes' foremost and aftmost points, then empty station and fuel tank lists. Each check lists envelopes, lateral envelopes, stations and combined limits in profile order, the forward line before the aft line and the left before the right, the stations a limit names in the limit's order, burn sequence steps in order, and repeated values in order of first appearance. An empty list means none was found. */
+/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it and, on a profile with a cargo hook, above any maximum external-load gross weight, then lines of any envelope that start above basic empty weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then on a profile with lateral data the stations, fuel tanks and optional equipment with no lateral arm, or without lateral data any lateral arm given, then on a profile with no area unit each cargo station's maximum floor load and floor area, then cargo stations with a floor area and no maximum floor load, and those whose fixed weight alone is over their maximum floor load on their floor area, then repeated envelope categories, then lateral lines by weight with too few points, repeated lateral envelope categories, lateral envelopes whose category no CG envelope has, lateral envelopes whose maximum weight is below their category's CG envelope's, and lateral envelopes on a profile without lateral data, then combined limits naming an unknown station, then burn sequence steps naming an unknown tank and tanks the burn sequence leaves out, then fuel tanks whose moment table stops below usable capacity, then a maximum external-load gross weight with no cargo hook station, then a maximum landing weight line that never reads below the maximum landing weight, nor, on a profile with a cargo hook, the maximum external-load gross weight, between the envelopes' foremost and aftmost points, then empty station and fuel tank lists. Each check lists envelopes, lateral envelopes, stations and combined limits in profile order, the forward line before the aft line and the left before the right, the stations a limit names in the limit's order, burn sequence steps in order, and repeated values in order of first appearance. An empty list means none was found. */
 export function findProfileProblems(
   profile: AircraftProfile,
 ): ProfileProblem[] {
@@ -304,6 +331,8 @@ export function findProfileProblems(
     ...findEmptyWeightCgRangeProblems(profile),
     ...findDuplicateIdProblems(profile),
     ...findLateralArmProblems(profile),
+    ...findAreaUnitProblems(profile),
+    ...findFloorAreaProblems(profile),
     ...findDuplicateCategoryProblems(profile),
     ...findLateralEnvelopeProblems(profile),
     ...findUnknownStationProblems(profile),
@@ -796,6 +825,70 @@ function findLateralArmProblems(
   return missing.length < partCount
     ? [{ code: 'missingEmptyLateralArm', severity: 'error' }]
     : [];
+}
+
+function findAreaUnitProblems(
+  profile: AircraftProfile,
+): MissingAreaUnitProblem[] {
+  if (profile.areaUnit !== undefined) {
+    return [];
+  }
+  return profile.stations.flatMap((station): MissingAreaUnitProblem[] => {
+    if (station.type !== 'cargo') {
+      return [];
+    }
+    const problems: MissingAreaUnitProblem[] = [];
+    if (station.maxFloorLoad !== undefined) {
+      problems.push({
+        code: 'maxFloorLoadWithoutAreaUnit',
+        severity: 'error',
+        stationId: station.id,
+      });
+    }
+    if (station.floorArea !== undefined) {
+      problems.push({
+        code: 'floorAreaWithoutAreaUnit',
+        severity: 'error',
+        stationId: station.id,
+      });
+    }
+    return problems;
+  });
+}
+
+type FloorAreaProblem =
+  FloorAreaWithoutMaxFloorLoadProblem | FixedWeightOverMaxFloorLoadProblem;
+
+function findFloorAreaProblems(profile: AircraftProfile): FloorAreaProblem[] {
+  return profile.stations.flatMap((station): FloorAreaProblem[] => {
+    if (station.type !== 'cargo' || station.floorArea === undefined) {
+      return [];
+    }
+    if (station.maxFloorLoad === undefined) {
+      return [
+        {
+          code: 'floorAreaWithoutMaxFloorLoad',
+          severity: 'warning',
+          stationId: station.id,
+        },
+      ];
+    }
+    if (station.fixedWeight === undefined) {
+      return [];
+    }
+    const floorLoad = findFloorLoad(station.fixedWeight, station.floorArea);
+    return floorLoad > station.maxFloorLoad
+      ? [
+          {
+            code: 'fixedWeightOverMaxFloorLoad',
+            severity: 'error',
+            stationId: station.id,
+            floorLoad,
+            maxFloorLoad: station.maxFloorLoad,
+          },
+        ]
+      : [];
+  });
 }
 
 function findDuplicateCategoryProblems(

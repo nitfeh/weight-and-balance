@@ -9,6 +9,7 @@ const thresholds: CautionThresholds = {
   cgArm: 1,
   phaseWeight: 50,
   stationWeight: 10,
+  floorLoad: 5,
 };
 
 describe('cautionThresholdsSchema', () => {
@@ -30,6 +31,7 @@ describe('cautionThresholdsSchema', () => {
     ['an infinite CG threshold', { cgArm: Number.POSITIVE_INFINITY }],
     ['a negative phase weight threshold', { phaseWeight: -50 }],
     ['a station weight threshold given as text', { stationWeight: '10' }],
+    ['a negative floor load threshold', { floorLoad: -1 }],
     ['an unknown key', { cg: 1 }],
   ])('rejects %s', (_, change) => {
     expect(

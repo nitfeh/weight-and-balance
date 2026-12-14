@@ -9,7 +9,9 @@ import {
   type Station,
   checkCgEnvelopes,
   convertProfile,
+  findLoadingPhases,
   findProfileProblems,
+  findViolations,
 } from '@/weight-and-balance.js';
 
 const lineOf = (problem: ProfileProblem) =>
@@ -2319,5 +2321,190 @@ describe('findProfileProblems: maximum landing weight line', () => {
         .map(({ code }) => code)
         .slice(-2),
     ).toEqual(['maxLandingWeightLineNeverBinds', 'emptyList']);
+  });
+});
+
+describe('findProfileProblems: area unit', () => {
+  // FAA-H-8083-1B, Fig. 8-1 (p. 8-2), with baggage areas of ours.
+  const helicopter: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    maxRampWeight: 2250,
+    maxTakeoffWeight: 2250,
+    maxLandingWeight: 2250,
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1600, arm: 92 },
+          { weight: 2250, arm: 92 },
+        ],
+        aftLimits: [
+          { weight: 1600, arm: 98 },
+          { weight: 2250, arm: 95 },
+        ],
+      },
+    ],
+    basicEmptyWeight: 1545,
+    basicEmptyArm: 101.4,
+    stations: [
+      { type: 'seat', id: 'pilot', arm: 64 },
+      { type: 'cargo', id: 'deck', arm: 100, maxFloorLoad: 115, floorArea: 14 },
+      { type: 'cargo', id: 'pod', arm: 110, floorArea: 4 },
+    ],
+    fuelTanks: [],
+  };
+
+  it('reports each floor load and floor area on a profile with no area unit', () => {
+    expect(
+      findProfileProblems(helicopter).filter(({ code }) =>
+        code.endsWith('WithoutAreaUnit'),
+      ),
+    ).toEqual([
+      {
+        code: 'maxFloorLoadWithoutAreaUnit',
+        severity: 'error',
+        stationId: 'deck',
+      },
+      {
+        code: 'floorAreaWithoutAreaUnit',
+        severity: 'error',
+        stationId: 'deck',
+      },
+      { code: 'floorAreaWithoutAreaUnit', severity: 'error', stationId: 'pod' },
+    ]);
+  });
+
+  it('reports nothing with an area unit', () => {
+    expect(
+      findProfileProblems({ ...helicopter, areaUnit: 'ft2' }).filter(
+        ({ code }) => code.endsWith('WithoutAreaUnit'),
+      ),
+    ).toEqual([]);
+  });
+
+  it('lists them after the lateral arm problems', () => {
+    const codes = findProfileProblems({
+      ...helicopter,
+      stations: [
+        ...helicopter.stations,
+        { type: 'seat', id: 'passenger', arm: 64, lateralArm: -13.5 },
+      ],
+      cgEnvelopes: [...helicopter.cgEnvelopes, ...helicopter.cgEnvelopes],
+    }).map(({ code }) => code);
+    expect(codes.indexOf('missingEmptyLateralArm')).toBeLessThan(
+      codes.indexOf('maxFloorLoadWithoutAreaUnit'),
+    );
+    expect(codes.indexOf('floorAreaWithoutAreaUnit')).toBeLessThan(
+      codes.indexOf('duplicateCategory'),
+    );
+  });
+});
+
+describe('findProfileProblems: floor areas', () => {
+  // FAA-H-8083-1B, Fig. 8-1 (p. 8-2), with cargo areas of ours.
+  const helicopter: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    areaUnit: 'ft2',
+    maxRampWeight: 2250,
+    maxTakeoffWeight: 2250,
+    maxLandingWeight: 2250,
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1600, arm: 92 },
+          { weight: 2250, arm: 92 },
+        ],
+        aftLimits: [
+          { weight: 1600, arm: 98 },
+          { weight: 2250, arm: 95 },
+        ],
+      },
+    ],
+    basicEmptyWeight: 1545,
+    basicEmptyArm: 101.4,
+    stations: [
+      { type: 'seat', id: 'pilot', arm: 64 },
+      { type: 'cargo', id: 'deck', arm: 100, maxFloorLoad: 115, floorArea: 14 },
+      { type: 'cargo', id: 'pod', arm: 110, floorArea: 4 },
+      {
+        type: 'cargo',
+        id: 'kit',
+        arm: 105,
+        fixedWeight: 90,
+        maxFloorLoad: 10,
+        floorArea: 2,
+      },
+      {
+        type: 'cargo',
+        id: 'battery',
+        arm: 120,
+        fixedWeight: 20,
+        maxFloorLoad: 10,
+        floorArea: 2,
+      },
+    ],
+    fuelTanks: [],
+  };
+  const floorCodes = new Set([
+    'floorAreaWithoutMaxFloorLoad',
+    'fixedWeightOverMaxFloorLoad',
+  ]);
+
+  it('warns of a floor area with no maximum floor load, and reports a fixed weight over its floor', () => {
+    // kit: 90 lb on 2 ft² is 45 lb/ft², over 10; battery: 20 on 2 is 10, on it.
+    expect(
+      findProfileProblems(helicopter).filter(({ code }) =>
+        floorCodes.has(code),
+      ),
+    ).toEqual([
+      {
+        code: 'floorAreaWithoutMaxFloorLoad',
+        severity: 'warning',
+        stationId: 'pod',
+      },
+      {
+        code: 'fixedWeightOverMaxFloorLoad',
+        severity: 'error',
+        stationId: 'kit',
+        floorLoad: 45,
+        maxFloorLoad: 10,
+      },
+    ]);
+  });
+
+  it('matches the violation every loading has', () => {
+    const loading = {
+      installedEquipmentIds: [],
+      loads: [],
+      fuelLoads: [],
+      startAndTaxiFuel: 0,
+      fuelBurned: 0,
+    };
+    const phases = findLoadingPhases(helicopter, loading);
+    expect(findViolations(helicopter, phases, [])).toContainEqual({
+      code: 'overMaxAverageFloorLoad',
+      severity: 'error',
+      stationId: 'kit',
+      limit: 10,
+      actual: 45,
+      excess: 35,
+    });
+  });
+
+  it('lists them after the area unit problems', () => {
+    const { areaUnit: _areaUnit, ...withoutAreaUnit } = helicopter;
+    const codes = findProfileProblems({
+      ...withoutAreaUnit,
+      cgEnvelopes: [...helicopter.cgEnvelopes, ...helicopter.cgEnvelopes],
+    }).map(({ code }) => code);
+    expect(codes.lastIndexOf('floorAreaWithoutAreaUnit')).toBeLessThan(
+      codes.indexOf('floorAreaWithoutMaxFloorLoad'),
+    );
+    expect(codes.indexOf('fixedWeightOverMaxFloorLoad')).toBeLessThan(
+      codes.indexOf('duplicateCategory'),
+    );
   });
 });

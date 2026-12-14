@@ -8,6 +8,9 @@ import {
   type ProfileFile,
   type ProfileUnits,
   aircraftProfileSchema,
+  checkFloorLoads,
+  convertArea,
+  convertFloorLoad,
   convertFuelDensity,
   convertLength,
   convertLoading,
@@ -1238,5 +1241,193 @@ describe('convertProfile with a maximum landing weight line', () => {
     expect(codes(profile, loading)).toEqual(['overMaxLandingWeightLine']);
     expect(codes(metric, metricLoading)).toEqual(['overMaxLandingWeightLine']);
     expect(findProfileProblems(metric)).toEqual([]);
+  });
+});
+
+describe('convertArea', () => {
+  // NIST Handbook 44 (2027), Appendix C, p. C-11.
+  it.each([
+    ['square inches to square centimeters', 1, 'in2', 'cm2', 6.4516],
+    ['square feet to square centimeters', 1, 'ft2', 'cm2', 929.0304],
+    ['square feet to square meters', 1, 'ft2', 'm2', 0.09290304],
+    ['square feet to square inches', 12, 'ft2', 'in2', 1728],
+    ['square meters to square millimeters', 1, 'm2', 'mm2', 1_000_000],
+    ['an area to its own unit', 11.28, 'ft2', 'ft2', 11.28],
+  ] as const)('converts %s', (_, area, from, to, expected) => {
+    expect(convertArea(area, from, to)).toBeCloseTo(expected, 9);
+  });
+
+  it('gives the handbook pallets their square feet', () => {
+    // FAA-H-8083-1B p. 9-9 and Fig. 9-28.
+    expect(convertArea(36 * 48, 'in2', 'ft2')).toBe(12);
+    expect(convertArea(48.5 * 33.5, 'in2', 'ft2')).toBe(11.28298611111111);
+  });
+
+  it('throws for an area that is not finite', () => {
+    expect(() => convertArea(Number.NaN, 'ft2', 'm2')).toThrow(RangeError);
+  });
+});
+
+describe('convertFloorLoad', () => {
+  it.each([
+    [100, 'kg', 'm2', 488.24276363830506],
+    [115, 'kg', 'm2', 561.4791781840509],
+    [169, 'kg', 'm2', 825.1302705487357],
+    [100, 'lb', 'in2', 0.6944444444444445],
+    [100, 'lb', 'ft2', 100],
+  ] as const)(
+    'converts %s lb per square foot to %s per %s',
+    (floorLoad, weightUnit, areaUnit, expected) => {
+      expect(
+        convertFloorLoad(
+          floorLoad,
+          { weightUnit: 'lb', areaUnit: 'ft2' },
+          { weightUnit, areaUnit },
+        ),
+      ).toBe(expected);
+    },
+  );
+
+  it('throws for a floor load that is not finite', () => {
+    expect(() =>
+      convertFloorLoad(
+        Number.POSITIVE_INFINITY,
+        { weightUnit: 'lb', areaUnit: 'ft2' },
+        { weightUnit: 'kg', areaUnit: 'm2' },
+      ),
+    ).toThrow(RangeError);
+  });
+});
+
+describe('convertProfile and convertLoading with floor loads', () => {
+  const profile: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    areaUnit: 'ft2',
+    basicEmptyWeight: 9005,
+    basicEmptyArm: 288,
+    maxRampWeight: 16600,
+    maxTakeoffWeight: 16600,
+    maxLandingWeight: 16000,
+    stations: [
+      {
+        type: 'cargo',
+        id: 'sectionA',
+        arm: 225,
+        maxWeight: 600,
+        maxFloorLoad: 100,
+        floorArea: 12,
+      },
+      { type: 'seat', id: 'pilot', arm: 130 },
+    ],
+    fuelTanks: [],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [{ weight: 16600, arm: 270 }],
+        aftLimits: [{ weight: 16600, arm: 300 }],
+      },
+    ],
+  };
+  const loading: Loading = {
+    installedEquipmentIds: [],
+    loads: [
+      { stationId: 'sectionA', kind: 'object', weight: 450, contactArea: 4.5 },
+      { stationId: 'sectionA', kind: 'object', weight: 100 },
+    ],
+    fuelLoads: [],
+    startAndTaxiFuel: 0,
+    fuelBurned: 0,
+  };
+  const metric: ProfileUnits = {
+    weightUnit: 'kg',
+    lengthUnit: 'm',
+    areaUnit: 'm2',
+  };
+
+  it('converts the floor load and floor area to the target area unit', () => {
+    const converted = convertProfile(profile, metric);
+    expect(converted.areaUnit).toBe('m2');
+    expect(converted.stations[0]).toEqual({
+      type: 'cargo',
+      id: 'sectionA',
+      arm: 5.715,
+      maxWeight: 272.155422,
+      maxFloorLoad: 488.24276363830506,
+      floorArea: 1.11483648,
+    });
+    expect(aircraftProfileSchema.parse(converted)).toEqual(converted);
+  });
+
+  it('converts each contact area and adds none', () => {
+    expect(convertLoading(profile, loading, metric).loads).toEqual([
+      {
+        stationId: 'sectionA',
+        kind: 'object',
+        weight: 204.1165665,
+        contactArea: 0.41806368,
+      },
+      { stationId: 'sectionA', kind: 'object', weight: 45.359237 },
+    ]);
+  });
+
+  it('keeps the area unit when the target has none, giving kilograms per square foot', () => {
+    const converted = convertProfile(profile, {
+      weightUnit: 'kg',
+      lengthUnit: 'in',
+    });
+    expect(converted.areaUnit).toBe('ft2');
+    expect(converted.stations[0]).toMatchObject({
+      maxFloorLoad: 45.359237,
+      floorArea: 12,
+    });
+    expect(
+      convertLoading(profile, loading, { weightUnit: 'kg', lengthUnit: 'in' })
+        .loads[0]?.contactArea,
+    ).toBe(4.5);
+  });
+
+  it('converts a floor load by weight alone on a profile with no area unit', () => {
+    const { areaUnit: _, ...withoutUnit } = profile;
+    const converted = convertProfile(withoutUnit, metric);
+    expect(converted.areaUnit).toBeUndefined();
+    expect('areaUnit' in converted).toBe(false);
+    expect(converted.stations[0]).toMatchObject({
+      maxFloorLoad: 45.359237,
+      floorArea: 12,
+    });
+    expect(
+      convertLoading(withoutUnit, loading, metric).loads[0]?.contactArea,
+    ).toBe(4.5);
+  });
+
+  it('can move a load on its floor limit over it by a unit in the last place', () => {
+    // 25 lb on 0.25 square feet is exactly 100 lb per square foot. In kg and
+    // square meters the floor load rounds one floating-point number above the
+    // converted limit, as about a quarter of loadings on a limit do.
+    const onLimit: Loading = {
+      ...loading,
+      loads: [
+        {
+          stationId: 'sectionA',
+          kind: 'object',
+          weight: 25,
+          contactArea: 0.25,
+        },
+      ],
+    };
+    expect(checkFloorLoads(profile, onLimit.loads).loads[0]).toMatchObject({
+      floorLoad: 100,
+      isWithinMaxFloorLoad: true,
+    });
+    const converted = checkFloorLoads(
+      convertProfile(profile, metric),
+      convertLoading(profile, onLimit, metric).loads,
+    ).loads[0];
+    expect(converted).toMatchObject({
+      floorLoad: 488.2427636383051,
+      maxFloorLoad: 488.24276363830506,
+      isWithinMaxFloorLoad: false,
+    });
   });
 });

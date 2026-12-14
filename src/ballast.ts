@@ -22,6 +22,7 @@ import {
 import type { CgPathPoint } from '@/cg-path.js';
 import { checkEmptyWeightCgRange } from '@/empty-weight-cg-range.js';
 import { isCheckedAtEnvelopeTop } from '@/external-load.js';
+import { checkFloorLoads } from '@/floor-loading.js';
 import {
   findMomentTableRange,
   findTankBallastFuel,
@@ -107,7 +108,7 @@ export interface PermanentBallast {
 
 /**
  * Returns the least temporary ballast at a station that brings a loading within one envelope category's limits for a goal, with the loading carrying it as an object load. `withinFlightLimits` clears every error, and the CG path from takeoff to the last landing, the farthest destination alternate's when the loading has alternates; `withinAllLimits` clears every warning as well, and the whole CG path to the last landing. Envelope and lateral-envelope violations of other categories are left out. Each weight is judged by findViolations and checkCgPath; the least is a weight they pass, with none found below it that passes, its boundary narrowed until the next floating-point number down fails. Within the checks' rounding, a few dozen units in the last place, passing and failing can alternate, so a weight a little lower may pass too.
- * Returns `blocked` with the violations the ballast can't change when another station or a combined limit without the station is over its maximum.
+ * Returns `blocked` with the violations the ballast can't change when another station, a combined limit without the station, another station's average floor load or a load's floor load is over its maximum. The ballast load has no contact area, so its own floor load is not checked; its weight counts in the station's average floor load.
  * Throws a RangeError for any problem findLoadingPhases throws for, when the category has no envelope, and when the station is unknown, isn't a seat, seat row or cargo station, has a fixed weight, or is a seat or seat row with no free seat.
  */
 export function findTemporaryBallast(
@@ -129,7 +130,10 @@ export function findTemporaryBallast(
         !(profile.combinedLimits ?? []).some(
           ({ id, stationIds }) =>
             id === violation.combinedLimitId && stationIds.includes(station.id),
-        )),
+        )) ||
+      (violation.code === 'overMaxAverageFloorLoad' &&
+        violation.stationId !== station.id) ||
+      violation.code === 'overMaxFloorLoad',
   );
   if (blocking.length > 0) {
     return { status: 'blocked', violations: blocking };
@@ -160,6 +164,12 @@ export function findTemporaryBallast(
         ),
       )
       .map(({ weightMargin }) => weightMargin),
+    ...checkFloorLoads(profile, loading.loads)
+      .stations.filter((check) => check.stationId === station.id)
+      .map(
+        ({ maxFloorLoad, floorArea, weight }) =>
+          maxFloorLoad * floorArea - weight,
+      ),
   );
 
   const goalSpec: Goal = {
@@ -184,7 +194,7 @@ export function findTemporaryBallast(
 
 /**
  * Returns the least ballast fuel, shared among the given tanks in proportion to their usable capacity, that keeps a loading within one envelope category's limits all the way to flight fuel exhausted: every error, at each destination alternate's landing and its aerodrome too, every violation at zero fuel, the CG at zero fuel with the landing gear retracted on a profile with a gear retraction moment change, as at takeoff and landing, the zero fuel weight against the maximum landing weight line on a profile with one, as at landing, and the CG path from takeoff until no usable fuel is left, as checkCgPath checks it with `toFuelExhausted`. Past the destination's landing the fuel burns by the burn sequence, each step burning at most what its tanks hold, and then from every tank together. Where a tank's fuel, with its ballast fuel, is below its moment table's lowest row, the table gives no moment, so the path there is checked only where the tank reaches that row and where it is empty; a weight with a tank below its table where a step ends, or before landing, doesn't meet the goal. Ballast fuel is added to any the loading already lists. Each weight is judged by findViolations and the CG path's stretches outside each envelope; the least is a weight they pass, with none found below it that passes, its boundary narrowed until the next floating-point number down fails. Within the checks' rounding, a few dozen units in the last place, passing and failing can alternate, so a weight a little lower may pass too.
- * Returns `blocked` with the violations ballast fuel can't change when a station or combined limit is over its maximum.
+ * Returns `blocked` with the violations ballast fuel can't change when a station, a combined limit, a station's average floor load or a load's floor load is over its maximum.
  * Throws a RangeError for any problem findLoadingPhases throws for, when the category has no envelope, and when no tank is given or a tank is unknown or given twice.
  */
 export function findBallastFuel(
@@ -211,7 +221,10 @@ export function findBallastFuel(
 
   const blocking = findViolations(profile, phases, loading.loads).filter(
     ({ code }) =>
-      code === 'overStationMaxWeight' || code === 'overCombinedMaxWeight',
+      code === 'overStationMaxWeight' ||
+      code === 'overCombinedMaxWeight' ||
+      code === 'overMaxAverageFloorLoad' ||
+      code === 'overMaxFloorLoad',
   );
   if (blocking.length > 0) {
     return { status: 'blocked', violations: blocking };
@@ -735,6 +748,12 @@ function findGoalMargins(
       weightMargin,
     } of stationChecks.combinedLimits) {
       margins.set(`combinedLimit:${combinedLimitId}`, weightMargin);
+    }
+    for (const { stationId, floorLoadMargin } of checkFloorLoads(
+      profile,
+      loading.loads,
+    ).stations) {
+      margins.set(`floorLoad:${stationId}`, floorLoadMargin);
     }
 
     const runs = findGoalPath(profile, loading, goal);

@@ -1571,3 +1571,149 @@ describe('findViolations: maximum landing weight line', () => {
     expect(limit).toBeCloseTo(3243.821, 3);
   });
 });
+
+// Ours, with FAA-H-8083-1B Fig. 9-51's sections A and B (600 lb, concentrated
+// cargo loads at most 100 lb per square foot). Floor areas and the rest are ours.
+const floorHold: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  areaUnit: 'ft2',
+  basicEmptyWeight: 9005,
+  basicEmptyArm: 288,
+  maxRampWeight: 16600,
+  maxTakeoffWeight: 16600,
+  maxLandingWeight: 16000,
+  maxZeroFuelWeight: 14000,
+  stations: [
+    {
+      type: 'cargo',
+      id: 'sectionA',
+      arm: 225,
+      maxWeight: 600,
+      maxFloorLoad: 100,
+      floorArea: 12,
+    },
+    {
+      type: 'cargo',
+      id: 'sectionB',
+      arm: 255,
+      maxWeight: 600,
+      maxFloorLoad: 100,
+      floorArea: 12,
+    },
+    {
+      type: 'cargo',
+      id: 'aftHold',
+      arm: 533,
+      maxWeight: 565,
+      maxFloorLoad: 100,
+      floorArea: 2,
+    },
+  ],
+  fuelTanks: [{ id: 'main', arm: 300, capacity: 2312, unusableFuel: 10 }],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 7000, arm: 270 },
+        { weight: 16600, arm: 270 },
+      ],
+      aftLimits: [
+        { weight: 7000, arm: 300 },
+        { weight: 16600, arm: 300 },
+      ],
+    },
+  ],
+};
+
+const floorLoading: Loading = {
+  installedEquipmentIds: [],
+  loads: [
+    { stationId: 'sectionA', kind: 'object', weight: 450, contactArea: 4.5 },
+    { stationId: 'sectionA', kind: 'object', weight: 100 },
+    { stationId: 'sectionB', kind: 'object', weight: 300, contactArea: 2.5 },
+  ],
+  fuelLoads: [{ tankId: 'main', basis: 'usable', weight: 1000 }],
+  startAndTaxiFuel: 0,
+  fuelBurned: 0,
+};
+
+const overFloorLoad = {
+  code: 'overMaxFloorLoad',
+  severity: 'error',
+  stationId: 'sectionB',
+  loadIndex: 2,
+  limit: 100,
+  actual: 120,
+  excess: 20,
+} as const;
+
+describe('findViolations with floor loads', () => {
+  it('reports each load over its floor load after the station limits', () => {
+    const loading: Loading = {
+      ...floorLoading,
+      loads: [
+        ...floorLoading.loads,
+        { stationId: 'aftHold', kind: 'object', weight: 600 },
+      ],
+    };
+    expect(findLoadingViolations(floorHold, loading)).toEqual([
+      {
+        code: 'overStationMaxWeight',
+        severity: 'error',
+        stationId: 'aftHold',
+        limit: 565,
+        actual: 600,
+        excess: 35,
+      },
+      {
+        code: 'overMaxAverageFloorLoad',
+        severity: 'error',
+        stationId: 'aftHold',
+        limit: 100,
+        actual: 300,
+        excess: 200,
+      },
+      overFloorLoad,
+    ]);
+  });
+
+  it('passes a load on its floor limit and leaves one with no contact area unchecked', () => {
+    const loading: Loading = {
+      ...floorLoading,
+      loads: floorLoading.loads.map((load, index) =>
+        index === 2 ? { ...load, contactArea: 3 } : load,
+      ),
+    };
+    expect(findLoadingViolations(floorHold, loading)).toEqual([]);
+  });
+
+  it('puts every category out of balance for a floor load over its maximum', () => {
+    const phases = findLoadingPhases(floorHold, floorLoading);
+    expect(findCategoryBalances(floorHold, phases, floorLoading.loads)).toEqual(
+      [{ category: 'normal', isInBalance: false }],
+    );
+  });
+
+  it('does not check an object at a seat against a floor limit', () => {
+    const profile: AircraftProfile = {
+      ...floorHold,
+      stations: [
+        ...floorHold.stations,
+        { type: 'seat', id: 'jumpSeat', arm: 280 },
+      ],
+    };
+    const loading: Loading = {
+      ...floorLoading,
+      loads: [
+        {
+          stationId: 'jumpSeat',
+          kind: 'object',
+          weight: 150,
+          contactArea: 0.5,
+        },
+      ],
+    };
+    expect(findLoadingViolations(profile, loading)).toEqual([]);
+  });
+});

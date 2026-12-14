@@ -7,11 +7,13 @@ import {
   type MaxLandingWeightLine,
   type TemporaryBallastGoal,
   checkCgPath,
+  checkFloorLoads,
   convertLateralMomentLimitsToArms,
   convertLoading,
   convertProfile,
   findAdverseLoadings,
   findBallastFuel,
+  findCautions,
   findCgAfterWeightChange,
   findLoadingPhases,
   findPermanentBallast,
@@ -1943,5 +1945,278 @@ describe('ballast: maximum landing weight line', () => {
         'normal',
       ),
     ).toMatchObject({ status: 'found', weight: 0 });
+  });
+});
+
+// Ours, with FAA-H-8083-1B Fig. 9-51's sections A and B (600 lb, concentrated
+// cargo loads at most 100 lb per square foot). Floor areas and the rest are ours.
+const floorHold: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  areaUnit: 'ft2',
+  basicEmptyWeight: 9005,
+  basicEmptyArm: 288,
+  maxRampWeight: 16600,
+  maxTakeoffWeight: 16600,
+  maxLandingWeight: 16000,
+  maxZeroFuelWeight: 14000,
+  stations: [
+    {
+      type: 'cargo',
+      id: 'sectionA',
+      arm: 225,
+      maxWeight: 600,
+      maxFloorLoad: 100,
+      floorArea: 12,
+    },
+    {
+      type: 'cargo',
+      id: 'sectionB',
+      arm: 255,
+      maxWeight: 600,
+      maxFloorLoad: 100,
+      floorArea: 12,
+    },
+    {
+      type: 'cargo',
+      id: 'aftHold',
+      arm: 533,
+      maxWeight: 565,
+      maxFloorLoad: 100,
+      floorArea: 2,
+    },
+  ],
+  fuelTanks: [{ id: 'main', arm: 300, capacity: 2312, unusableFuel: 10 }],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 7000, arm: 270 },
+        { weight: 16600, arm: 270 },
+      ],
+      aftLimits: [
+        { weight: 7000, arm: 300 },
+        { weight: 16600, arm: 300 },
+      ],
+    },
+  ],
+};
+
+const floorLoading: Loading = {
+  installedEquipmentIds: [],
+  loads: [
+    { stationId: 'sectionA', kind: 'object', weight: 450, contactArea: 4.5 },
+    { stationId: 'sectionA', kind: 'object', weight: 100 },
+    { stationId: 'sectionB', kind: 'object', weight: 300, contactArea: 2.5 },
+  ],
+  fuelLoads: [{ tankId: 'main', basis: 'usable', weight: 1000 }],
+  startAndTaxiFuel: 0,
+  fuelBurned: 0,
+};
+
+const overFloorLoad = {
+  code: 'overMaxFloorLoad',
+  severity: 'error',
+  stationId: 'sectionB',
+  loadIndex: 2,
+  limit: 100,
+  actual: 120,
+  excess: 20,
+} as const;
+
+describe('ballast with floor loads', () => {
+  const forward: AircraftProfile = {
+    ...floorHold,
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 7000, arm: 286 },
+          { weight: 16600, arm: 286 },
+        ],
+        aftLimits: [
+          { weight: 7000, arm: 300 },
+          { weight: 16600, arm: 300 },
+        ],
+      },
+    ],
+  };
+  const forwardLoading: Loading = {
+    ...floorLoading,
+    loads: [
+      { stationId: 'sectionA', kind: 'object', weight: 450, contactArea: 4.5 },
+      { stationId: 'sectionB', kind: 'object', weight: 300, contactArea: 3 },
+    ],
+  };
+
+  it('is blocked by a load over its floor load', () => {
+    expect(
+      findTemporaryBallast(
+        floorHold,
+        floorLoading,
+        'sectionA',
+        'normal',
+        'withinFlightLimits',
+      ),
+    ).toEqual({ status: 'blocked', violations: [overFloorLoad] });
+    expect(
+      findBallastFuel(floorHold, floorLoading, ['main'], 'normal'),
+    ).toEqual({ status: 'blocked', violations: [overFloorLoad] });
+  });
+
+  it('is blocked by another station over its average floor load', () => {
+    const loading: Loading = {
+      ...forwardLoading,
+      loads: [
+        ...forwardLoading.loads,
+        { stationId: 'aftHold', kind: 'object', weight: 250 },
+      ],
+    };
+    const blocked = {
+      status: 'blocked',
+      violations: [
+        {
+          code: 'overMaxAverageFloorLoad',
+          severity: 'error',
+          stationId: 'aftHold',
+          limit: 100,
+          actual: 125,
+          excess: 25,
+        },
+      ],
+    };
+    expect(
+      findTemporaryBallast(
+        forward,
+        loading,
+        'sectionB',
+        'normal',
+        'withinFlightLimits',
+      ),
+    ).toEqual(blocked);
+    expect(findBallastFuel(forward, loading, ['main'], 'normal')).toEqual(
+      blocked,
+    );
+  });
+
+  it('leaves the ballast load unchecked on its own and counts it in the average', () => {
+    const result = findTemporaryBallast(
+      forward,
+      forwardLoading,
+      'aftHold',
+      'normal',
+      'withinFlightLimits',
+    );
+    expect(result.status).toBe('found');
+    if (result.status !== 'found') {
+      return;
+    }
+    expect(result.weight).toBeCloseTo(19.1902834, 6);
+    const checks = checkFloorLoads(forward, result.loading.loads);
+    expect(checks.withoutContactArea).toEqual([
+      { loadIndex: 2, stationId: 'aftHold' },
+    ]);
+    expect(checks.stations[2]?.weight).toBe(result.weight);
+    const phases = findLoadingPhases(forward, result.loading);
+    expect(findCautions(forward, phases, result.loading.loads, {})).toEqual([
+      { code: 'floorLoadNotChecked', stationId: 'aftHold', loadIndex: 2 },
+    ]);
+  });
+
+  it('stops at the station average floor load', () => {
+    const tight: AircraftProfile = {
+      ...forward,
+      stations: forward.stations.map((station) =>
+        station.id === 'aftHold' ? { ...station, floorArea: 0.1 } : station,
+      ),
+    };
+    const result = findTemporaryBallast(
+      tight,
+      forwardLoading,
+      'aftHold',
+      'normal',
+      'withinFlightLimits',
+    );
+    expect(result.status).toBe('none');
+    expect(result.status === 'none' && result.cgOnlyWeight).toBeCloseTo(
+      19.1902834,
+      6,
+    );
+  });
+});
+
+describe('findPermanentBallast with a floor load', () => {
+  // Ours: 1,700 lb at +34, forward of +35; ballast at +120 brings it to +35 at
+  // 1,700 ÷ 85 = 20 lb. The aft adverse loading, the pilot at +37, 50 lb of
+  // fuel at +40 and the cargo area at +120, is 2,040 lb at +39.456 with the
+  // 100 lb its floor holds (50 lb/ft² on 2 ft²), within +41; with its 200 lb
+  // maximum it would be 2,140 lb at +43.220.
+  const profile: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    areaUnit: 'ft2',
+    basicEmptyWeight: 1700,
+    basicEmptyArm: 34,
+    maxRampWeight: 2400,
+    maxTakeoffWeight: 2400,
+    maxLandingWeight: 2400,
+    stations: [
+      { type: 'seat', id: 'pilot', arm: 37 },
+      {
+        type: 'cargo',
+        id: 'aft',
+        arm: 120,
+        maxWeight: 200,
+        maxFloorLoad: 50,
+        floorArea: 2,
+      },
+    ],
+    fuelTanks: [{ id: 'main', arm: 40, capacity: 300, unusableFuel: 0 }],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1500, arm: 35 },
+          { weight: 2400, arm: 35 },
+        ],
+        aftLimits: [
+          { weight: 1500, arm: 41 },
+          { weight: 2400, arm: 41 },
+        ],
+      },
+    ],
+  };
+  const options = {
+    installedEquipmentIds: [],
+    arm: 120,
+    category: 'normal',
+    adverseLoading: { pilotStationId: 'pilot', minimumFuel: 50 },
+  };
+
+  it('finds the ballast with the cargo area at the weight its floor holds', () => {
+    const result = findPermanentBallast(profile, options);
+    expect(result.envelope.status).toBe('found');
+    if (result.envelope.status === 'none') {
+      return;
+    }
+    expect(result.envelope.weight).toBeCloseTo(20, 12);
+    const [normal] = result.envelope.adverseLoadings.envelopes;
+    expect(normal?.aft.weight).toBeCloseTo(2040, 12);
+    expect(normal?.aft.arm).toBeCloseTo(80490 / 2040, 12);
+    expect(normal?.aft.check.status).toBe('within');
+  });
+
+  it('gives adverseLoadingOutside without the floor', () => {
+    const result = findPermanentBallast(
+      {
+        ...profile,
+        stations: [
+          { type: 'seat', id: 'pilot', arm: 37 },
+          { type: 'cargo', id: 'aft', arm: 120, maxWeight: 200 },
+        ],
+      },
+      options,
+    );
+    expect(result.envelope.status).toBe('adverseLoadingOutside');
   });
 });

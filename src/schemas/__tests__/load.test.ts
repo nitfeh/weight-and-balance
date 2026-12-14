@@ -14,6 +14,16 @@ describe('loadSchema', () => {
     expect(loadSchema.parse(bag)).toEqual(bag);
   });
 
+  it('accepts a contact area', () => {
+    const pallet = {
+      stationId: 'hold',
+      kind: 'object',
+      weight: 857.5,
+      contactArea: 11.28,
+    };
+    expect(loadSchema.parse(pallet)).toEqual(pallet);
+  });
+
   it('accepts a zero weight and keeps it', () => {
     const empty = { ...pilot, weight: 0 };
     expect(loadSchema.parse(empty)).toEqual(empty);
@@ -27,6 +37,13 @@ describe('loadSchema', () => {
     ['an unknown kind', { ...pilot, kind: 'animal' }],
     ['a missing kind', { stationId: 'pilot', weight: 170 }],
     ['a misspelled key', { stationId: 'pilot', kind: 'person', wieght: 170 }],
+    ['a zero contact area', { ...pilot, contactArea: 0 }],
+    ['a negative contact area', { ...pilot, contactArea: -1 }],
+    ['a contact area of NaN', { ...pilot, contactArea: Number.NaN }],
+    [
+      'an infinite contact area',
+      { ...pilot, contactArea: Number.POSITIVE_INFINITY },
+    ],
   ])('rejects %s', (_, load) => {
     expect(loadSchema.safeParse(load).success).toBe(false);
   });

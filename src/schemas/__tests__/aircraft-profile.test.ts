@@ -56,6 +56,28 @@ describe('aircraftProfileSchema', () => {
     expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
   });
 
+  it('accepts an area unit and a cargo area with a floor limit', () => {
+    const profile: AircraftProfile = {
+      ...c172s,
+      areaUnit: 'ft2',
+      stations: [{ ...cargo, maxFloorLoad: 100, floorArea: 6 }],
+    };
+    expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+  });
+
+  it('accepts a floor limit with no area unit, which is a profile problem', () => {
+    const profile: AircraftProfile = {
+      ...c172s,
+      stations: [{ ...cargo, maxFloorLoad: 100 }],
+    };
+    expect(aircraftProfileSchema.parse(profile)).toEqual(profile);
+  });
+
+  it('rejects an unknown area unit', () => {
+    const profile = { ...c172s, areaUnit: 'sqft' };
+    expect(aircraftProfileSchema.safeParse(profile).success).toBe(false);
+  });
+
   it('accepts a profile with a combined limit', () => {
     // FAA-H-8083-1B, Fig. 5-1: areas A and B share a 160 lb maximum.
     const profile: AircraftProfile = {

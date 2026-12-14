@@ -30,11 +30,13 @@ export const seatRowStationSchema = z.strictObject({
 });
 export type SeatRowStation = z.infer<typeof seatRowStationSchema>;
 
-/** A cargo or baggage area. */
+/** A cargo or baggage area. `maxFloorLoad` is the most weight a load may put on each unit of floor area, in the profile's weight unit per its area unit; with it, `floorArea` is the area's floor, in the profile's area unit, which the station's whole weight may not load past `maxFloorLoad` on average. */
 export const cargoStationSchema = z.strictObject({
   type: z.literal('cargo'),
   ...stationFields,
   ...fixedWeightField,
+  maxFloorLoad: z.number().positive().optional(),
+  floorArea: z.number().positive().optional(),
 });
 export type CargoStation = z.infer<typeof cargoStationSchema>;
 

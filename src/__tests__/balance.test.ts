@@ -494,3 +494,91 @@ describe('findCategoryBalances: aerodromes and destination alternates', () => {
     ]);
   });
 });
+
+// Ours, with FAA-H-8083-1B Fig. 9-51's sections A and B (600 lb, concentrated
+// cargo loads at most 100 lb per square foot). Floor areas and the rest are ours.
+const floorHold: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  areaUnit: 'ft2',
+  basicEmptyWeight: 9005,
+  basicEmptyArm: 288,
+  maxRampWeight: 16600,
+  maxTakeoffWeight: 16600,
+  maxLandingWeight: 16000,
+  maxZeroFuelWeight: 14000,
+  stations: [
+    {
+      type: 'cargo',
+      id: 'sectionA',
+      arm: 225,
+      maxWeight: 600,
+      maxFloorLoad: 100,
+      floorArea: 12,
+    },
+    {
+      type: 'cargo',
+      id: 'sectionB',
+      arm: 255,
+      maxWeight: 600,
+      maxFloorLoad: 100,
+      floorArea: 12,
+    },
+    {
+      type: 'cargo',
+      id: 'aftHold',
+      arm: 533,
+      maxWeight: 565,
+      maxFloorLoad: 100,
+      floorArea: 2,
+    },
+  ],
+  fuelTanks: [{ id: 'main', arm: 300, capacity: 2312, unusableFuel: 10 }],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 7000, arm: 270 },
+        { weight: 16600, arm: 270 },
+      ],
+      aftLimits: [
+        { weight: 7000, arm: 300 },
+        { weight: 16600, arm: 300 },
+      ],
+    },
+  ],
+};
+
+const floorLoading: Loading = {
+  installedEquipmentIds: [],
+  loads: [
+    { stationId: 'sectionA', kind: 'object', weight: 450, contactArea: 4.5 },
+    { stationId: 'sectionA', kind: 'object', weight: 100 },
+    { stationId: 'sectionB', kind: 'object', weight: 300, contactArea: 2.5 },
+  ],
+  fuelLoads: [{ tankId: 'main', basis: 'usable', weight: 1000 }],
+  startAndTaxiFuel: 0,
+  fuelBurned: 0,
+};
+
+describe('findCategoryBalances with floor loads', () => {
+  it('is out of balance for an average floor load over its maximum', () => {
+    const loading: Loading = {
+      ...floorLoading,
+      loads: [{ stationId: 'aftHold', kind: 'object', weight: 201 }],
+    };
+    expect(findLoadingBalances(floorHold, loading)).toEqual([
+      { category: 'normal', isInBalance: false },
+    ]);
+  });
+
+  it('stays in balance with a load whose floor load is not checked', () => {
+    const loading: Loading = {
+      ...floorLoading,
+      loads: [{ stationId: 'aftHold', kind: 'object', weight: 200 }],
+    };
+    expect(findLoadingBalances(floorHold, loading)).toEqual([
+      { category: 'normal', isInBalance: true },
+    ]);
+  });
+});

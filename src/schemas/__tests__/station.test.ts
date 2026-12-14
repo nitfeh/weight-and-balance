@@ -37,6 +37,18 @@ describe('stationSchema', () => {
     expect(stationSchema.parse(station)).toEqual(station);
   });
 
+  it('accepts a maximum floor load and a floor area on a cargo area', () => {
+    // MD 500 RFM, CSP-HE/HS-1, p. 2-4: cargo deck 1,300 lb at 115 lb per square
+    // foot. The floor area is ours.
+    const deck = {
+      ...cargo,
+      maxWeight: 1300,
+      maxFloorLoad: 115,
+      floorArea: 14,
+    };
+    expect(stationSchema.parse(deck)).toEqual(deck);
+  });
+
   it('accepts a station with no maximum weight', () => {
     const station = { type: 'cargo', id: 'baggage', arm: 95 };
     expect(stationSchema.safeParse(station).success).toBe(true);
@@ -122,6 +134,23 @@ describe('stationSchema', () => {
     ['a zero hook rating', { ...cargoHook, maxWeight: 0 }],
     ['a fixed weight on a cargo hook', { ...cargoHook, fixedWeight: 50 }],
     ['contents on a cargo hook', { ...cargoHook, contents: 'oil' }],
+    ['a zero maximum floor load', { ...cargo, maxFloorLoad: 0 }],
+    ['a negative floor area', { ...cargo, floorArea: -1 }],
+    [
+      'an infinite maximum floor load',
+      { ...cargo, maxFloorLoad: Number.POSITIVE_INFINITY },
+    ],
+    ['a floor area of NaN', { ...cargo, floorArea: Number.NaN }],
+    ['a maximum floor load on a seat', { ...seat, maxFloorLoad: 100 }],
+    ['a floor area on a row of seats', { ...seatRow, floorArea: 10 }],
+    [
+      'a maximum floor load on an aircraft item',
+      { ...aircraftItem, maxFloorLoad: 100 },
+    ],
+    [
+      'a maximum floor load on a cargo hook',
+      { ...cargoHook, maxFloorLoad: 100 },
+    ],
   ])('rejects %s', (_, station) => {
     expect(stationSchema.safeParse(station).success).toBe(false);
   });

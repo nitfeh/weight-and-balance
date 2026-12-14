@@ -12,6 +12,8 @@ import type { OilDensity } from '@/schemas/oil-density.js';
 import type { ProfileFile } from '@/schemas/profile-file.js';
 import type { Station } from '@/schemas/station.js';
 import type {
+  AreaUnit,
+  FloorLoadUnits,
   LengthUnit,
   ProfileUnits,
   VolumeUnit,
@@ -22,7 +24,9 @@ import type {
 // 453.592 37 grams (p. C-27); 1 inch is 2.54 centimeters and 1 foot 0.3048
 // meter (p. C-21); 1 US gallon is 231 cubic inches (p. C-25), which is
 // 3.785 411 784 liters (p. C-16), and 1 liquid quart is 57.75 cubic inches
-// (p. C-26), a quarter of that.
+// (p. C-26), a quarter of that. 1 square inch is 6.4516 square centimeters
+// and 1 square foot 929.0304 square centimeters (p. C-11), the squares of the
+// length equivalents.
 const kilogramsPer: Record<WeightUnit, number> = {
   lb: 0.45359237,
   kg: 1,
@@ -34,6 +38,14 @@ const millimetersPer: Record<LengthUnit, number> = {
   m: 1000,
   cm: 10,
   mm: 1,
+};
+
+const squareMillimetersPer: Record<AreaUnit, number> = {
+  in2: 645.16,
+  ft2: 92903.04,
+  m2: 1_000_000,
+  cm2: 100,
+  mm2: 1,
 };
 
 const litersPer: Record<VolumeUnit, number> = {
@@ -60,6 +72,29 @@ export function convertLength(
   return convertValue('Length', length, millimetersPer, fromUnit, toUnit);
 }
 
+/** Returns an area, such as a floor or contact area, in another area unit. Throws a RangeError when the area isn't finite. */
+export function convertArea(
+  area: number,
+  fromUnit: AreaUnit,
+  toUnit: AreaUnit,
+): number {
+  return convertValue('Area', area, squareMillimetersPer, fromUnit, toUnit);
+}
+
+/** Returns a floor load, weight per area, in another weight and area unit. Throws a RangeError when the floor load isn't finite. */
+export function convertFloorLoad(
+  floorLoad: number,
+  from: FloorLoadUnits,
+  to: FloorLoadUnits,
+): number {
+  // A target area unit holds this many source area units.
+  return convertArea(
+    convertWeight(floorLoad, from.weightUnit, to.weightUnit),
+    to.areaUnit,
+    from.areaUnit,
+  );
+}
+
 /** Returns a volume in another volume unit. Throws a RangeError when the volume isn't finite. */
 export function convertVolume(
   volume: number,
@@ -82,7 +117,7 @@ export function convertMoment(
   );
 }
 
-/** Returns the profile with every weight, arm, lateral arm and moment in `units`. */
+/** Returns the profile with every weight, arm, lateral arm and moment in `units`, and its floor areas and floor loads in `units.areaUnit`, or in the profile's area unit when `units` has none: a profile in lb and ft² converted to kg alone has its floor loads in kg/ft². On a profile with no area unit, floor loads are converted by weight alone and floor areas kept. */
 export function convertProfile(
   profile: AircraftProfile,
   units: ProfileUnits,
@@ -99,6 +134,21 @@ export function convertProfile(
     weight: weight(limit.weight),
     arm: length(limit.arm),
   });
+  const fromAreaUnit = profile.areaUnit;
+  const areaUnit =
+    fromAreaUnit === undefined ? undefined : (units.areaUnit ?? fromAreaUnit);
+  const area = (value: number): number =>
+    fromAreaUnit === undefined || areaUnit === undefined
+      ? value
+      : convertArea(value, fromAreaUnit, areaUnit);
+  const floorLoad = (value: number): number =>
+    fromAreaUnit === undefined || areaUnit === undefined
+      ? weight(value)
+      : convertFloorLoad(
+          value,
+          { weightUnit: from.weightUnit, areaUnit: fromAreaUnit },
+          { weightUnit: units.weightUnit, areaUnit },
+        );
 
   const {
     basicEmptyLateralArm,
@@ -118,6 +168,7 @@ export function convertProfile(
     ...profile,
     weightUnit: units.weightUnit,
     lengthUnit: units.lengthUnit,
+    ...(areaUnit !== undefined && { areaUnit }),
     basicEmptyWeight: weight(profile.basicEmptyWeight),
     basicEmptyArm: length(profile.basicEmptyArm),
     ...(basicEmptyLateralArm !== undefined && {
@@ -145,7 +196,7 @@ export function convertProfile(
       maxExternalLoadGrossWeight: weight(maxExternalLoadGrossWeight),
     }),
     stations: profile.stations.map((station) =>
-      convertStation(station, weight, length),
+      convertStation(station, weight, length, area, floorLoad),
     ),
     fuelTanks: profile.fuelTanks.map((tank) => convertTank(tank, from, units)),
     ...(burnSequence && {
@@ -212,7 +263,7 @@ export function convertProfileFile(
   return { ...file, profile: convertProfile(file.profile, units) };
 }
 
-/** Returns a loading for `profile` with every weight in `units`. A fuel load that fills its tank, as usable or total fuel, fills the converted tank exactly. Ballast fuel that fills the tank, or its moment table, with the tank's fuel load is converted as the converted room left above that load, to the last floating-point number that still fits. */
+/** Returns a loading for `profile` with every weight in `units`, and each load's contact area in `units.areaUnit`, or the profile's area unit when `units` has none; on a profile with no area unit, contact areas are kept. A fuel load that fills its tank, as usable or total fuel, fills the converted tank exactly. Ballast fuel that fills the tank, or its moment table, with the tank's fuel load is converted as the converted room left above that load, to the last floating-point number that still fits. */
 export function convertLoading(
   profile: AircraftProfile,
   loading: Loading,
@@ -220,6 +271,11 @@ export function convertLoading(
 ): Loading {
   const weight = (value: number): number =>
     convertWeight(value, profile.weightUnit, units.weightUnit);
+  const fromAreaUnit = profile.areaUnit;
+  const area = (value: number): number =>
+    fromAreaUnit === undefined
+      ? value
+      : convertArea(value, fromAreaUnit, units.areaUnit ?? fromAreaUnit);
   const tanks = new Map(profile.fuelTanks.map((tank) => [tank.id, tank]));
   const convertFuelLoad = (fuelLoad: FuelLoad): FuelLoad => {
     const tank = tanks.get(fuelLoad.tankId);
@@ -310,6 +366,9 @@ export function convertLoading(
     loads: loading.loads.map((load) => ({
       ...load,
       weight: weight(load.weight),
+      ...(load.contactArea !== undefined && {
+        contactArea: area(load.contactArea),
+      }),
     })),
     fuelLoads,
     startAndTaxiFuel: weight(loading.startAndTaxiFuel),
@@ -419,8 +478,18 @@ function convertStation(
   station: Station,
   weight: (value: number) => number,
   length: (value: number) => number,
+  area: (value: number) => number,
+  floorLoad: (value: number) => number,
 ): Station {
   const converted = { ...station, arm: length(station.arm) };
+  if (converted.type === 'cargo') {
+    if (converted.maxFloorLoad !== undefined) {
+      converted.maxFloorLoad = floorLoad(converted.maxFloorLoad);
+    }
+    if (converted.floorArea !== undefined) {
+      converted.floorArea = area(converted.floorArea);
+    }
+  }
   if (station.lateralArm !== undefined) {
     converted.lateralArm = length(station.lateralArm);
   }

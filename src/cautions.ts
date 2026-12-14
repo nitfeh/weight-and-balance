@@ -8,6 +8,7 @@ import {
   findWeightOnLandingGear,
   isCheckedAtEnvelopeTop,
 } from '@/external-load.js';
+import { checkFloorLoads } from '@/floor-loading.js';
 import { findGearUpPhases } from '@/gear-retraction.js';
 import {
   findLateralEnvelopeMaxWeight,
@@ -106,7 +107,41 @@ export interface CombinedLimitCaution {
   margin: number;
 }
 
-/** A limit that holds with no more room than its threshold. */
+/** A station's whole weight on its floor area at or below its maximum floor load by no more than the threshold. `limit` and `actual` are floor loads; `margin` is the maximum minus the floor load. */
+export interface AverageFloorLoadCaution {
+  code: 'nearMaxAverageFloorLoad';
+  stationId: string;
+  limit: number;
+  actual: number;
+  margin: number;
+}
+
+/** The contact areas of a station's loads adding up to more than its floor area. */
+export interface ContactAreaCaution {
+  code: 'contactAreaOverFloorArea';
+  stationId: string;
+  floorArea: number;
+  contactArea: number;
+}
+
+/** A load's weight on its contact area at or below its station's maximum floor load by no more than the threshold. `limit` and `actual` are floor loads; `margin` is the maximum minus the floor load. */
+export interface FloorLoadCaution {
+  code: 'nearMaxFloorLoad';
+  stationId: string;
+  loadIndex: number;
+  limit: number;
+  actual: number;
+  margin: number;
+}
+
+/** A load with weight at a station with a maximum floor load but no contact area, so its own floor load is not checked. */
+export interface FloorLoadNotCheckedCaution {
+  code: 'floorLoadNotChecked';
+  stationId: string;
+  loadIndex: number;
+}
+
+/** A limit that holds with no more room than its threshold, a load whose floor load isn't checked, or contact areas adding up to more than their station's floor area. */
 export type Caution =
   | PhaseWeightCaution
   | ExternalLoadGrossWeightCaution
@@ -114,9 +149,13 @@ export type Caution =
   | EnvelopeCaution
   | LateralEnvelopeCaution
   | StationWeightCaution
-  | CombinedLimitCaution;
+  | CombinedLimitCaution
+  | AverageFloorLoadCaution
+  | ContactAreaCaution
+  | FloorLoadCaution
+  | FloorLoadNotCheckedCaution;
 
-/** What kind of limit a caution is near. */
+/** What a caution names: a limit it is near, a load whose floor load isn't checked, or contact areas over their floor area. */
 export type CautionCode = Caution['code'];
 
 const phaseNames: readonly LoadingPhaseName[] = [
@@ -127,7 +166,7 @@ const phaseNames: readonly LoadingPhaseName[] = [
 ];
 
 /**
- * Returns every limit that holds with a margin no greater than its threshold, in the order findViolations uses: for each phase in flight order, its maximum weight, at takeoff and landing the maximum external-load gross weight, at landing the maximum landing weight line for each envelope in profile order, and then each envelope's maximum weight, forward limit and aft limit in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each lateral envelope's left and right limits in profile order, and at takeoff and landing with the gear retracted, those of each lateral envelope in weight bands again; then each destination alternate's landing in the loading's order, its maximum landing weight line and CG limits only, as the destination's landing; then each station and each combined limit in profile order. A loading on a limit has a margin of zero. A broken limit is a violation, not a caution. The ramp has no caution for an envelope's maximum weight, and a ramp weight above an envelope's or a lateral envelope's top is checked against the limits there; so is any phase with an external load on a profile with a maximum external-load gross weight, gear up too, when that top is at or above the phase's maximum weight. A lateral envelope's top and an aerodrome's maximum weight have no caution. The maximum landing weight line uses the phase weight threshold and has a caution only where findViolations would report it.
+ * Returns every limit that holds with a margin no greater than its threshold, in the order findViolations uses: for each phase in flight order, its maximum weight, at takeoff and landing the maximum external-load gross weight, at landing the maximum landing weight line for each envelope in profile order, and then each envelope's maximum weight, forward limit and aft limit in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each lateral envelope's left and right limits in profile order, and at takeoff and landing with the gear retracted, those of each lateral envelope in weight bands again; then each destination alternate's landing in the loading's order, its maximum landing weight line and CG limits only, as the destination's landing; then each station and each combined limit in profile order; then for each station with a floor area and a maximum floor load in profile order, its average floor load and `contactAreaOverFloorArea` when its loads' contact areas add up to more than its floor area; then in load order each load's floor load, or `floorLoadNotChecked` for a load with weight and no contact area at a station with a maximum floor load. `contactAreaOverFloorArea` and `floorLoadNotChecked` need no threshold. A loading on a limit has a margin of zero. A broken limit is a violation, not a caution. The ramp has no caution for an envelope's maximum weight, and a ramp weight above an envelope's or a lateral envelope's top is checked against the limits there; so is any phase with an external load on a profile with a maximum external-load gross weight, gear up too, when that top is at or above the phase's maximum weight. A lateral envelope's top and an aerodrome's maximum weight have no caution. The maximum landing weight line uses the phase weight threshold and has a caution only where findViolations would report it.
  * A caution at a destination alternate's landing has `phase: 'landing'` and its `alternateIndex`: an app telling the destination's landing from an alternate's must read both.
  * Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes and a lateral threshold is given.
  */
@@ -142,6 +181,7 @@ export function findCautions(
     lateralArm: lateralThreshold,
     phaseWeight,
     stationWeight,
+    floorLoad,
   } = thresholds;
   const phaseChecks = checkLoadingPhases(profile, phases);
   const gearUpPhases =
@@ -336,6 +376,52 @@ export function findCautions(
       });
     }
   }
+
+  const floorLoadChecks = checkFloorLoads(profile, loads);
+
+  for (const station of floorLoadChecks.stations) {
+    if (isNear(station.floorLoadMargin, floorLoad)) {
+      cautions.push({
+        code: 'nearMaxAverageFloorLoad',
+        stationId: station.stationId,
+        limit: station.maxFloorLoad,
+        actual: station.floorLoad,
+        margin: station.floorLoadMargin,
+      });
+    }
+    if (!station.isContactAreaWithinFloorArea) {
+      cautions.push({
+        code: 'contactAreaOverFloorArea',
+        stationId: station.stationId,
+        floorArea: station.floorArea,
+        contactArea: station.contactArea,
+      });
+    }
+  }
+
+  const loadCautions: [number, Caution][] = [
+    ...floorLoadChecks.loads
+      .filter(({ floorLoadMargin }) => isNear(floorLoadMargin, floorLoad))
+      .map((load): [number, Caution] => [
+        load.loadIndex,
+        {
+          code: 'nearMaxFloorLoad',
+          stationId: load.stationId,
+          loadIndex: load.loadIndex,
+          limit: load.maxFloorLoad,
+          actual: load.floorLoad,
+          margin: load.floorLoadMargin,
+        },
+      ]),
+    ...floorLoadChecks.withoutContactArea.map(
+      ({ loadIndex, stationId }): [number, Caution] => [
+        loadIndex,
+        { code: 'floorLoadNotChecked', stationId, loadIndex },
+      ],
+    ),
+  ];
+  loadCautions.sort(([a], [b]) => a - b);
+  cautions.push(...loadCautions.map(([, caution]) => caution));
 
   return cautions;
 }

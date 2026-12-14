@@ -8,6 +8,7 @@ import {
   findWeightOnLandingGear,
   isCheckedAtEnvelopeTop,
 } from '@/external-load.js';
+import { checkFloorLoads } from '@/floor-loading.js';
 import { findGearUpPhases } from '@/gear-retraction.js';
 import {
   findLateralEnvelopeMaxWeight,
@@ -127,6 +128,27 @@ export interface CombinedLimitViolation {
   excess: number;
 }
 
+/** A station's whole weight on its floor area above its maximum floor load. `limit` and `actual` are floor loads, weight per area. `excess` is the floor load minus the maximum. */
+export interface AverageFloorLoadViolation {
+  code: 'overMaxAverageFloorLoad';
+  severity: ViolationSeverity;
+  stationId: string;
+  limit: number;
+  actual: number;
+  excess: number;
+}
+
+/** A load's weight on its contact area above its station's maximum floor load. `limit` and `actual` are floor loads, weight per area. `excess` is the floor load minus the maximum. */
+export interface FloorLoadViolation {
+  code: 'overMaxFloorLoad';
+  severity: ViolationSeverity;
+  stationId: string;
+  loadIndex: number;
+  limit: number;
+  actual: number;
+  excess: number;
+}
+
 /** A broken limit. */
 export type Violation =
   | PhaseWeightViolation
@@ -136,7 +158,9 @@ export type Violation =
   | EnvelopeViolation
   | LateralEnvelopeViolation
   | StationWeightViolation
-  | CombinedLimitViolation;
+  | CombinedLimitViolation
+  | AverageFloorLoadViolation
+  | FloorLoadViolation;
 
 /** What kind of limit a violation breaks. */
 export type ViolationCode = Violation['code'];
@@ -149,7 +173,7 @@ const phaseNames: readonly LoadingPhaseName[] = [
 ];
 
 /**
- * Returns every broken limit: for each phase in flight order, its maximum weight, at takeoff and landing the aerodrome's maximum weight when the loading gives one and the maximum external-load gross weight, at landing the maximum landing weight line for each envelope in profile order, and then each envelope in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each lateral envelope in profile order, and at takeoff and landing with the gear retracted, each lateral envelope in weight bands again; then each destination alternate's landing in the loading's order, as the destination's landing but for the profile's maximum weights, the external-load gross weight and the envelopes' tops, which its lighter weight never breaks first; the maximum landing weight line is checked there, since it moves with the CG; then each station and each combined limit in profile order. A phase's weight is not checked at zero fuel when the profile has no maximum zero-fuel weight. The maximum landing weight line is checked gear down, with the landing's whole weight and CG, for an envelope the landing is not above, and only where it is below the profile's maximum landing weight, or anywhere when that maximum leaves out an external load the landing carries: elsewhere a landing over the line is over that maximum too. A ramp weight above an envelope's or a lateral envelope's top is checked against the limits at that top, and so is any phase's weight, gear up too, with an external load on a profile with a maximum external-load gross weight when that top is at or above the phase's maximum weight. An empty list means every limit holds.
+ * Returns every broken limit: for each phase in flight order, its maximum weight, at takeoff and landing the aerodrome's maximum weight when the loading gives one and the maximum external-load gross weight, at landing the maximum landing weight line for each envelope in profile order, and then each envelope in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each lateral envelope in profile order, and at takeoff and landing with the gear retracted, each lateral envelope in weight bands again; then each destination alternate's landing in the loading's order, as the destination's landing but for the profile's maximum weights, the external-load gross weight and the envelopes' tops, which its lighter weight never breaks first; the maximum landing weight line is checked there, since it moves with the CG; then each station and each combined limit in profile order; then the average floor load of each station with a floor area and a maximum floor load in profile order, and the floor load of each load with a contact area at a station with a maximum floor load in load order. A load at such a station with no contact area is not checked on its own: checkFloorLoads lists it and findCautions reports it. A phase's weight is not checked at zero fuel when the profile has no maximum zero-fuel weight. The maximum landing weight line is checked gear down, with the landing's whole weight and CG, for an envelope the landing is not above, and only where it is below the profile's maximum landing weight, or anywhere when that maximum leaves out an external load the landing carries: elsewhere a landing over the line is over that maximum too. A ramp weight above an envelope's or a lateral envelope's top is checked against the limits at that top, and so is any phase's weight, gear up too, with an external load on a profile with a maximum external-load gross weight when that top is at or above the phase's maximum weight. An empty list means every limit holds.
  * A violation at a destination alternate's landing has `phase: 'landing'` and its `alternateIndex`: an app telling the destination's landing from an alternate's must read both.
  * Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes.
  */
@@ -381,6 +405,35 @@ export function findViolations(
         limit: combinedLimit.maxWeight,
         actual: combinedLimit.weight,
         excess: -combinedLimit.weightMargin,
+      });
+    }
+  }
+
+  const floorLoadChecks = checkFloorLoads(profile, loads);
+
+  for (const station of floorLoadChecks.stations) {
+    if (!station.isWithinMaxFloorLoad) {
+      violations.push({
+        code: 'overMaxAverageFloorLoad',
+        severity: 'error',
+        stationId: station.stationId,
+        limit: station.maxFloorLoad,
+        actual: station.floorLoad,
+        excess: -station.floorLoadMargin,
+      });
+    }
+  }
+
+  for (const load of floorLoadChecks.loads) {
+    if (!load.isWithinMaxFloorLoad) {
+      violations.push({
+        code: 'overMaxFloorLoad',
+        severity: 'error',
+        stationId: load.stationId,
+        loadIndex: load.loadIndex,
+        limit: load.maxFloorLoad,
+        actual: load.floorLoad,
+        excess: -load.floorLoadMargin,
       });
     }
   }

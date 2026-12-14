@@ -27,6 +27,12 @@ const inPhase =
   (caution: Caution): boolean =>
     'phase' in caution && caution.phase === name;
 
+const limitOf = (caution: Caution | undefined): number | undefined =>
+  caution !== undefined && 'limit' in caution ? caution.limit : undefined;
+
+const marginOf = (caution: Caution | undefined): number | undefined =>
+  caution !== undefined && 'margin' in caution ? caution.margin : undefined;
+
 describe('findCautions', () => {
   // FAA-H-8083-1B, Fig. 5-1 (p. 5-2): two 46 gal tanks at +46.6 with 88 gal
   // usable, so 276 lb each with 12 lb unusable at 6 lb/gal. Maximum weight is
@@ -262,8 +268,8 @@ describe('findCautions', () => {
         margin: fig53AftMargin,
       },
     ]);
-    expect(cautions[0]?.limit).toBeCloseTo(40.221529, 6);
-    expect(cautions[0]?.margin).toBeCloseTo(3.321979, 6);
+    expect(limitOf(cautions[0])).toBeCloseTo(40.221529, 6);
+    expect(marginOf(cautions[0])).toBeCloseTo(3.321979, 6);
   });
 
   it('checks the zero-fuel weight only against a maximum zero-fuel weight', () => {
@@ -314,7 +320,7 @@ describe('findCautions', () => {
     expect(
       findCautions(profile, phases, [], { cgArm: 0.5 })
         .filter(inPhase('takeoff'))
-        .map(({ code, margin }) => [code, margin]),
+        .map((caution) => [caution.code, marginOf(caution)]),
     ).toEqual([
       ['nearForwardLimit', 0.5],
       ['nearAftLimit', 0.5],
@@ -418,8 +424,8 @@ describe('findCautions', () => {
           margin: 47 - 139500 / 3112,
         },
       ]);
-      expect(cautions[0]?.margin).toBeCloseTo(3.926478, 6);
-      expect(cautions[1]?.margin).toBeCloseTo(2.173522, 6);
+      expect(marginOf(cautions[0])).toBeCloseTo(3.926478, 6);
+      expect(marginOf(cautions[1])).toBeCloseTo(2.173522, 6);
     });
 
     // Ours from here: R182 limits, loadings near them.
@@ -596,12 +602,12 @@ describe('findCautions: lateral envelopes', () => {
       lateralArm: 0.25,
     });
     expect(near?.code).toBe('nearRightLimit');
-    expect(near?.limit).toBe(3.5);
+    expect(limitOf(near)).toBe(3.5);
 
     const [onLimit] = findCautions(md500, everyPhaseAt(2100, 104.5, 3.5), [], {
       lateralArm: 0.25,
     });
-    expect(onLimit?.margin).toBe(0);
+    expect(marginOf(onLimit)).toBe(0);
   });
 
   it('gives no lateral caution without a lateral threshold, or past the limit', () => {
@@ -999,6 +1005,127 @@ describe('findCautions: maximum landing weight line', () => {
         arm: 141.55,
         margin: limit - 3230,
         alternateIndex: 0,
+      },
+    ]);
+  });
+});
+
+// Ours, with FAA-H-8083-1B Fig. 9-51's sections A and B (600 lb, concentrated
+// cargo loads at most 100 lb per square foot). Floor areas and the rest are ours.
+const floorHold: AircraftProfile = {
+  weightUnit: 'lb',
+  lengthUnit: 'in',
+  areaUnit: 'ft2',
+  basicEmptyWeight: 9005,
+  basicEmptyArm: 288,
+  maxRampWeight: 16600,
+  maxTakeoffWeight: 16600,
+  maxLandingWeight: 16000,
+  maxZeroFuelWeight: 14000,
+  stations: [
+    {
+      type: 'cargo',
+      id: 'sectionA',
+      arm: 225,
+      maxWeight: 600,
+      maxFloorLoad: 100,
+      floorArea: 12,
+    },
+    {
+      type: 'cargo',
+      id: 'sectionB',
+      arm: 255,
+      maxWeight: 600,
+      maxFloorLoad: 100,
+      floorArea: 12,
+    },
+    {
+      type: 'cargo',
+      id: 'aftHold',
+      arm: 533,
+      maxWeight: 565,
+      maxFloorLoad: 100,
+      floorArea: 2,
+    },
+  ],
+  fuelTanks: [{ id: 'main', arm: 300, capacity: 2312, unusableFuel: 10 }],
+  cgEnvelopes: [
+    {
+      category: 'normal',
+      forwardLimits: [
+        { weight: 7000, arm: 270 },
+        { weight: 16600, arm: 270 },
+      ],
+      aftLimits: [
+        { weight: 7000, arm: 300 },
+        { weight: 16600, arm: 300 },
+      ],
+    },
+  ],
+};
+
+const floorLoading: Loading = {
+  installedEquipmentIds: [],
+  loads: [
+    { stationId: 'sectionA', kind: 'object', weight: 450, contactArea: 4.5 },
+    { stationId: 'sectionA', kind: 'object', weight: 100 },
+    { stationId: 'sectionB', kind: 'object', weight: 300, contactArea: 2.5 },
+  ],
+  fuelLoads: [{ tankId: 'main', basis: 'usable', weight: 1000 }],
+  startAndTaxiFuel: 0,
+  fuelBurned: 0,
+};
+
+describe('findCautions with floor loads', () => {
+  const cautionsFor = (loading: Loading, thresholds: CautionThresholds) =>
+    findCautions(
+      floorHold,
+      findLoadingPhases(floorHold, loading),
+      loading.loads,
+      thresholds,
+    );
+
+  it('gives a floor load near its maximum and a load it could not check, in load order', () => {
+    expect(cautionsFor(floorLoading, { floorLoad: 5 })).toEqual([
+      {
+        code: 'nearMaxFloorLoad',
+        stationId: 'sectionA',
+        loadIndex: 0,
+        limit: 100,
+        actual: 100,
+        margin: 0,
+      },
+      { code: 'floorLoadNotChecked', stationId: 'sectionA', loadIndex: 1 },
+    ]);
+  });
+
+  it('reports a load it could not check with no threshold given', () => {
+    expect(cautionsFor(floorLoading, {})).toEqual([
+      { code: 'floorLoadNotChecked', stationId: 'sectionA', loadIndex: 1 },
+    ]);
+  });
+
+  it('gives a station average floor load near its maximum and contact areas over its floor area', () => {
+    const loading: Loading = {
+      ...floorLoading,
+      loads: [
+        { stationId: 'aftHold', kind: 'object', weight: 98, contactArea: 1.5 },
+        { stationId: 'aftHold', kind: 'object', weight: 98, contactArea: 1.5 },
+      ],
+    };
+    expect(cautionsFor(loading, { floorLoad: 3 })).toEqual([
+      {
+        code: 'nearMaxAverageFloorLoad',
+        stationId: 'aftHold',
+        limit: 100,
+        actual: 98,
+        margin: 2,
+      },
+      {
+        code: 'contactAreaOverFloorArea',
+        stationId: 'aftHold',
+        floorArea: 2,
+        contactArea: 3,
       },
     ]);
   });

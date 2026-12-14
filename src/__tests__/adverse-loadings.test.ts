@@ -7,6 +7,7 @@ import {
   faaAdverseLoadingDefaults,
   findAdverseLoadings,
   findLoadingPhases,
+  findViolations,
 } from '@/weight-and-balance.js';
 
 // FAA-H-8083-1B, Fig. 5-1 (p. 5-2): CG range (+40.9) to (+46.0) at 3,100 lb,
@@ -476,5 +477,150 @@ describe('findAdverseLoadings with moment tables', () => {
         'Usable fuel 57.5 in tank "left" is outside its moment table',
       ),
     );
+  });
+});
+
+describe('findAdverseLoadings: floor loads', () => {
+  // Ours: 1,700 lb at +40, the pilot at +37, 50 lb of minimum fuel at +40 and
+  // a cargo area at +120 whose floor holds 50 lb/ft² on 2 ft², 100 lb, below
+  // its 200 lb maximum. +35 to +45.
+  const pod: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    areaUnit: 'ft2',
+    basicEmptyWeight: 1700,
+    basicEmptyArm: 40,
+    maxRampWeight: 2400,
+    maxTakeoffWeight: 2400,
+    maxLandingWeight: 2400,
+    stations: [
+      { type: 'seat', id: 'pilot', arm: 37 },
+      {
+        type: 'cargo',
+        id: 'aft',
+        arm: 120,
+        maxWeight: 200,
+        maxFloorLoad: 50,
+        floorArea: 2,
+      },
+    ],
+    fuelTanks: [{ id: 'main', arm: 40, capacity: 300, unusableFuel: 0 }],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1500, arm: 35 },
+          { weight: 2400, arm: 35 },
+        ],
+        aftLimits: [
+          { weight: 1500, arm: 45 },
+          { weight: 2400, arm: 45 },
+        ],
+      },
+    ],
+  };
+  const options = { pilotStationId: 'pilot', minimumFuel: 50 };
+  const withAft = (aft: Station): AircraftProfile => ({
+    ...pod,
+    stations: [{ type: 'seat', id: 'pilot', arm: 37 }, aft],
+  });
+
+  it('fills a cargo area to its floor load times its floor area', () => {
+    // 1,920 lb at 76,290 lb-in, plus 100 lb at +120: 2,020 lb at +43.708.
+    const [normal] = findAdverseLoadings(pod, options).envelopes;
+    const aft = normal?.aft;
+    expect(aft?.loading.loads).toEqual([
+      { stationId: 'pilot', kind: 'person', weight: 170 },
+      { stationId: 'aft', kind: 'object', weight: 100 },
+    ]);
+    expect(aft?.weight).toBe(2020);
+    expect(aft?.moment).toBe(88290);
+    expect(aft?.check.status).toBe('within');
+    expect(aft?.unboundedStationIds).toEqual([]);
+    if (aft === undefined) {
+      return;
+    }
+    const phases = findLoadingPhases(pod, aft.loading);
+    expect(findViolations(pod, phases, aft.loading.loads)).toEqual([]);
+  });
+
+  it('keeps a maximum weight below the floor’s', () => {
+    const [normal] = findAdverseLoadings(
+      withAft({
+        type: 'cargo',
+        id: 'aft',
+        arm: 120,
+        maxWeight: 80,
+        maxFloorLoad: 50,
+        floorArea: 2,
+      }),
+      options,
+    ).envelopes;
+    expect(normal?.aft.loading.loads).toContainEqual({
+      stationId: 'aft',
+      kind: 'object',
+      weight: 80,
+    });
+  });
+
+  it('fills a cargo area bounded only by its floor', () => {
+    // 60 lb/ft² on 2 ft²: 120 lb.
+    const [normal] = findAdverseLoadings(
+      withAft({
+        type: 'cargo',
+        id: 'aft',
+        arm: 120,
+        maxFloorLoad: 60,
+        floorArea: 2,
+      }),
+      options,
+    ).envelopes;
+    expect(normal?.aft.loading.loads).toContainEqual({
+      stationId: 'aft',
+      kind: 'object',
+      weight: 120,
+    });
+    expect(normal?.aft.unboundedStationIds).toEqual([]);
+  });
+
+  it('leaves a cargo area with a floor load and no floor area unbounded', () => {
+    const [normal] = findAdverseLoadings(
+      withAft({ type: 'cargo', id: 'aft', arm: 120, maxFloorLoad: 60 }),
+      options,
+    ).envelopes;
+    expect(normal?.aft.unboundedStationIds).toEqual(['aft']);
+    expect(normal?.aft.weight).toBe(1920);
+  });
+
+  it('fills to the product, which the average can judge an ulp over', () => {
+    // 100 × 0.69 = 69, and 69 ÷ 0.69 = 100.00000000000001.
+    const profile = withAft({
+      type: 'cargo',
+      id: 'aft',
+      arm: 120,
+      maxFloorLoad: 100,
+      floorArea: 0.69,
+    });
+    const [normal] = findAdverseLoadings(profile, options).envelopes;
+    const aft = normal?.aft;
+    expect(aft?.loading.loads).toContainEqual({
+      stationId: 'aft',
+      kind: 'object',
+      weight: 69,
+    });
+    if (aft === undefined) {
+      return;
+    }
+    const phases = findLoadingPhases(profile, aft.loading);
+    expect(findViolations(profile, phases, aft.loading.loads)).toEqual([
+      {
+        code: 'overMaxAverageFloorLoad',
+        severity: 'error',
+        stationId: 'aft',
+        limit: 100,
+        actual: 100.00000000000001,
+        excess: 1.4210854715202004e-14,
+      },
+    ]);
   });
 });

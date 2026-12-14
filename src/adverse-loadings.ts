@@ -17,7 +17,12 @@ import type { CgEnvelope } from '@/schemas/cg-envelope.js';
 import type { FuelTank } from '@/schemas/fuel-tank.js';
 import type { Load } from '@/schemas/load.js';
 import type { Loading } from '@/schemas/loading.js';
-import type { SeatRowStation, SeatStation } from '@/schemas/station.js';
+import type {
+  AircraftItemStation,
+  CargoStation,
+  SeatRowStation,
+  SeatStation,
+} from '@/schemas/station.js';
 
 /** The FAA's assumptions for an adverse-loading check (FAA p. 7-7). The weights are in pounds and apply only to a profile in pounds: a pilot and each passenger at a nominal 170 lb, and a minimum fuel of METO horsepower ÷ 2 (1/12 gal per horsepower at 6 lb/gal). */
 export const faaAdverseLoadingDefaults = {
@@ -32,7 +37,7 @@ export const faaAdverseLoadingDefaults = {
   rule: AdverseLoadingRule;
 };
 
-/** The most forward or most aft loading for one envelope, with its weight, moment and CG arm and its check against that envelope. `unboundedStationIds` are cargo areas and aircraft items the check would load but which have no maximum weight; they are left empty. */
+/** The most forward or most aft loading for one envelope, with its weight, moment and CG arm and its check against that envelope. `unboundedStationIds` are cargo areas and aircraft items the check would load but which have no maximum weight and, for a cargo area, no maximum floor load with a floor area; they are left empty. */
 export interface AdverseLoading {
   loading: Loading;
   weight: number;
@@ -87,7 +92,7 @@ interface Fill {
 }
 
 /**
- * Returns the most forward and most aft legal loading for each envelope (FAA p. 7-7), against the manufacturer's limits: an envelope's curtailment is left out. Each holds the basic operating weight, the pilot and the minimum fuel, and fills the items its rule picks, most adverse first, leaving cargo hooks empty, up to the lower of maximum takeoff weight and the envelope's highest weight.
+ * Returns the most forward and most aft legal loading for each envelope (FAA p. 7-7), against the manufacturer's limits: an envelope's curtailment is left out. Each holds the basic operating weight, the pilot and the minimum fuel, and fills the items its rule picks, most adverse first, leaving cargo hooks empty, up to the lower of maximum takeoff weight and the envelope's highest weight. A cargo station with a maximum floor load and a floor area holds at most the two multiplied, which findViolations can judge a unit in the last place over its average floor load.
  * Throws a RangeError when the pilot station is unknown, isn't a seat or seat row or has a fixed weight; when a default weight is needed on a profile not in pounds; when neither minimum fuel nor METO horsepower is given; when the minimum fuel is more than the usable fuel; when a tank's minimum fuel share or full usable fuel is outside its moment table; or when `everyCombination` has more than 20 items to try. A partly filled variable-arm tank outside its moment table throws too, and so does a part with no lateral arm on a profile with lateral data.
  */
 export function findAdverseLoadings(
@@ -328,15 +333,18 @@ function findItems(
           capacity,
         });
       }
-    } else if (station.maxWeight === undefined) {
-      unboundedStations.push({ id: station.id, arm: station.arm });
     } else {
-      items.push({
-        stationId: station.id,
-        isSeat: false,
-        arm: station.arm,
-        capacity: station.maxWeight,
-      });
+      const capacity = findStationCapacity(station);
+      if (capacity === undefined) {
+        unboundedStations.push({ id: station.id, arm: station.arm });
+      } else {
+        items.push({
+          stationId: station.id,
+          isSeat: false,
+          arm: station.arm,
+          capacity,
+        });
+      }
     }
   }
 
@@ -359,6 +367,22 @@ function findItems(
   }
 
   return { items, unboundedStations };
+}
+
+/** Returns the most a cargo station or aircraft item can hold: its maximum weight, and for a cargo station with a maximum floor load and a floor area, at most the two multiplied. Undefined when nothing bounds it. */
+function findStationCapacity(
+  station: CargoStation | AircraftItemStation,
+): number | undefined {
+  const floorCapacity =
+    station.type === 'cargo' &&
+    station.maxFloorLoad !== undefined &&
+    station.floorArea !== undefined
+      ? station.maxFloorLoad * station.floorArea
+      : undefined;
+  if (floorCapacity === undefined) {
+    return station.maxWeight;
+  }
+  return Math.min(station.maxWeight ?? Infinity, floorCapacity);
 }
 
 /** Fills items in the order given, each up to its capacity, its combined limits and the cap. */

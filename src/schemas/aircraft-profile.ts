@@ -11,18 +11,23 @@ import { maxLandingWeightLineSchema } from '@/schemas/max-landing-weight-line.js
 import { meanAerodynamicChordSchema } from '@/schemas/mean-aerodynamic-chord.js';
 import { optionalEquipmentSchema } from '@/schemas/optional-equipment.js';
 import { stationSchema } from '@/schemas/station.js';
-import { lengthUnitSchema, weightUnitSchema } from '@/schemas/units.js';
+import {
+  areaUnitSchema,
+  lengthUnitSchema,
+  weightUnitSchema,
+} from '@/schemas/units.js';
 import { weightSchema } from '@/schemas/weight.js';
 
 /** Whether basic empty weight includes full oil or only undrainable oil. */
 export const oilInEmptyWeightSchema = z.enum(['full', 'undrainable']);
 export type OilInEmptyWeight = z.infer<typeof oilInEmptyWeightSchema>;
 
-/** An aircraft's fixed data. Weight is what ICAO calls mass. Arms are positive aft of the datum. `basicEmptyLateralArm` is the basic empty weight's lateral arm, positive right of butt line zero; with it the profile has lateral data, and every station, fuel tank and optional equipment item needs a `lateralArm`. `lateralEnvelopes` are the lateral CG limits, each named by the category of a CG envelope. `gearRetractionMomentChange` is the full moment the landing gear adds when it retracts, positive aft. `maxExternalLoadGrossWeight` is the maximum weight with a load on a cargo hook; with it, the other maximums apply to the weight less the hook loads. `maxLandingWeightLine` is a maximum landing weight that depends on the CG, which applies with `maxLandingWeight`. */
+/** An aircraft's fixed data. Weight is what ICAO calls mass. Arms are positive aft of the datum. `basicEmptyLateralArm` is the basic empty weight's lateral arm, positive right of butt line zero; with it the profile has lateral data, and every station, fuel tank and optional equipment item needs a `lateralArm`. `lateralEnvelopes` are the lateral CG limits, each named by the category of a CG envelope. `gearRetractionMomentChange` is the full moment the landing gear adds when it retracts, positive aft. `maxExternalLoadGrossWeight` is the maximum weight with a load on a cargo hook; with it, the other maximums apply to the weight less the hook loads. `maxLandingWeightLine` is a maximum landing weight that depends on the CG, which applies with `maxLandingWeight`. `areaUnit` is the unit of floor areas, and of the area in floor loads. */
 export const aircraftProfileSchema = z.strictObject({
   aircraftCategory: aircraftCategorySchema.optional(),
   weightUnit: weightUnitSchema,
   lengthUnit: lengthUnitSchema,
+  areaUnit: areaUnitSchema.optional(),
   basicEmptyWeight: weightSchema,
   basicEmptyArm: z.number(),
   basicEmptyLateralArm: z.number().optional(),

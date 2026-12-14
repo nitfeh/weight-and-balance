@@ -53,6 +53,7 @@ export * from '@/phase-checks.js';
 export * from '@/cg-path.js';
 export * from '@/fuel-burn-before-landing.js';
 export * from '@/station-checks.js';
+export * from '@/floor-loading.js';
 export * from '@/violations.js';
 export * from '@/cautions.js';
 export * from '@/balance.js';
