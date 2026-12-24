@@ -55,7 +55,7 @@ export interface TooFewLimitPointsProblem {
   pointCount: number;
 }
 
-/** A CG limit line of the highest envelope whose highest weight is below maximum takeoff weight (an error) or maximum ramp weight (a warning). `phase` names which maximum, and `maxWeight` is its value. */
+/** A CG limit line of the highest envelope whose highest weight is below maximum takeoff weight (an error) or, other than at maximum takeoff weight, below maximum ramp weight (a warning). `phase` names which maximum, and `maxWeight` is its value. */
 export interface NoLimitPointAtMaxWeightProblem {
   code: 'noLimitPointAtMaxWeight';
   severity: ProfileProblemSeverity;
@@ -67,7 +67,7 @@ export interface NoLimitPointAtMaxWeightProblem {
   highestWeight: number;
 }
 
-/** A CG limit line whose highest weight is above maximum ramp weight or, failing that, maximum takeoff weight, and, on a profile with a cargo hook, above any maximum external-load gross weight. Always a warning. `phase` names which maximum, and `maxWeight` is its value. */
+/** A CG limit line whose highest weight is above maximum ramp weight or, failing that and other than at maximum ramp weight, maximum takeoff weight, and, on a profile with a cargo hook, above any maximum external-load gross weight. Always a warning. `phase` names which maximum, and `maxWeight` is its value. */
 export interface LimitPointAboveMaxWeightProblem {
   code: 'limitPointAboveMaxWeight';
   severity: ProfileProblemSeverity;
@@ -245,6 +245,65 @@ export interface TankNotInBurnSequenceProblem extends BurnSequenceTankLeftOutPro
   severity: ProfileProblemSeverity;
 }
 
+/** Fuel tanks at more than one arm, or with a moment table, on a profile with no burn sequence, so fuel is taken from every tank in proportion to its usable fuel, an order the profile doesn't state. Always a warning. */
+export interface NoBurnSequenceProblem {
+  code: 'noBurnSequence';
+  severity: ProfileProblemSeverity;
+}
+
+/** A tank whose moment table turns back: between the rows at `fromWeight` and `toWeight` the moment changes the other way from the rows below, so the added fuel sits on the other side of the datum, most often a mistyped row. Always a warning. */
+export interface MomentTableNotMonotonicProblem {
+  code: 'momentTableNotMonotonic';
+  severity: ProfileProblemSeverity;
+  tankId: string;
+  fromWeight: number;
+  toWeight: number;
+}
+
+/** Optional equipment in basic empty weight whose total weight is at or above basic empty weight, so removing it leaves no empty weight. Items not in basic empty weight only add weight and aren't counted. Always an error. */
+export interface OptionalEquipmentOverEmptyWeightProblem {
+  code: 'optionalEquipmentOverEmptyWeight';
+  severity: ProfileProblemSeverity;
+  totalWeight: number;
+  basicEmptyWeight: number;
+}
+
+/** An aft limit beyond every CG a loading can have: aft of the empty CG with the optional equipment in basic empty weight removed, of every equipment, station and fuel arm, plus at its weight any aft gear retraction moment change divided by the weight. No loading can be aft of it, so it is most often mistyped. Checked at each aft limit point and, on a line straight in arm with an aft gear moment change, where the line passes furthest beyond that bound between two points. `weight` and `arm` are where, and `aftmostArm` is the bound there. Always a warning. */
+export interface AftLimitBeyondEveryArmProblem {
+  code: 'aftLimitBeyondEveryArm';
+  severity: ProfileProblemSeverity;
+  envelopeIndex: number;
+  category: string;
+  weight: number;
+  arm: number;
+  aftmostArm: number;
+}
+
+/** A CG envelope with no lateral envelope in its category on a profile that has lateral envelopes, so loadings in that category have no lateral limit. Always an error. */
+export interface MissingLateralEnvelopeProblem {
+  code: 'missingLateralEnvelope';
+  severity: ProfileProblemSeverity;
+  envelopeIndex: number;
+  category: string;
+}
+
+/** A lateral limit line by weight whose lowest weight is above the lowest weight of its category's CG envelope, above basic empty weight and above any minimum weight. Below its lowest point the line's lateral arm holds. Always a warning. */
+export interface NoLateralLimitPointAtLowestWeightProblem {
+  code: 'noLateralLimitPointAtLowestWeight';
+  severity: ProfileProblemSeverity;
+  lateralEnvelopeIndex: number;
+  category: string;
+  line: LateralLimitLine;
+  lowestWeight: number;
+  cgLowestWeight: number;
+}
+
+/** A profile whose basic empty weight has only undrainable oil and no aircraft item holding oil, so the oil is never loaded. Always a warning. */
+export interface UndrainableOilWithoutOilStationProblem {
+  code: 'undrainableOilWithoutOilStation';
+  severity: ProfileProblemSeverity;
+}
+
 /** A tank whose moment table stops below its usable capacity, so fuel above the table's highest row can't be loaded. Always a warning. */
 export interface MomentTableBelowCapacityProblem {
   code: 'momentTableBelowCapacity';
@@ -329,8 +388,11 @@ export type ProfileProblem =
   | LimitPointAboveMaxWeightProblem
   | NoLimitPointAtEmptyWeightProblem
   | EnvelopeOutOfReachProblem
+  | AftLimitBeyondEveryArmProblem
   | CountedTwiceProblem
+  | UndrainableOilWithoutOilStationProblem
   | EmptyWeightCgOutsideRangeProblem
+  | OptionalEquipmentOverEmptyWeightProblem
   | DuplicateIdProblem
   | MissingLateralArmProblem
   | MissingEmptyLateralArmProblem
@@ -342,11 +404,15 @@ export type ProfileProblem =
   | DuplicateLateralCategoryProblem
   | UnknownLateralCategoryProblem
   | LateralEnvelopeBelowCgEnvelopeProblem
+  | MissingLateralEnvelopeProblem
+  | NoLateralLimitPointAtLowestWeightProblem
   | LateralEnvelopeWithoutLateralDataProblem
   | UnknownStationProblem
   | UnknownTankProblem
   | TankNotInBurnSequenceProblem
+  | NoBurnSequenceProblem
   | MomentTableBelowCapacityProblem
+  | MomentTableNotMonotonicProblem
   | ExternalLoadGrossWeightWithoutHookProblem
   | MaxLandingWeightLineNeverBindsProblem
   | MaxLandingWeightLineWithoutCgEnvelopeProblem
@@ -360,6 +426,13 @@ export type ProfileProblem =
 /** What kind of problem a profile has. */
 export type ProfileProblemCode = ProfileProblem['code'];
 
+/** Whether any of the problems is an error, so the profile shouldn't be used to judge a loading. */
+export function hasProfileErrors(
+  problems: readonly { severity: ProfileProblemSeverity }[],
+): boolean {
+  return problems.some(({ severity }) => severity === 'error');
+}
+
 const minLimitPoints = 2;
 
 const reductionFactors: readonly ReductionFactor[] = [1, 100, 1000];
@@ -369,7 +442,7 @@ const categoriesWithoutFuel: ReadonlySet<AircraftCategory> = new Set([
   'lighterThanAir',
 ]);
 
-/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it and, on a profile with a cargo hook, above any maximum external-load gross weight, then lines of any envelope that start above basic empty weight and any minimum weight, then envelopes no loading can reach, then stations whose oil or unusable fuel is counted twice, then a basic empty CG outside the empty-weight CG range, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then on a profile with lateral data the stations, fuel tanks and optional equipment with no lateral arm, or without lateral data any lateral arm given, then on a profile with no area unit each cargo station's maximum floor load and floor area, then cargo stations with a floor area and no maximum floor load, and those whose fixed weight alone is over their maximum floor load on their floor area, then repeated envelope categories, then lateral lines by weight with too few points, repeated lateral envelope categories, lateral envelopes whose category no CG envelope has, lateral envelopes whose maximum weight is below their category's CG envelope's, and lateral envelopes on a profile without lateral data, then combined limits naming an unknown station, then burn sequence steps naming an unknown tank and tanks the burn sequence leaves out, then fuel tanks whose moment table stops below usable capacity, then a maximum external-load gross weight with no cargo hook station, then a maximum landing weight line that never reads below the maximum landing weight, nor, on a profile with a cargo hook, the maximum external-load gross weight, between the envelopes' foremost and aftmost points, or on a profile with no CG envelope, any maximum landing weight line, then a minimum weight above the least of the maximum ramp, takeoff and landing weights, above the maximum zero-fuel weight and above each envelope's highest weight, then seats whose minimum weight is above their maximum, then empty station, fuel tank and CG envelope lists, then a lighter-than-air class on a profile whose aircraft category is not lighter-than-air. Each check lists envelopes, lateral envelopes, stations and combined limits in profile order, the forward line before the aft line and the left before the right, the stations a limit names in the limit's order, burn sequence steps in order, and repeated values in order of first appearance. An empty list means none was found. */
+/** Returns every problem with a profile, one check after another: lines with too few points, then lines of the highest envelope that stop below maximum weight, then lines of any envelope that go above it and, on a profile with a cargo hook, above any maximum external-load gross weight, then lines of any envelope that start above basic empty weight and any minimum weight, then envelopes no loading can reach, then aft limit points beyond every CG a loading can have, then stations whose oil or unusable fuel is counted twice, then undrainable oil in basic empty weight with no oil station, then a basic empty CG outside the empty-weight CG range, then optional equipment weighing as much as basic empty weight or more, then repeated ids (stations, fuel tanks, optional equipment, combined limits), then on a profile with lateral data the stations, fuel tanks and optional equipment with no lateral arm, or without lateral data any lateral arm given, then on a profile with no area unit each cargo station's maximum floor load and floor area, then cargo stations with a floor area and no maximum floor load, and those whose fixed weight alone is over their maximum floor load on their floor area, then repeated envelope categories, then lateral lines by weight with too few points, repeated lateral envelope categories, lateral envelopes whose category no CG envelope has, lateral envelopes whose maximum weight is below their category's CG envelope's, CG envelopes with no lateral envelope on a profile with lateral envelopes, lateral lines by weight starting above their CG envelope's lowest weight, basic empty weight and any minimum weight, and lateral envelopes on a profile without lateral data, then combined limits naming an unknown station, then burn sequence steps naming an unknown tank and tanks the burn sequence leaves out, then tanks at more than one arm or with a moment table and no burn sequence, then fuel tanks whose moment table stops below usable capacity, then moment tables that turn back, then a maximum external-load gross weight with no cargo hook station, then a maximum landing weight line that never reads below the maximum landing weight, nor, on a profile with a cargo hook, the maximum external-load gross weight, between the envelopes' foremost and aftmost points, or on a profile with no CG envelope, any maximum landing weight line, then a minimum weight above the least of the maximum ramp, takeoff and landing weights, above the maximum zero-fuel weight and above each envelope's highest weight, then seats whose minimum weight is above their maximum, then empty station, fuel tank and CG envelope lists, then a lighter-than-air class on a profile whose aircraft category is not lighter-than-air. Each check lists envelopes, lateral envelopes, stations and combined limits in profile order, the forward line before the aft line and the left before the right, the stations a limit names in the limit's order, burn sequence steps in order, and repeated values in order of first appearance. An empty list means none was found. */
 export function findProfileProblems(
   profile: AircraftProfile,
 ): ProfileProblem[] {
@@ -385,8 +458,22 @@ export function findProfileProblems(
       findPointsAboveEmptyWeight(profile, envelope, envelopeIndex),
     ),
     ...findEnvelopesOutOfReach(profile),
+    ...findAftLimitsBeyondEveryArm(profile),
     ...findCountedTwiceProblems(profile),
+    ...(profile.oilInEmptyWeight === 'undrainable' &&
+    !profile.stations.some(
+      (station) =>
+        station.type === 'aircraftItem' && station.contents === 'oil',
+    )
+      ? [
+          {
+            code: 'undrainableOilWithoutOilStation',
+            severity: 'warning',
+          } as const,
+        ]
+      : []),
     ...findEmptyWeightCgRangeProblems(profile),
+    ...findOptionalEquipmentWeightProblems(profile),
     ...findDuplicateIdProblems(profile),
     ...findLateralArmProblems(profile),
     ...findAreaUnitProblems(profile),
@@ -400,7 +487,11 @@ export function findProfileProblems(
         severity: 'error',
       }),
     ),
+    ...(isBurnOrderAssumed(profile)
+      ? [{ code: 'noBurnSequence', severity: 'warning' } as const]
+      : []),
     ...findMomentTableProblems(profile),
+    ...findMomentTableTurns(profile),
     ...(profile.maxExternalLoadGrossWeight !== undefined &&
     !hasCargoHook(profile)
       ? [
@@ -584,7 +675,11 @@ function findMaxWeightPointProblems(
         ];
       }
 
-      if (highestWeight < profile.maxRampWeight) {
+      // A line ending at maximum takeoff weight is complete: the ramp CG above it is checked at the top.
+      if (
+        highestWeight < profile.maxRampWeight &&
+        highestWeight !== profile.maxTakeoffWeight
+      ) {
         return [
           {
             ...base,
@@ -633,7 +728,11 @@ function findPointsAboveMaxWeight(
       return [{ ...base, phase: 'ramp', maxWeight: profile.maxRampWeight }];
     }
 
-    if (highestWeight > profile.maxTakeoffWeight) {
+    // A line ending at maximum ramp weight is complete: a takeoff above maximum takeoff weight is already over it.
+    if (
+      highestWeight > profile.maxTakeoffWeight &&
+      highestWeight !== profile.maxRampWeight
+    ) {
       return [
         { ...base, phase: 'takeoff', maxWeight: profile.maxTakeoffWeight },
       ];
@@ -831,6 +930,107 @@ function readAsMoments(
     : { ...read, curtailment: envelope.curtailment };
 }
 
+function findAftLimitsBeyondEveryArm(
+  profile: AircraftProfile,
+): AftLimitBeyondEveryArmProblem[] {
+  // Every loading is the aircraft with all removable equipment taken off, plus positive weights at equipment, station and fuel arms, so its CG is a weighted average of those arms.
+  const equipment = profile.optionalEquipment ?? [];
+  let bareWeight = profile.basicEmptyWeight;
+  let bareMoment = profile.basicEmptyWeight * profile.basicEmptyArm;
+  for (const item of equipment) {
+    if (item.inBasicEmptyWeight) {
+      bareWeight -= item.weight;
+      bareMoment -= item.weight * item.arm;
+    }
+  }
+  // As for the reach check, a profile that takes no load is not checked.
+  const takesLoads =
+    profile.fuelTanks.length > 0 ||
+    profile.stations.some(
+      (station) =>
+        !('fixedWeight' in station) || station.fixedWeight === undefined,
+    );
+  if (bareWeight <= 0 || !takesLoads) {
+    return [];
+  }
+
+  const aftmostLoadArm = Math.max(
+    bareMoment / bareWeight,
+    ...equipment.map(({ arm }) => arm),
+    ...profile.stations.map(({ arm }) => arm),
+    ...profile.fuelTanks.flatMap(findTankArms),
+  );
+  const gearMoment = Math.max(profile.gearRetractionMomentChange ?? 0, 0);
+
+  return profile.cgEnvelopes.flatMap((envelope, envelopeIndex) =>
+    [
+      ...envelope.aftLimits,
+      ...findFurthestBeyondGearBound(envelope, gearMoment),
+    ].flatMap(({ weight, arm }): AftLimitBeyondEveryArmProblem[] => {
+      const aftmostArm = aftmostLoadArm + gearMoment / weight;
+      return arm > aftmostArm
+        ? [
+            {
+              code: 'aftLimitBeyondEveryArm',
+              severity: 'warning',
+              envelopeIndex,
+              category: envelope.category,
+              weight,
+              arm,
+              aftmostArm,
+            },
+          ]
+        : [];
+    }),
+  );
+}
+
+/** Returns, for each segment of an aft line straight in arm, the point between its ends where the line passes furthest aft of a bound that falls as g / W: the line less the bound, a + s × W − g / W, is greatest where s = −g / W². On a line straight in moment the arm less the bound is (m − g) / W + t, monotonic in W, so its points suffice. */
+function findFurthestBeyondGearBound(
+  envelope: CgEnvelope,
+  gearMoment: number,
+): CgLimitPoint[] {
+  if (gearMoment <= 0 || envelope.interpolation === 'moment') {
+    return [];
+  }
+  const points = [...envelope.aftLimits].sort((a, b) => a.weight - b.weight);
+  const furthest: CgLimitPoint[] = [];
+  for (let index = 1; index < points.length; index += 1) {
+    const from = points[index - 1];
+    const to = points[index];
+    if (from === undefined || to === undefined || to.weight === from.weight) {
+      continue;
+    }
+    const slope = (to.arm - from.arm) / (to.weight - from.weight);
+    if (slope >= 0) {
+      continue;
+    }
+    const weight = Math.sqrt(-gearMoment / slope);
+    if (weight > from.weight && weight < to.weight) {
+      furthest.push({ weight, arm: from.arm + slope * (weight - from.weight) });
+    }
+  }
+  return furthest;
+}
+
+function findOptionalEquipmentWeightProblems(
+  profile: AircraftProfile,
+): OptionalEquipmentOverEmptyWeightProblem[] {
+  const totalWeight = (profile.optionalEquipment ?? [])
+    .filter(({ inBasicEmptyWeight }) => inBasicEmptyWeight)
+    .reduce((sum, { weight }) => sum + weight, 0);
+  return totalWeight >= profile.basicEmptyWeight
+    ? [
+        {
+          code: 'optionalEquipmentOverEmptyWeight',
+          severity: 'error',
+          totalWeight,
+          basicEmptyWeight: profile.basicEmptyWeight,
+        },
+      ]
+    : [];
+}
+
 function findCountedTwiceProblems(
   profile: AircraftProfile,
 ): CountedTwiceProblem[] {
@@ -923,6 +1123,64 @@ function findMomentTableProblems(
         : [];
     },
   );
+}
+
+/** Whether fuel would come from the tanks in proportion with no burn sequence saying so: two or more tanks, not all at one fixed arm. A moment table's arm changes with quantity, so its tank always counts. */
+function isBurnOrderAssumed(profile: AircraftProfile): boolean {
+  if (profile.burnSequence !== undefined || profile.fuelTanks.length < 2) {
+    return false;
+  }
+  const arms = new Set<number>();
+  for (const tank of profile.fuelTanks) {
+    if (hasMomentTable(tank)) {
+      return true;
+    }
+    arms.add(tank.arm);
+  }
+  return arms.size > 1;
+}
+
+function findMomentTableTurns(
+  profile: AircraftProfile,
+): MomentTableNotMonotonicProblem[] {
+  return profile.fuelTanks.flatMap((tank): MomentTableNotMonotonicProblem[] => {
+    if (!hasMomentTable(tank)) {
+      return [];
+    }
+    // From empty, each step's moment change has the sign of the arm of the fuel it adds. Fuel on both sides of the datum is all but unknown in a tank.
+    const rows = [
+      ...(tank.momentTable.some(({ weight }) => weight === 0)
+        ? []
+        : [{ weight: 0, moment: 0 }]),
+      ...tank.momentTable,
+    ].sort((a, b) => a.weight - b.weight);
+    let direction = 0;
+    for (let index = 1; index < rows.length; index += 1) {
+      const from = rows[index - 1];
+      const to = rows[index];
+      if (from === undefined || to === undefined) {
+        continue;
+      }
+      const step = Math.sign(to.moment - from.moment);
+      if (step === 0) {
+        continue;
+      }
+      if (direction === 0) {
+        direction = step;
+      } else if (step !== direction) {
+        return [
+          {
+            code: 'momentTableNotMonotonic',
+            severity: 'warning',
+            tankId: tank.id,
+            fromWeight: from.weight,
+            toWeight: to.weight,
+          },
+        ];
+      }
+    }
+    return [];
+  });
 }
 
 function findDuplicateIdProblems(
@@ -1121,6 +1379,65 @@ function findLateralEnvelopeProblems(
     }
   });
 
+  const lateralCategories = new Set(
+    lateralEnvelopes.map(({ category }) => category),
+  );
+  const missing = profile.cgEnvelopes.flatMap(
+    ({ category }, envelopeIndex): MissingLateralEnvelopeProblem[] =>
+      lateralEnvelopes.length > 0 && !lateralCategories.has(category)
+        ? [
+            {
+              code: 'missingLateralEnvelope',
+              severity: 'error',
+              envelopeIndex,
+              category,
+            },
+          ]
+        : [],
+  );
+
+  const aboveLowestWeight = lateralEnvelopes.flatMap(
+    (
+      envelope,
+      lateralEnvelopeIndex,
+    ): NoLateralLimitPointAtLowestWeightProblem[] => {
+      const cgEnvelope = cgEnvelopes.get(envelope.category);
+      if (isLateralBandEnvelope(envelope) || cgEnvelope === undefined) {
+        return [];
+      }
+      const cgLowestWeight = Math.min(
+        ...[...cgEnvelope.forwardLimits, ...cgEnvelope.aftLimits].map(
+          ({ weight }) => weight,
+        ),
+      );
+      const lines: [LateralLimitLine, readonly { weight: number }[]][] = [
+        ['left', envelope.leftLimits],
+        ['right', envelope.rightLimits],
+      ];
+      return lines.flatMap(
+        ([line, points]): NoLateralLimitPointAtLowestWeightProblem[] => {
+          const lowestWeight = Math.min(...points.map(({ weight }) => weight));
+          return lowestWeight > cgLowestWeight &&
+            lowestWeight > profile.basicEmptyWeight &&
+            (profile.minWeight === undefined ||
+              lowestWeight > profile.minWeight)
+            ? [
+                {
+                  code: 'noLateralLimitPointAtLowestWeight',
+                  severity: 'warning',
+                  lateralEnvelopeIndex,
+                  category: envelope.category,
+                  line,
+                  lowestWeight,
+                  cgLowestWeight,
+                },
+              ]
+            : [];
+        },
+      );
+    },
+  );
+
   const withoutLateralData: LateralEnvelopeWithoutLateralDataProblem[] =
     lateralEnvelopes.length > 0 && !hasLateralData(profile)
       ? [{ code: 'lateralEnvelopeWithoutLateralData', severity: 'error' }]
@@ -1131,6 +1448,8 @@ function findLateralEnvelopeProblems(
     ...duplicates,
     ...unknown,
     ...belowCgEnvelope,
+    ...missing,
+    ...aboveLowestWeight,
     ...withoutLateralData,
   ];
 }

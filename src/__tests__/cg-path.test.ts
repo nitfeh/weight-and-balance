@@ -6,6 +6,7 @@ import {
   type Loading,
   checkCgPath,
   checkLoadingPhases,
+  findCategoryBalances,
   findCgPath,
   findLoadingPhases,
 } from '@/weight-and-balance.js';
@@ -1168,6 +1169,89 @@ describe('checkCgPath against a lateral envelope', () => {
     const { lateralEnvelopes: _lateral, ...noLateral } = leftThenRight;
     expect(checkCgPath(noLateral, leftThenRightLoading)).toEqual([
       { category: 'normal', stretchesOutside: [] },
+    ]);
+    expect(
+      checkCgPath({ ...noLateral, lateralEnvelopes: [] }, leftThenRightLoading),
+    ).toEqual([{ category: 'normal', stretchesOutside: [] }]);
+  });
+
+  // A misspelt category must not drop the lateral limits.
+  it('checks a lateral envelope in a category no envelope has against every envelope', () => {
+    const [stretch] =
+      checkCgPath(leftThenRight, leftThenRightLoading)[0]
+        ?.lateralStretchesOutside ?? [];
+    expect(stretch).toBeDefined();
+    const misspelt: AircraftProfile = {
+      ...leftThenRight,
+      cgEnvelopes: leftThenRight.cgEnvelopes.flatMap((envelope) => [
+        envelope,
+        { ...envelope, category: 'utility' },
+      ]),
+      lateralEnvelopes: leftThenRight.lateralEnvelopes?.map((envelope) => ({
+        ...envelope,
+        category: 'Normal',
+      })),
+    };
+    expect(checkCgPath(misspelt, leftThenRightLoading)).toEqual([
+      {
+        category: 'normal',
+        stretchesOutside: [],
+        lateralStretchesOutside: [stretch],
+      },
+      {
+        category: 'utility',
+        stretchesOutside: [],
+        lateralStretchesOutside: [stretch],
+      },
+    ]);
+  });
+
+  // With no CG range there is no envelope to pair it with: the lateral
+  // envelope gets its own check, so its limits are not dropped.
+  it('checks the lateral envelopes on a profile with no CG envelope', () => {
+    const [stretch] =
+      checkCgPath(leftThenRight, leftThenRightLoading)[0]
+        ?.lateralStretchesOutside ?? [];
+    expect(stretch).toBeDefined();
+    const noRange: AircraftProfile = {
+      ...leftThenRight,
+      aircraftCategory: 'weightShiftControl',
+      cgEnvelopes: [],
+    };
+    expect(checkCgPath(noRange, leftThenRightLoading)).toEqual([
+      {
+        category: 'normal',
+        stretchesOutside: [],
+        lateralStretchesOutside: [stretch],
+      },
+    ]);
+    expect(findCategoryBalances(noRange, leftThenRightLoading)).toEqual([
+      { isInBalance: false },
+    ]);
+    const phases = findLoadingPhases(noRange, leftThenRightLoading);
+    expect(
+      findCategoryBalances(noRange, phases, leftThenRightLoading.loads),
+    ).toEqual([{ isInBalance: true }]);
+  });
+
+  it('adds the stretches of a lateral envelope in a category no envelope has after its own', () => {
+    const [stretch] =
+      checkCgPath(leftThenRight, leftThenRightLoading)[0]
+        ?.lateralStretchesOutside ?? [];
+    expect(stretch).toBeDefined();
+    const both: AircraftProfile = {
+      ...leftThenRight,
+      lateralEnvelopes: leftThenRight.lateralEnvelopes?.flatMap((envelope) => [
+        envelope,
+        { ...envelope, category: 'Normal' },
+      ]),
+    };
+    expect(checkCgPath(both, leftThenRightLoading)).toEqual([
+      {
+        category: 'normal',
+        stretchesOutside: [],
+        lateralStretchesOutside: [stretch, stretch],
+      },
     ]);
   });
 

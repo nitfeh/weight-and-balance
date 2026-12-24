@@ -236,19 +236,58 @@ describe('findAdverseLoadings: every combination', () => {
     expect(normal?.aft.weight).toBe(1200);
   });
 
-  it('throws past 20 items to try', () => {
+  it('finds a part fill at a kink in the limit, where neither empty nor full is outside', () => {
+    // Ours: the forward line runs from +30 at 1,000 lb to +36 at 1,600 lb and
+    // back to +33 at 2,000 lb. 400 lb in the nose puts 1,600 lb at +34.75,
+    // 1.25 in forward of +36; empty it is +35 against +32, full +34.6
+    // against +33.
+    const kinked: AircraftProfile = {
+      ...sloped,
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [
+            { weight: 1000, arm: 30 },
+            { weight: 1600, arm: 36 },
+            { weight: 2000, arm: 33 },
+          ],
+          aftLimits: [
+            { weight: 1000, arm: 50 },
+            { weight: 2000, arm: 50 },
+          ],
+        },
+      ],
+    };
+    const [normal] = findAdverseLoadings(kinked, {
+      ...options,
+      rule: 'everyCombination',
+    }).envelopes;
+
+    expect(normal?.forward.loading.loads).toEqual([
+      { stationId: 'pilot', kind: 'person', weight: 200 },
+      { stationId: 'nose', kind: 'object', weight: 400 },
+    ]);
+    expect(normal?.forward.weight).toBe(1600);
+    expect(normal?.forward.arm).toBe(34.75);
+    expect(normal?.forward.check.status).toBe('forwardOfLimit');
+    expect(normal?.forward.check.cgMargins?.forward).toBeCloseTo(-1.25, 10);
+    expect(normal?.forward.violations).toContainEqual(
+      expect.objectContaining({ code: 'forwardOfLimit', phase: 'takeoff' }),
+    );
+  });
+
+  it('takes any number of items', () => {
     const cargo = Array.from({ length: 21 }, (_, index): Station => ({
       type: 'cargo',
       id: `cargo-${index}`,
       arm: 40,
       maxWeight: 1,
     }));
-    expect(() =>
-      findAdverseLoadings(withStations(sloped, ...cargo), {
-        ...options,
-        rule: 'everyCombination',
-      }),
-    ).toThrow(RangeError);
+    const [normal] = findAdverseLoadings(withStations(sloped, ...cargo), {
+      ...options,
+      rule: 'everyCombination',
+    }).envelopes;
+    expect(normal?.aft.weight).toBe(1221);
   });
 });
 
@@ -350,6 +389,181 @@ describe('findAdverseLoadings: weight cap and limits', () => {
     expect(normal?.aft.weight).toBe(3074);
     expect(normal?.forward.unboundedStationIds).toEqual([]);
   });
+
+  it('fills a station with no maximum weight up to the weight cap for every combination', () => {
+    // Ours: baggage B with no maximum and no combined limit. The pilot,
+    // minimum fuel and 939 lb at +116 make 3,100 lb at +60.66.
+    const { combinedLimits: _combinedLimits, ...withoutLimit } = fig76;
+    const unbounded: AircraftProfile = {
+      ...withoutLimit,
+      stations: fig76.stations.map(
+        (station): AircraftProfile['stations'][number] =>
+          station.id === 'baggage-b'
+            ? { type: 'cargo', id: 'baggage-b', arm: 116 }
+            : station,
+      ),
+    };
+    const [normal] = findAdverseLoadings(unbounded, {
+      pilotStationId: 'front',
+      metoHorsepower: 230,
+      rule: 'everyCombination',
+    }).envelopes;
+
+    expect(normal?.aft.loading.loads).toEqual([
+      { stationId: 'front', kind: 'person', weight: 170 },
+      { stationId: 'baggage-b', kind: 'object', weight: 939 },
+    ]);
+    expect(normal?.aft.weight).toBe(3100);
+    expect(normal?.aft.arm).toBeCloseTo(60.65988387096775, 10);
+    expect(normal?.aft.check.status).toBe('aftOfLimit');
+    expect(normal?.aft.unboundedStationIds).toEqual(['baggage-b']);
+  });
+});
+
+describe('findAdverseLoadings: violations', () => {
+  it('judges the aft loading with the gear retracted', () => {
+    // Ours: 800 lb-in aft when the gear retracts takes Fig. 7-10's 3,074 lb
+    // from +45.82 to 141,648.24 ÷ 3,074 = +46.08, aft of +46.0.
+    const [normal] = findAdverseLoadings(
+      { ...fig76, gearRetractionMomentChange: 800 },
+      { pilotStationId: 'front', metoHorsepower: 230 },
+    ).envelopes;
+
+    expect(normal?.aft.check.status).toBe('within');
+    expect(normal?.aft.violations).toEqual([
+      expect.objectContaining({
+        code: 'aftOfLimit',
+        phase: 'takeoff',
+        isGearUp: true,
+        limit: 46,
+        actual: 141648.24 / 3074,
+      }),
+    ]);
+    expect(normal?.forward.violations).toEqual([]);
+  });
+
+  // Ours: Fig. 7-6 with the front seats 14 in either side of the centreline
+  // and a lateral envelope of 0.7 in either side.
+  const lateral: AircraftProfile = {
+    ...fig76,
+    basicEmptyLateralArm: 0,
+    stations: [
+      { type: 'seat', id: 'pilot', arm: 34, lateralArm: -14 },
+      { type: 'seat', id: 'copilot', arm: 34, lateralArm: 14 },
+      { type: 'seatRow', id: 'rear', arm: 74, seats: 2, lateralArm: 0 },
+      {
+        type: 'cargo',
+        id: 'baggage-a',
+        arm: 97,
+        maxWeight: 100,
+        lateralArm: 0,
+      },
+      {
+        type: 'cargo',
+        id: 'baggage-b',
+        arm: 116,
+        maxWeight: 60,
+        lateralArm: 0,
+      },
+    ],
+    fuelTanks: fig76.fuelTanks.map((tank) => ({ ...tank, lateralArm: 0 })),
+    lateralEnvelopes: [
+      {
+        category: 'normal',
+        leftLimits: [
+          { weight: 1500, lateralArm: -0.7 },
+          { weight: 3100, lateralArm: -0.7 },
+        ],
+        rightLimits: [
+          { weight: 1500, lateralArm: 0.7 },
+          { weight: 3100, lateralArm: 0.7 },
+        ],
+      },
+    ],
+  };
+
+  it('judges each loading against the lateral envelope', () => {
+    // The aft loading seats the pilot alone in front: 170 × -14 ÷ 3,234 lb.
+    const [normal] = findAdverseLoadings(lateral, {
+      pilotStationId: 'pilot',
+      metoHorsepower: 230,
+    }).envelopes;
+
+    expect(normal?.aft.check.status).toBe('within');
+    expect(normal?.aft.violations).toEqual([
+      expect.objectContaining({ code: 'leftOfLimit', phase: 'takeoff' }),
+    ]);
+    expect(normal?.left).toBeUndefined();
+  });
+
+  it('finds the loadings furthest left and right for every combination', () => {
+    // The pilot alone with minimum fuel: 2,161 lb at -2,380 ÷ 2,161 = -1.10.
+    const [normal] = findAdverseLoadings(lateral, {
+      pilotStationId: 'pilot',
+      metoHorsepower: 230,
+      rule: 'everyCombination',
+    }).envelopes;
+
+    expect(normal?.left?.loading.loads).toEqual([
+      { stationId: 'pilot', kind: 'person', weight: 170 },
+    ]);
+    expect(normal?.left?.weight).toBe(2161);
+    expect(normal?.left?.violations).toEqual([
+      expect.objectContaining({
+        code: 'leftOfLimit',
+        phase: 'takeoff',
+        actual: -2380 / 2161,
+      }),
+    ]);
+    expect(normal?.right?.loading.loads).toEqual([
+      { stationId: 'pilot', kind: 'person', weight: 170 },
+      { stationId: 'copilot', kind: 'person', weight: 170 },
+    ]);
+    expect(normal?.right?.violations).toEqual([]);
+  });
+
+  it('applies a lateral envelope whose category no CG envelope has', () => {
+    const [normal] = findAdverseLoadings(
+      {
+        ...lateral,
+        lateralEnvelopes: (lateral.lateralEnvelopes ?? []).map((envelope) => ({
+          ...envelope,
+          category: 'Normal',
+        })),
+      },
+      { pilotStationId: 'pilot', metoHorsepower: 230 },
+    ).envelopes;
+
+    expect(normal?.aft.violations).toEqual([
+      expect.objectContaining({ code: 'leftOfLimit', category: 'Normal' }),
+    ]);
+  });
+});
+
+describe('findAdverseLoadings: seat rows', () => {
+  it('seats as many occupants as the weight makes, with no extra one from rounding', () => {
+    // Ours: three 50.1 kg occupants in a row of three add up a unit in the
+    // last place over 150.3 kg.
+    const [normal] = findAdverseLoadings(
+      {
+        ...fig76,
+        weightUnit: 'kg',
+        stations: [
+          { type: 'seatRow', id: 'front', arm: 34, seats: 2 },
+          { type: 'seatRow', id: 'rear', arm: 74, seats: 3 },
+          { type: 'cargo', id: 'baggage-a', arm: 97, maxWeight: 100 },
+          { type: 'cargo', id: 'baggage-b', arm: 116, maxWeight: 60 },
+        ],
+      },
+      { pilotStationId: 'front', occupantWeight: 50.1, minimumFuel: 10 },
+    ).envelopes;
+
+    const rear = normal?.aft.loading.loads.filter(
+      ({ stationId }) => stationId === 'rear',
+    );
+    expect(rear?.length).toBe(3);
+    expect(rear?.[0]?.weight).toBe(50.1);
+  });
 });
 
 describe('findAdverseLoadings: inputs', () => {
@@ -395,6 +609,31 @@ describe('findAdverseLoadings: inputs', () => {
       'more minimum fuel than usable fuel',
       fig76,
       { pilotStationId: 'front', minimumFuel: 600 },
+    ],
+    [
+      'a negative occupant weight',
+      fig76,
+      { pilotStationId: 'front', occupantWeight: -170, minimumFuel: 20 },
+    ],
+    [
+      'an occupant weight that is not a number',
+      fig76,
+      { pilotStationId: 'front', occupantWeight: Number.NaN, minimumFuel: 20 },
+    ],
+    [
+      'negative minimum fuel',
+      fig76,
+      { pilotStationId: 'front', minimumFuel: -100 },
+    ],
+    [
+      'minimum fuel that is not a number',
+      fig76,
+      { pilotStationId: 'front', minimumFuel: Number.NaN },
+    ],
+    [
+      'METO horsepower that is not a number',
+      fig76,
+      { pilotStationId: 'front', metoHorsepower: Number.NaN },
     ],
   ])('throws for %s', (_, profile, options) => {
     expect(() => findAdverseLoadings(profile, options)).toThrow(RangeError);
@@ -800,6 +1039,7 @@ describe('findAdverseLoadings with minimum weights', () => {
         weightMargin: 810,
         cgMargins: { forward: 4.655462184873947, aft: 7.344537815126053 },
       },
+      violations: [],
       unboundedStationIds: [],
     });
     expect(envelope?.aft).toEqual({
@@ -822,6 +1062,7 @@ describe('findAdverseLoadings with minimum weights', () => {
         weightMargin: 710,
         cgMargins: { forward: 8.945736434108525, aft: 3.0542635658914747 },
       },
+      violations: [],
       unboundedStationIds: [],
     });
   });
@@ -954,5 +1195,125 @@ describe('findAdverseLoadings with no CG range', () => {
 
   it('throws on an aircraft that has a CG range', () => {
     expect(() => findAdverseLoadings(airplane, options)).toThrow(noRange);
+  });
+});
+
+describe('findAdverseLoadings: minimum fuel and cargo hooks for every combination', () => {
+  // Ours: 1,300 lb at +40, a front row at +37, 100 lb of baggage at +80, and
+  // 120 lb tanks at +20 and +70 with 60 lb of minimum fuel.
+  const twoTanks: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1300,
+    basicEmptyArm: 40,
+    maxRampWeight: 2500,
+    maxTakeoffWeight: 2500,
+    maxLandingWeight: 2500,
+    stations: [
+      { type: 'seatRow', id: 'front', arm: 37, seats: 2 },
+      { type: 'cargo', id: 'bag', arm: 80, maxWeight: 100 },
+    ],
+    fuelTanks: [
+      { id: 'fwd', arm: 20, capacity: 120, unusableFuel: 0 },
+      { id: 'aft', arm: 70, capacity: 120, unusableFuel: 0 },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1200, arm: 33 },
+          { weight: 2500, arm: 36 },
+        ],
+        aftLimits: [
+          { weight: 1200, arm: 44 },
+          { weight: 2500, arm: 44 },
+        ],
+      },
+    ],
+  };
+  const options = {
+    pilotStationId: 'front',
+    occupantWeight: 170,
+    minimumFuel: 60,
+  };
+
+  it('puts the minimum fuel in any tank, all of it in the aft one for the aft loading', () => {
+    // 52,000 + 6,290 + 8,000 + 8,400 lb-in over 1,690 lb is +44.195, aft of
+    // +44; the FAA rule's split, 30 lb a tank, keeps it within.
+    const [rule] = findAdverseLoadings(twoTanks, options).envelopes;
+    expect(rule?.aft.check.status).toBe('within');
+
+    const [normal] = findAdverseLoadings(twoTanks, {
+      ...options,
+      rule: 'everyCombination',
+    }).envelopes;
+    expect(normal?.aft.loading.loads).toEqual([
+      { stationId: 'front', kind: 'person', weight: 170 },
+      { stationId: 'bag', kind: 'object', weight: 100 },
+    ]);
+    expect(normal?.aft.loading.fuelLoads).toEqual([
+      { tankId: 'aft', weight: 120, basis: 'usable' },
+    ]);
+    expect(normal?.aft.weight).toBe(1690);
+    expect(normal?.aft.moment).toBe(74690);
+    expect(normal?.aft.check.status).toBe('aftOfLimit');
+  });
+
+  it('loads a cargo hook up to its maximum weight', () => {
+    // Ours: a 300 lb hook at +90 and one tank at +40. The pilot, 60 lb of
+    // fuel and 300 lb on the hook make 1,830 lb at 87,690 lb-in, +47.92.
+    const withHook: AircraftProfile = {
+      ...twoTanks,
+      stations: [
+        { type: 'seatRow', id: 'front', arm: 37, seats: 2 },
+        { type: 'cargoHook', id: 'hook', arm: 90, maxWeight: 300 },
+      ],
+      fuelTanks: [{ id: 'main', arm: 40, capacity: 120, unusableFuel: 0 }],
+    };
+    const [rule] = findAdverseLoadings(withHook, options).envelopes;
+    expect(rule?.aft.loading.loads).toEqual([
+      { stationId: 'front', kind: 'person', weight: 170 },
+    ]);
+
+    const [normal] = findAdverseLoadings(withHook, {
+      ...options,
+      rule: 'everyCombination',
+    }).envelopes;
+    expect(normal?.aft.loading.loads).toEqual([
+      { stationId: 'front', kind: 'person', weight: 170 },
+      { stationId: 'hook', kind: 'object', weight: 300 },
+    ]);
+    expect(normal?.aft.weight).toBe(1830);
+    expect(normal?.aft.moment).toBe(87690);
+    expect(normal?.aft.check.status).toBe('aftOfLimit');
+  });
+
+  it('marks the loadings when the pilot and minimum fuel alone are over maximum takeoff weight', () => {
+    // Ours: 1,300 + 170 + 60 = 1,530 lb against a 1,500 lb maximum.
+    const heavy: AircraftProfile = {
+      ...twoTanks,
+      maxRampWeight: 1500,
+      maxTakeoffWeight: 1500,
+      maxLandingWeight: 1500,
+    };
+    for (const rule of [
+      'limitAtEssentialWeight',
+      'everyCombination',
+    ] as const) {
+      const [normal] = findAdverseLoadings(heavy, {
+        ...options,
+        rule,
+      }).envelopes;
+      expect(normal?.forward).toMatchObject({
+        weight: 1530,
+        isOverMaxWeight: true,
+      });
+      expect(normal?.aft).toMatchObject({
+        weight: 1530,
+        isOverMaxWeight: true,
+      });
+    }
+    const [light] = findAdverseLoadings(twoTanks, options).envelopes;
+    expect(light?.forward.isOverMaxWeight).toBeUndefined();
   });
 });

@@ -10,7 +10,7 @@ export const ballastFuelSchema = z.strictObject({
 });
 export type BallastFuel = z.infer<typeof ballastFuelSchema>;
 
-/** What temporary ballast must clear. `withinFlightLimits`: every error, and the CG path within limits from takeoff to the last landing, the farthest destination alternate's when the loading has alternates. `withinAllLimits`: every error and warning, and the whole CG path from the ramp to the last landing. */
+/** What temporary ballast must clear. `withinFlightLimits`: every error, and the CG path within limits from takeoff to the last landing, the farthest destination alternate's when the loading has alternates. `withinAllLimits`: every error and warning, and the whole CG path from the ramp to flight fuel exhausted. */
 export const temporaryBallastGoalSchema = z.enum([
   'withinFlightLimits',
   'withinAllLimits',

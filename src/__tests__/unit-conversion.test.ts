@@ -2,31 +2,43 @@ import { describe, expect, it } from 'vitest';
 
 import {
   type AircraftProfile,
+  type FuelLoad,
+  type FuelPlan,
   type FuelTank,
   type Loading,
   type LoadingPhase,
+  type MaximumPayloadOptions,
   type ProfileFile,
   type ProfileUnits,
   aircraftProfileSchema,
   checkFloorLoads,
+  convertAdverseLoadingOptions,
   convertArea,
+  convertCautionThresholds,
   convertFloorLoad,
   convertFuelDensity,
+  convertFuelPlan,
   convertLength,
   convertLoading,
+  convertMaximumPayloadOptions,
   convertMoment,
   convertOilDensity,
+  convertPermanentBallastOptions,
   convertProfile,
   convertProfileFile,
   convertVolume,
   convertWeight,
   findCgLimits,
+  findFuelPlanProblems,
   findFuelProblems,
+  findLoadingFuelPlan,
   findLoadingPhases,
+  findMaximumPayload,
   findPercentMac,
   findProfileProblems,
   findViolations,
   fuelDensityPresets,
+  maximumPayloadOptionsSchema,
   oilDensityPresets,
   profileFileSchema,
 } from '@/weight-and-balance.js';
@@ -558,7 +570,7 @@ const fig66: Loading = {
 
 describe('a converted profile and loading', () => {
   const profile = convertProfile(twin, kgMm);
-  const loading = convertLoading(twin, fig66, kgMm);
+  const loading = convertLoading(twin, fig66, lbIn, kgMm);
 
   it('gives every phase the converted weight, moment and CG', () => {
     const phases = findLoadingPhases(twin, fig66);
@@ -627,7 +639,7 @@ describe('convertLoading', () => {
   };
 
   it('converts every weight', () => {
-    expect(convertLoading(everyPart, loading, kgMm)).toEqual({
+    expect(convertLoading(everyPart, loading, lbIn, kgMm)).toEqual({
       installedEquipmentIds: ['radio'],
       loads: [
         { stationId: 'pilot', kind: 'person', weight: 170 * lb },
@@ -658,6 +670,7 @@ describe('convertLoading', () => {
           { alternateFuel: 50, aerodromeMaxLandingWeight: 2250 },
         ],
       },
+      lbIn,
       kgMm,
     );
     expect(converted.aerodromeMaxTakeoffWeight).toBe(2400 * lb);
@@ -670,7 +683,7 @@ describe('convertLoading', () => {
 
   it('gives the same loading in the same weight unit', () => {
     expect(
-      convertLoading(everyPart, loading, {
+      convertLoading(everyPart, loading, lbIn, {
         weightUnit: 'lb',
         lengthUnit: 'mm',
       }),
@@ -689,7 +702,7 @@ describe('convertLoading', () => {
       ...fig66,
       fuelLoads: [{ tankId: 'left', weight: 618, basis: 'usable' }],
     };
-    const converted = convertLoading(fig61, full, kgMm);
+    const converted = convertLoading(fig61, full, lbIn, kgMm);
 
     expect(converted.fuelLoads).toEqual([
       { tankId: 'left', weight: 630 * lb - 12 * lb, basis: 'usable' },
@@ -705,7 +718,7 @@ describe('convertLoading', () => {
       fuelLoads: [{ tankId: 'left', weight: 630, basis: 'total' }],
     };
 
-    expect(convertLoading(fig61, full, kgMm).fuelLoads).toEqual([
+    expect(convertLoading(fig61, full, lbIn, kgMm).fuelLoads).toEqual([
       { tankId: 'left', weight: 630 * lb, basis: 'total' },
     ]);
   });
@@ -742,7 +755,12 @@ describe('convertLoading', () => {
           },
         ]),
       };
-      const converted = convertLoading(profile, full, units);
+      const converted = convertLoading(
+        profile,
+        full,
+        { weightUnit: from, lengthUnit: 'in' },
+        units,
+      );
       findFuelProblems(convertProfile(profile, units), converted.fuelLoads)
         .filter(({ code }) => code === 'overCapacity')
         .forEach(({ tankId }) => overfilled.push(`${capacity}/${tankId}`));
@@ -757,7 +775,7 @@ describe('convertLoading', () => {
       fuelLoads: [{ tankId: 'left', weight: 300, basis: 'usable' }],
     };
 
-    expect(convertLoading(fig61, part, kgMm).fuelLoads).toEqual([
+    expect(convertLoading(fig61, part, lbIn, kgMm).fuelLoads).toEqual([
       { tankId: 'left', weight: 300 * lb, basis: 'usable' },
     ]);
   });
@@ -768,7 +786,7 @@ describe('convertLoading', () => {
       fuelLoads: [{ tankId: 'right', weight: 618, basis: 'usable' }],
     };
 
-    expect(convertLoading(fig61, unknown, kgMm).fuelLoads).toEqual([
+    expect(convertLoading(fig61, unknown, lbIn, kgMm).fuelLoads).toEqual([
       { tankId: 'right', weight: 618 * lb, basis: 'usable' },
     ]);
   });
@@ -944,7 +962,7 @@ describe('convertProfile with lateral data', () => {
     const phases = findLoadingPhases(helicopter, fig84);
     const converted = findLoadingPhases(
       convertProfile(helicopter, kgMm),
-      convertLoading(helicopter, fig84, kgMm),
+      convertLoading(helicopter, fig84, lbIn, kgMm),
     );
     for (const name of ['zeroFuel', 'ramp', 'takeoff', 'landing'] as const) {
       expect(converted[name].lateralMoment).toBeCloseTo(
@@ -1043,7 +1061,7 @@ describe('convertProfile with lateral envelopes', () => {
 
     const converted = convertProfile(withLateral, kgMm);
     expect(
-      codes(converted, convertLoading(withLateral, loading, kgMm)),
+      codes(converted, convertLoading(withLateral, loading, lbIn, kgMm)),
     ).toEqual(codes(withLateral, loading));
     expect(codes(withLateral, loading)).not.toEqual([]);
   });
@@ -1101,7 +1119,7 @@ const withBallastFuel: Loading = {
 
 describe('convertLoading with ballast fuel', () => {
   it('converts each ballast fuel weight', () => {
-    const converted = convertLoading(ballastTanks, withBallastFuel, {
+    const converted = convertLoading(ballastTanks, withBallastFuel, lbIn, {
       weightUnit: 'kg',
       lengthUnit: 'in',
     });
@@ -1144,7 +1162,7 @@ describe('convertLoading with ballast fuel', () => {
         ballastFuel: [{ tankId: 'wing', weight: 1980 - fuel }],
       };
       findLoadingPhases(wingTank, loading);
-      const converted = convertLoading(wingTank, loading, units);
+      const converted = convertLoading(wingTank, loading, lbIn, units);
       expect(() => findLoadingPhases(kgProfile, converted)).not.toThrow();
       const [fuelLoad] = converted.fuelLoads;
       const [ballast] = converted.ballastFuel ?? [];
@@ -1168,7 +1186,7 @@ describe('convertLoading with ballast fuel', () => {
         { tankId: 'aux', weight: 100 },
       ],
     };
-    const converted = convertLoading(ballastTanks, full, units);
+    const converted = convertLoading(ballastTanks, full, lbIn, units);
     expect(() => findLoadingPhases(kgProfile, converted)).not.toThrow();
     expect(converted.ballastFuel?.[1]).toEqual({
       tankId: 'aux',
@@ -1232,7 +1250,7 @@ describe('convertProfile with a maximum landing weight line', () => {
       fuelBurned: 60,
     };
     const metric = convertProfile(profile, kgMm);
-    const metricLoading = convertLoading(profile, loading, kgMm);
+    const metricLoading = convertLoading(profile, loading, lbIn, kgMm);
     const codes = (target: AircraftProfile, at: Loading) =>
       findViolations(target, findLoadingPhases(target, at), at.loads).map(
         ({ code }) => code,
@@ -1360,7 +1378,7 @@ describe('convertProfile and convertLoading with floor loads', () => {
   });
 
   it('converts each contact area and adds none', () => {
-    expect(convertLoading(profile, loading, metric).loads).toEqual([
+    expect(convertLoading(profile, loading, lbIn, metric).loads).toEqual([
       {
         stationId: 'sectionA',
         kind: 'object',
@@ -1382,8 +1400,10 @@ describe('convertProfile and convertLoading with floor loads', () => {
       floorArea: 12,
     });
     expect(
-      convertLoading(profile, loading, { weightUnit: 'kg', lengthUnit: 'in' })
-        .loads[0]?.contactArea,
+      convertLoading(profile, loading, lbIn, {
+        weightUnit: 'kg',
+        lengthUnit: 'in',
+      }).loads[0]?.contactArea,
     ).toBe(4.5);
   });
 
@@ -1397,7 +1417,7 @@ describe('convertProfile and convertLoading with floor loads', () => {
       floorArea: 12,
     });
     expect(
-      convertLoading(withoutUnit, loading, metric).loads[0]?.contactArea,
+      convertLoading(withoutUnit, loading, lbIn, metric).loads[0]?.contactArea,
     ).toBe(4.5);
   });
 
@@ -1422,7 +1442,7 @@ describe('convertProfile and convertLoading with floor loads', () => {
     });
     const converted = checkFloorLoads(
       convertProfile(profile, metric),
-      convertLoading(profile, onLimit, metric).loads,
+      convertLoading(profile, onLimit, lbIn, metric).loads,
     ).loads[0];
     expect(converted).toMatchObject({
       floorLoad: 488.2427636383051,
@@ -1543,5 +1563,661 @@ describe('convertProfile with no CG range', () => {
     expect(converted.combinedLimits?.[0]?.maxWeight).toBe(529.1094292437061);
     expect(converted.cgEnvelopes).toEqual([]);
     expect(converted.aircraftCategory).toBe('weightShiftControl');
+  });
+});
+
+describe('convertLoading and the profile the loading was made for', () => {
+  it('throws for the converted profile, whose units are not the loading’s', () => {
+    expect(() =>
+      convertLoading(convertProfile(twin, kgMm), fig66, lbIn, kgMm),
+    ).toThrow(
+      "Loading units lb, in, no area unit are not its profile's kg, mm, no area unit",
+    );
+  });
+
+  it('throws for an area unit that is not the profile’s', () => {
+    const withArea: AircraftProfile = { ...twin, areaUnit: 'ft2' };
+    expect(() =>
+      convertLoading(withArea, fig66, { ...lbIn, areaUnit: 'in2' }, kgMm),
+    ).toThrow(RangeError);
+    expect(() =>
+      convertLoading(withArea, fig66, { ...lbIn, areaUnit: 'ft2' }, kgMm),
+    ).not.toThrow();
+  });
+
+  it('ignores an area unit on a profile with none, as convertProfile does', () => {
+    const from: ProfileUnits = { ...lbIn, areaUnit: 'in2' };
+    expect(convertLoading(twin, fig66, from, kgMm)).toEqual(
+      convertLoading(twin, fig66, lbIn, kgMm),
+    );
+    expect(convertProfile(twin, { ...kgMm, areaUnit: 'm2' })).toEqual(
+      convertProfile(twin, kgMm),
+    );
+  });
+
+  it('gives a converted loading back unchanged with its converted profile in the same units', () => {
+    const converted = convertLoading(twin, fig66, lbIn, kgMm);
+    expect(
+      convertLoading(convertProfile(twin, kgMm), converted, kgMm, kgMm),
+    ).toEqual(converted);
+  });
+});
+
+describe('converted full tanks', () => {
+  // Ours: a 288 lb tank with 6 lb unusable and its moment table up to the
+  // 282 lb of usable fuel. Converted one by one, 288 lb less 6 lb in kg is a
+  // unit in the last place above 282 lb in kg.
+  const tableProfile: AircraftProfile = {
+    ...twin,
+    fuelTanks: [
+      {
+        id: 'main',
+        capacity: 288,
+        unusableFuel: 6,
+        momentTable: [
+          { weight: 0, moment: 0 },
+          { weight: 282, moment: 13536 },
+        ],
+      },
+    ],
+  };
+
+  it('keeps the moment table up to the converted usable capacity', () => {
+    const converted = convertProfile(tableProfile, kgMm);
+    expect(converted.fuelTanks).toEqual([
+      {
+        id: 'main',
+        capacity: 130.63460256000002,
+        unusableFuel: 2.7215542200000002,
+        momentTable: [
+          { weight: 0, moment: 0 },
+          { weight: 127.91304834000002, moment: 155951.588536128 },
+        ],
+      },
+    ]);
+    expect(convertWeight(282, 'lb', 'kg')).toBe(127.91304834);
+    const codes = (profile: AircraftProfile): string[] =>
+      findProfileProblems(profile).map(({ code }) => code);
+    expect(codes(converted)).toEqual(codes(tableProfile));
+  });
+
+  it.each(['usable', 'total'] as const)(
+    'fills the converted table with a full tank of %s fuel',
+    (basis) => {
+      const full: Loading = {
+        ...fig66,
+        fuelLoads: [
+          { tankId: 'main', weight: basis === 'usable' ? 282 : 288, basis },
+        ],
+      };
+      expect(() =>
+        findLoadingPhases(
+          convertProfile(tableProfile, kgMm),
+          convertLoading(tableProfile, full, lbIn, kgMm),
+        ),
+      ).not.toThrow();
+    },
+  );
+
+  it('keeps whether the CG is limited at zero fuel', () => {
+    expect(
+      convertProfile({ ...tableProfile, isCgLimitedAtZeroFuel: true }, kgMm)
+        .isCgLimitedAtZeroFuel,
+    ).toBe(true);
+  });
+
+  it('reads a fuel load with no basis as usable fuel, as the engine does', () => {
+    const noBasis: Loading = {
+      ...fig66,
+      fuelLoads: [{ tankId: 'main', weight: 282 } as FuelLoad],
+    };
+    const converted = convertLoading(tableProfile, noBasis, lbIn, kgMm);
+    const [tank] = convertProfile(tableProfile, kgMm).fuelTanks;
+    expect(converted.fuelLoads).toEqual([
+      {
+        tankId: 'main',
+        weight: (tank?.capacity ?? 0) - (tank?.unusableFuel ?? 0),
+      },
+    ]);
+    expect(() =>
+      findLoadingPhases(convertProfile(tableProfile, kgMm), converted),
+    ).not.toThrow();
+  });
+
+  it('converts ballast fuel and fuel burned beside a load with no basis as beside usable fuel', () => {
+    // Ballast fuel fills the tank beside 200 lb, and the flight burns all 200.
+    const convert = (fuelLoad: FuelLoad) =>
+      convertLoading(
+        tableProfile,
+        {
+          ...fig66,
+          fuelLoads: [fuelLoad],
+          ballastFuel: [{ tankId: 'main', weight: 82 }],
+          startAndTaxiFuel: 7,
+          fuelBurned: 193,
+        },
+        lbIn,
+        kgMm,
+      );
+    const usable = convert({ tankId: 'main', weight: 200, basis: 'usable' });
+    const noBasis = convert({ tankId: 'main', weight: 200 } as FuelLoad);
+    expect(noBasis).toEqual({
+      ...usable,
+      fuelLoads: [{ tankId: 'main', weight: 200 * lb }],
+    });
+    expect(noBasis.startAndTaxiFuel + noBasis.fuelBurned).toBe(200 * lb);
+    expect(noBasis.ballastFuel?.[0]?.weight).not.toBe(82 * lb);
+  });
+
+  it('keeps total fuel up to the top of a shorter moment table within it', () => {
+    const failures: string[] = [];
+    for (let tenths = 1; tenths <= 40; tenths += 1) {
+      const unusableFuel = tenths * 0.3;
+      for (let top = 100.1; top < 290; top += 7.3) {
+        const profile: AircraftProfile = {
+          ...twin,
+          fuelTanks: [
+            {
+              id: 'main',
+              capacity: 300,
+              unusableFuel,
+              momentTable: [
+                { weight: 0, moment: 0 },
+                { weight: top, moment: top * 48 },
+              ],
+            },
+          ],
+        };
+        const loading: Loading = {
+          ...fig66,
+          fuelLoads: [
+            { tankId: 'main', weight: top + unusableFuel, basis: 'total' },
+          ],
+          startAndTaxiFuel: 0,
+          fuelBurned: 0,
+        };
+        if (findFuelProblems(profile, loading.fuelLoads).length > 0) {
+          continue;
+        }
+        const converted = convertLoading(profile, loading, lbIn, kgMm);
+        if (
+          findFuelProblems(convertProfile(profile, kgMm), converted.fuelLoads)
+            .length > 0
+        ) {
+          failures.push(`${unusableFuel}/${top}`);
+        }
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
+  it('keeps fuel that fits its tank within the converted tank, and ballast fuel at zero or more', () => {
+    // Ours: usable fuel one unit in the last place below the usable capacity,
+    // and ballast fuel filling the rest. Converted plainly, the fuel load is
+    // past the converted usable capacity, which left negative ballast fuel.
+    const capacity = 73.58523275012281;
+    const unusableFuel = 9.9185082109236;
+    const fuel = 63.66672453919921;
+    const profile: AircraftProfile = {
+      ...twin,
+      fuelTanks: [{ id: 'main', arm: 48, capacity, unusableFuel }],
+    };
+    const loading: Loading = {
+      ...fig66,
+      fuelLoads: [{ tankId: 'main', weight: fuel, basis: 'usable' }],
+      startAndTaxiFuel: 0,
+      fuelBurned: 0,
+      ballastFuel: [{ tankId: 'main', weight: 7.105427357601002e-15 }],
+    };
+    expect(convertWeight(fuel, 'lb', 'kg')).toBeGreaterThan(
+      convertWeight(capacity, 'lb', 'kg') -
+        convertWeight(unusableFuel, 'lb', 'kg'),
+    );
+
+    const kgProfile = convertProfile(profile, kgMm);
+    const converted = convertLoading(profile, loading, lbIn, kgMm);
+    const [tank] = kgProfile.fuelTanks;
+    expect(converted.fuelLoads[0]?.weight).toBe(
+      (tank?.capacity ?? 0) - (tank?.unusableFuel ?? 0),
+    );
+    expect(converted.ballastFuel).toEqual([{ tankId: 'main', weight: 0 }]);
+    expect(() => findLoadingPhases(kgProfile, converted)).not.toThrow();
+  });
+
+  it('burns a tank in a step of its usable capacity after converting', () => {
+    // Ours: 105 lb tanks with 3 lb unusable, the left burned first in a step
+    // of its 102 lb of usable fuel.
+    const twoTanks: AircraftProfile = {
+      ...twin,
+      fuelTanks: [
+        { id: 'left', arm: 48, capacity: 105, unusableFuel: 3 },
+        { id: 'right', arm: 48, capacity: 105, unusableFuel: 3 },
+      ],
+      burnSequence: [
+        { tankIds: ['left'], weight: 102 },
+        { tankIds: ['right'] },
+      ],
+    };
+    const loading: Loading = {
+      ...fig66,
+      fuelLoads: [
+        { tankId: 'left', weight: 105, basis: 'total' },
+        { tankId: 'right', weight: 105, basis: 'total' },
+      ],
+      startAndTaxiFuel: 5,
+      fuelBurned: 105,
+    };
+    const profile = convertProfile(twoTanks, kgMm);
+    expect(profile.burnSequence?.[0]?.weight).toBe(105 * lb - 3 * lb);
+    expect(() =>
+      findLoadingPhases(profile, convertLoading(twoTanks, loading, lbIn, kgMm)),
+    ).not.toThrow();
+  });
+
+  it('converts a loading’s own step of its tanks’ fuel to their converted fuel', () => {
+    const twoTanks: AircraftProfile = {
+      ...twin,
+      fuelTanks: [
+        { id: 'left', arm: 48, capacity: 105, unusableFuel: 3 },
+        { id: 'right', arm: 48, capacity: 105, unusableFuel: 3 },
+      ],
+    };
+    const loading: Loading = {
+      ...fig66,
+      fuelLoads: [
+        { tankId: 'left', weight: 105, basis: 'total' },
+        { tankId: 'right', weight: 80.3, basis: 'usable' },
+      ],
+      startAndTaxiFuel: 0,
+      fuelBurned: 0,
+      burnSequence: [
+        { tankIds: ['left', 'right'], weight: 102 + 80.3 },
+        { tankIds: ['right'], weight: 7 },
+      ],
+    };
+    expect(convertLoading(twoTanks, loading, lbIn, kgMm).burnSequence).toEqual([
+      { tankIds: ['left', 'right'], weight: 105 * lb - 3 * lb + 80.3 * lb },
+      { tankIds: ['right'], weight: 7 * lb },
+    ]);
+  });
+
+  it('uses up the converted usable fuel when the loading burns it all', () => {
+    // Ours: two 100 lb tanks with 3 lb unusable, 194 lb of usable fuel, 5 lb
+    // of it at start and taxi and the rest en route.
+    const twoTanks: AircraftProfile = {
+      ...twin,
+      fuelTanks: [
+        { id: 'left', arm: 48, capacity: 100, unusableFuel: 3 },
+        { id: 'right', arm: 48, capacity: 100, unusableFuel: 3 },
+      ],
+    };
+    const loading: Loading = {
+      ...fig66,
+      fuelLoads: [
+        { tankId: 'left', weight: 100, basis: 'total' },
+        { tankId: 'right', weight: 100, basis: 'total' },
+      ],
+      startAndTaxiFuel: 5,
+      fuelBurned: 189,
+    };
+    const converted = convertLoading(twoTanks, loading, lbIn, kgMm);
+    const usable = (100 * lb - 3 * lb) * 2;
+    expect(converted.startAndTaxiFuel).toBe(5 * lb);
+    expect(converted.fuelBurned).toBeLessThanOrEqual(
+      usable - converted.startAndTaxiFuel,
+    );
+    expect(converted.startAndTaxiFuel + converted.fuelBurned).toBe(usable);
+    expect(() =>
+      findLoadingPhases(convertProfile(twoTanks, kgMm), converted),
+    ).not.toThrow();
+  });
+
+  it.each([
+    ['lb', 'kg'],
+    ['kg', 'lb'],
+  ] as const)(
+    'keeps full tanks full and burns them empty from %s to %s and back',
+    (fromUnit, toUnit) => {
+      const from: ProfileUnits = { weightUnit: fromUnit, lengthUnit: 'in' };
+      const to: ProfileUnits = { weightUnit: toUnit, lengthUnit: 'mm' };
+      const failures: string[] = [];
+
+      for (let capacity = 100; capacity <= 400; capacity += 1) {
+        for (const unusableFuel of [0, 3, 6, 18]) {
+          for (const alternateFuel of [0, 30]) {
+            const usable = capacity - unusableFuel;
+            const profile: AircraftProfile = {
+              ...twin,
+              weightUnit: fromUnit,
+              fuelTanks: [
+                {
+                  id: 'left',
+                  capacity,
+                  unusableFuel,
+                  momentTable: [
+                    { weight: 0, moment: 0 },
+                    { weight: usable, moment: usable * 48 },
+                  ],
+                },
+                { id: 'right', arm: 48, capacity, unusableFuel },
+              ],
+              burnSequence: [
+                { tankIds: ['left'], weight: usable },
+                { tankIds: ['right'] },
+              ],
+            };
+            const loading: Loading = {
+              ...fig66,
+              fuelLoads: [
+                { tankId: 'left', weight: usable, basis: 'usable' },
+                { tankId: 'right', weight: capacity, basis: 'total' },
+              ],
+              startAndTaxiFuel: 8,
+              fuelBurned: 2 * usable - 8 - alternateFuel,
+              ...(alternateFuel > 0 && { alternates: [{ alternateFuel }] }),
+            };
+            findLoadingPhases(profile, loading);
+
+            const convertedProfile = convertProfile(profile, to);
+            const converted = convertLoading(profile, loading, from, to);
+            const checks: [string, AircraftProfile, Loading][] = [
+              [toUnit, convertedProfile, converted],
+              [
+                `${toUnit} and back`,
+                convertProfile(convertedProfile, from),
+                convertLoading(convertedProfile, converted, to, from),
+              ],
+            ];
+            for (const [name, target, at] of checks) {
+              const where = `${name} at ${capacity}/${unusableFuel}/${alternateFuel}`;
+              const [left, right] = target.fuelTanks;
+              if (
+                at.fuelLoads[0]?.weight !==
+                  (left?.capacity ?? 0) - (left?.unusableFuel ?? 0) ||
+                at.fuelLoads[1]?.weight !== right?.capacity
+              ) {
+                failures.push(`${where}: not full`);
+              }
+              try {
+                findLoadingPhases(target, at);
+              } catch (error) {
+                failures.push(`${where}: ${String(error)}`);
+              }
+              if (
+                findProfileProblems(target).some(
+                  ({ code }) => code === 'momentTableBelowCapacity',
+                )
+              ) {
+                failures.push(`${where}: momentTableBelowCapacity`);
+              }
+            }
+          }
+        }
+      }
+
+      expect(failures).toEqual([]);
+    },
+  );
+});
+
+describe('converting what a caller passes with a profile', () => {
+  const lbInFt2: ProfileUnits = { ...lbIn, areaUnit: 'ft2' };
+  const kgMmM2: ProfileUnits = { ...kgMm, areaUnit: 'm2' };
+
+  it('converts caution thresholds', () => {
+    expect(
+      convertCautionThresholds(
+        {
+          cgArm: 0.5,
+          lateralArm: 1,
+          phaseWeight: 50,
+          stationWeight: 10,
+          floorLoad: 100,
+        },
+        lbInFt2,
+        { weightUnit: 'kg', lengthUnit: 'm', areaUnit: 'm2' },
+      ),
+    ).toEqual({
+      cgArm: 0.0127,
+      lateralArm: 0.0254,
+      phaseWeight: 50 * lb,
+      stationWeight: 10 * lb,
+      floorLoad: 488.24276363830506,
+    });
+  });
+
+  it('converts a floor load threshold by weight alone with no area unit, and adds no threshold', () => {
+    expect(convertCautionThresholds({ floorLoad: 100 }, lbIn, kgMm)).toEqual({
+      floorLoad: 100 * lb,
+    });
+    expect(convertCautionThresholds({}, lbIn, kgMm)).toEqual({});
+  });
+
+  it('converts adverse-loading and permanent ballast options', () => {
+    expect(
+      convertPermanentBallastOptions(
+        {
+          installedEquipmentIds: ['radio'],
+          arm: 100,
+          lateralArm: -2,
+          category: 'normal',
+          adverseLoading: {
+            pilotStationId: 'front',
+            occupantWeight: 170,
+            minimumFuel: 30,
+            rule: 'everyCombination',
+          },
+        },
+        lbIn,
+        kgMm,
+      ),
+    ).toEqual({
+      installedEquipmentIds: ['radio'],
+      arm: 2540,
+      lateralArm: -50.8,
+      category: 'normal',
+      adverseLoading: {
+        pilotStationId: 'front',
+        occupantWeight: 170 * lb,
+        minimumFuel: 30 * lb,
+        rule: 'everyCombination',
+      },
+    });
+    expect(
+      convertAdverseLoadingOptions(
+        { pilotStationId: 'front', metoHorsepower: 230 },
+        lbIn,
+        kgMm,
+      ),
+    ).toEqual({ pilotStationId: 'front', metoHorsepower: 230 });
+  });
+
+  it('converts every amount of each kind of fuel plan', () => {
+    const plans: FuelPlan[] = [
+      { startAndTaxiFuel: 8, takeoffFuel: 300, tripFuel: 200 },
+      { startAndTaxiFuel: 8, takeoffFuel: 300, reserveFuel: 100 },
+      { startAndTaxiFuel: 8, tripFuel: 200, reserveFuel: 100 },
+    ];
+    expect(plans.map((plan) => convertFuelPlan(plan, lbIn, kgMm))).toEqual([
+      { startAndTaxiFuel: 8 * lb, takeoffFuel: 300 * lb, tripFuel: 200 * lb },
+      {
+        startAndTaxiFuel: 8 * lb,
+        takeoffFuel: 300 * lb,
+        reserveFuel: 100 * lb,
+      },
+      { startAndTaxiFuel: 8 * lb, tripFuel: 200 * lb, reserveFuel: 100 * lb },
+    ]);
+  });
+
+  it("converts a loading's fuel plan with its ballast fuel", () => {
+    const plan = findLoadingFuelPlan(twin, {
+      ...fig66,
+      ballastFuel: [{ tankId: 'main', weight: 40 }],
+    });
+    expect(convertFuelPlan(plan, lbIn, kgMm)).toEqual({
+      rampFuel: 480 * lb,
+      startAndTaxiFuel: 24 * lb,
+      takeoffFuel: 456 * lb,
+      tripFuel: 210 * lb,
+      reserveFuel: 246 * lb,
+      ballastFuel: 40 * lb,
+    });
+  });
+
+  it('converts maximum payload options', () => {
+    expect(
+      convertMaximumPayloadOptions(
+        {
+          installedEquipmentIds: ['radio'],
+          fuelPlan: { startAndTaxiFuel: 8, takeoffFuel: 300, tripFuel: 200 },
+          category: 'normal',
+          aircraftItemLoads: [
+            { stationId: 'oil', kind: 'object', weight: 15, contactArea: 2 },
+          ],
+          aerodromeMaxTakeoffWeight: 2400,
+          aerodromeMaxLandingWeight: 2300,
+          alternates: [{ alternateFuel: 60, aerodromeMaxLandingWeight: 2250 }],
+        },
+        lbInFt2,
+        kgMmM2,
+      ),
+    ).toEqual({
+      installedEquipmentIds: ['radio'],
+      fuelPlan: {
+        startAndTaxiFuel: 8 * lb,
+        takeoffFuel: 300 * lb,
+        tripFuel: 200 * lb,
+      },
+      category: 'normal',
+      aircraftItemLoads: [
+        {
+          stationId: 'oil',
+          kind: 'object',
+          weight: 15 * lb,
+          contactArea: 0.18580607999999998,
+        },
+      ],
+      aerodromeMaxTakeoffWeight: 2400 * lb,
+      aerodromeMaxLandingWeight: 2300 * lb,
+      alternates: [
+        { alternateFuel: 60 * lb, aerodromeMaxLandingWeight: 2250 * lb },
+      ],
+    });
+  });
+
+  // Ours: odd amounts of fuel, in pounds on the twin and in kilograms on the
+  // twin converted, whose plans convert to amounts that still agree exactly.
+  it.each<[string, AircraftProfile, ProfileUnits, Loading, ProfileUnits]>([
+    [
+      'pounds to kilograms',
+      twin,
+      lbIn,
+      {
+        ...fig66,
+        fuelLoads: [{ tankId: 'main', weight: 437.77, basis: 'usable' }],
+        startAndTaxiFuel: 13.3,
+        fuelBurned: 201.9,
+      },
+      kgMm,
+    ],
+    [
+      'kilograms to pounds',
+      convertProfile(twin, kgMm),
+      kgMm,
+      {
+        ...fig66,
+        fuelLoads: [{ tankId: 'main', weight: 198.57, basis: 'usable' }],
+        startAndTaxiFuel: 6.03,
+        fuelBurned: 91.7,
+      },
+      lbIn,
+    ],
+  ])(
+    "converts a loading's fuel plan whose amounts still agree, %s",
+    (_, profile, from, loading, to) => {
+      const plan = findLoadingFuelPlan(profile, loading);
+      const converted = convertFuelPlan(plan, from, to);
+      expect(findFuelPlanProblems(profile, plan)).toEqual([]);
+      expect(converted.takeoffFuel).toBe(
+        converted.rampFuel - converted.startAndTaxiFuel,
+      );
+      expect(converted.reserveFuel).toBe(
+        converted.takeoffFuel - converted.tripFuel,
+      );
+      expect(
+        findFuelPlanProblems(convertProfile(profile, to), converted),
+      ).toEqual([]);
+    },
+  );
+
+  it('keeps a plan with every amount that has a problem one after converting', () => {
+    const plans = [
+      // Trip fuel 0.1 lb over the takeoff fuel.
+      {
+        rampFuel: 300,
+        startAndTaxiFuel: 10,
+        takeoffFuel: 290,
+        tripFuel: 290.1,
+        reserveFuel: -0.1,
+      },
+      // 20 lb of ramp fuel less 10 lb is not the 190 lb of takeoff fuel.
+      {
+        rampFuel: 20,
+        startAndTaxiFuel: 10,
+        takeoffFuel: 190,
+        tripFuel: 100,
+        reserveFuel: 90,
+      },
+    ];
+    expect(
+      plans.map(
+        (plan) =>
+          findFuelPlanProblems(
+            convertProfile(twin, kgMm),
+            convertFuelPlan(plan, lbIn, kgMm),
+          ).length,
+      ),
+    ).toEqual([1, 1]);
+  });
+
+  it("converts maximum payload options with a loading's fuel plan", () => {
+    const options: MaximumPayloadOptions = {
+      installedEquipmentIds: [],
+      fuelPlan: findLoadingFuelPlan(twin, {
+        ...fig66,
+        ballastFuel: [{ tankId: 'main', weight: 40 }],
+      }),
+      category: 'normal',
+    };
+    const converted = convertMaximumPayloadOptions(options, lbIn, kgMm);
+
+    expect(converted.fuelPlan).toEqual({
+      rampFuel: 480 * lb,
+      startAndTaxiFuel: 24 * lb,
+      takeoffFuel: 456 * lb,
+      tripFuel: 210 * lb,
+      reserveFuel: 246 * lb,
+      ballastFuel: 40 * lb,
+    });
+    expect(maximumPayloadOptionsSchema.parse(converted)).toEqual(converted);
+    expect(findMaximumPayload(twin, options).payload).toBe(755);
+    expect(
+      findMaximumPayload(convertProfile(twin, kgMm), converted).payload,
+    ).toBeCloseTo(755 * lb, 9);
+  });
+
+  it('finds the converted maximum payload on the converted profile', () => {
+    const options = {
+      installedEquipmentIds: [],
+      fuelPlan: { startAndTaxiFuel: 24, takeoffFuel: 456, tripFuel: 210 },
+      category: 'normal',
+    };
+    expect(findMaximumPayload(twin, options).payload).toBe(795);
+    expect(
+      findMaximumPayload(
+        convertProfile(twin, kgMm),
+        convertMaximumPayloadOptions(options, lbIn, kgMm),
+      ).payload,
+    ).toBeCloseTo(795 * lb, 9);
   });
 });

@@ -158,6 +158,26 @@ describe('findEnvelopeStatus', () => {
     expect(findEnvelopeStatus(fig51, 3101, 43)).toBe('aboveEnvelope');
   });
 
+  // Every comparison with NaN is false, so these would otherwise be within.
+  it.each([
+    ['a NaN CG arm', 3027, Number.NaN, 'CG arm NaN is not a finite number'],
+    [
+      'an infinite CG arm',
+      3027,
+      Number.POSITIVE_INFINITY,
+      'CG arm Infinity is not a finite number',
+    ],
+    ['a NaN weight', Number.NaN, 43, 'Weight NaN is not a finite number'],
+    ['a negative weight', -100, 43, 'Weight -100 is not zero or more'],
+  ] as const)('throws a RangeError for %s', (_, weight, arm, message) => {
+    expect(() => findEnvelopeStatus(fig51, weight, arm)).toThrow(
+      new RangeError(message),
+    );
+    expect(() => checkCgEnvelope(fig51, weight, arm)).toThrow(
+      new RangeError(message),
+    );
+  });
+
   describe('a loading exactly on a limit is within', () => {
     it('on a forward point', () => {
       expect(findEnvelopeStatus(sr20, 2694, 141.0)).toBe('within');

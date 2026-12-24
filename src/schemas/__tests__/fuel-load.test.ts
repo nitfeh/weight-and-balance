@@ -13,11 +13,11 @@ describe('fuelLoadSchema', () => {
     expect(fuelLoadSchema.parse(load)).toEqual(load);
   });
 
-  it('defaults to total fuel when there is no basis', () => {
+  it('defaults to usable fuel when there is no basis', () => {
     expect(fuelLoadSchema.parse({ tankId: 'left', weight: 420 })).toEqual({
       tankId: 'left',
       weight: 420,
-      basis: 'total',
+      basis: 'usable',
     });
   });
 

@@ -12,6 +12,7 @@ import {
   findLoadingPhases,
   findProfileProblems,
   findViolations,
+  hasProfileErrors,
 } from '@/weight-and-balance.js';
 
 const lineOf = (problem: ProfileProblem) =>
@@ -289,34 +290,40 @@ describe('findProfileProblems: no limit point at maximum weight', () => {
     );
   });
 
-  it('warns when the lines end at maximum takeoff weight but below maximum ramp weight', () => {
-    // Ours: a 3,110 lb ramp limit.
+  it('passes lines that end at maximum takeoff weight below maximum ramp weight', () => {
+    // Ours: a 3,110 lb ramp limit. The ramp CG is checked at the top.
     const profile: AircraftProfile = {
       ...withEnvelopes([fig51Normal]),
       maxRampWeight: 3110,
     };
-    expect(findProblemsBesideEmptyLists(profile)).toEqual([
-      {
-        code: 'noLimitPointAtMaxWeight',
-        severity: 'warning',
-        envelopeIndex: 0,
-        category: 'normal',
-        line: 'forward',
-        phase: 'ramp',
-        maxWeight: 3110,
-        highestWeight: 3100,
-      },
-      {
-        code: 'noLimitPointAtMaxWeight',
-        severity: 'warning',
-        envelopeIndex: 0,
-        category: 'normal',
-        line: 'aft',
-        phase: 'ramp',
-        maxWeight: 3110,
-        highestWeight: 3100,
-      },
+    expect(findProblemsBesideEmptyLists(profile)).toEqual([]);
+  });
+
+  it('warns when the lines end between maximum takeoff and maximum ramp weight', () => {
+    // Ours: a 3,090 lb takeoff limit and a 3,110 lb ramp limit.
+    const profile: AircraftProfile = {
+      ...withEnvelopes([fig51Normal]),
+      maxRampWeight: 3110,
+      maxTakeoffWeight: 3090,
+    };
+    expect(
+      findProblemsBesideEmptyLists(profile).map(({ code }) => code),
+    ).toEqual([
+      'noLimitPointAtMaxWeight',
+      'noLimitPointAtMaxWeight',
+      'limitPointAboveMaxWeight',
+      'limitPointAboveMaxWeight',
     ]);
+    expect(findProblemsBesideEmptyLists(profile)[0]).toEqual({
+      code: 'noLimitPointAtMaxWeight',
+      severity: 'warning',
+      envelopeIndex: 0,
+      category: 'normal',
+      line: 'forward',
+      phase: 'ramp',
+      maxWeight: 3110,
+      highestWeight: 3100,
+    });
   });
 
   it('finds only the line that stops short', () => {
@@ -343,7 +350,8 @@ describe('findProfileProblems: no limit point at maximum weight', () => {
   });
 
   it('gives each line one problem, the takeoff error before the ramp warning', () => {
-    // Ours: the aft line ends at 3,000 lb and the ramp limit is 3,110 lb.
+    // Ours: the aft line ends at 3,000 lb, the takeoff limit is 3,090 lb and
+    // the ramp limit 3,110 lb.
     const profile: AircraftProfile = {
       ...withEnvelopes([
         {
@@ -355,8 +363,13 @@ describe('findProfileProblems: no limit point at maximum weight', () => {
         },
       ]),
       maxRampWeight: 3110,
+      maxTakeoffWeight: 3090,
     };
-    expect(findProblemsBesideEmptyLists(profile)).toMatchObject([
+    expect(
+      findProblemsBesideEmptyLists(profile).filter(
+        ({ code }) => code === 'noLimitPointAtMaxWeight',
+      ),
+    ).toMatchObject([
       { line: 'forward', severity: 'warning', phase: 'ramp' },
       { line: 'aft', severity: 'error', phase: 'takeoff' },
     ]);
@@ -578,28 +591,13 @@ describe('findProfileProblems: limit point above maximum weight', () => {
     ]);
   });
 
-  it('warns when the lines end at maximum ramp weight but above maximum takeoff weight', () => {
-    // Ours: a 3,050 lb takeoff limit.
+  it('passes lines that end at maximum ramp weight above maximum takeoff weight', () => {
+    // Ours: a 3,050 lb takeoff limit. A takeoff above it is over it anyway.
     const profile: AircraftProfile = {
       ...withEnvelopes([fig51Normal]),
       maxTakeoffWeight: 3050,
     };
-    expect(findProblemsBesideEmptyLists(profile)).toEqual([
-      {
-        ...aboveMaxWeight,
-        line: 'forward',
-        phase: 'takeoff',
-        maxWeight: 3050,
-        highestWeight: 3100,
-      },
-      {
-        ...aboveMaxWeight,
-        line: 'aft',
-        phase: 'takeoff',
-        maxWeight: 3050,
-        highestWeight: 3100,
-      },
-    ]);
+    expect(findProblemsBesideEmptyLists(profile)).toEqual([]);
   });
 
   it('gives each line one problem, ramp before takeoff', () => {
@@ -773,9 +771,10 @@ describe('findProfileProblems: no limit point at basic empty weight', () => {
   });
 
   it('lists lines above maximum weight before lines above basic empty weight', () => {
-    // Ours: a 3,050 lb takeoff limit.
+    // Ours: a 3,050 lb takeoff limit and a 3,080 lb ramp limit.
     const profile: AircraftProfile = {
       ...withEnvelopes([fig51AsPrinted]),
+      maxRampWeight: 3080,
       maxTakeoffWeight: 3050,
     };
     expect(
@@ -847,6 +846,17 @@ describe('findProfileProblems: envelope out of reach', () => {
     aftmostArm: expect.closeTo(111267.4 / 2250, 9) as number,
   });
 
+  // Baggage area B at +116 is the aftmost arm a loading can reach.
+  const beyondEveryArm = (weight: number, arm: number) => ({
+    code: 'aftLimitBeyondEveryArm',
+    severity: 'warning',
+    envelopeIndex: 0,
+    category: 'normal',
+    weight,
+    arm,
+    aftmostArm: 116,
+  });
+
   it('passes the Fig. 5-1 envelope with its stations', () => {
     expect(findProblemsBesideEmptyLists(withStations([fig51Normal]))).toEqual(
       [],
@@ -856,19 +866,30 @@ describe('findProfileProblems: envelope out of reach', () => {
   it('finds Fig. 5-1 typed as moments divided by 1,000', () => {
     expect(
       findProblemsBesideEmptyLists(withStations([fig51TypedAsMoments(1000)])),
-    ).toEqual([{ ...outOfReachAt2250(74.25, 103.5), reductionFactor: 1000 }]);
+    ).toEqual([
+      { ...outOfReachAt2250(74.25, 103.5), reductionFactor: 1000 },
+      beyondEveryArm(3100, 142.6),
+    ]);
   });
 
   it('finds Fig. 5-1 typed as moments divided by 100', () => {
     expect(
       findProblemsBesideEmptyLists(withStations([fig51TypedAsMoments(100)])),
-    ).toEqual([{ ...outOfReachAt2250(742.5, 1035), reductionFactor: 100 }]);
+    ).toEqual([
+      { ...outOfReachAt2250(742.5, 1035), reductionFactor: 100 },
+      beyondEveryArm(1874, 862.04),
+      beyondEveryArm(3100, 1426),
+    ]);
   });
 
   it('finds Fig. 5-1 typed as full moments', () => {
     expect(
       findProblemsBesideEmptyLists(withStations([fig51TypedAsMoments(1)])),
-    ).toEqual([{ ...outOfReachAt2250(74250, 103500), reductionFactor: 1 }]);
+    ).toEqual([
+      { ...outOfReachAt2250(74250, 103500), reductionFactor: 1 },
+      beyondEveryArm(1874, 86204),
+      beyondEveryArm(3100, 142600),
+    ]);
   });
 
   it('finds a forward line typed as moments, with no reduction factor', () => {
@@ -881,12 +902,14 @@ describe('findProfileProblems: envelope out of reach', () => {
     ]);
   });
 
-  it('misses an aft line typed as moments, which only widens the envelope', () => {
+  it('finds an aft line typed as moments, which only widens the envelope, beyond every arm', () => {
     const envelope: CgEnvelope = {
       ...fig51Normal,
       aftLimits: fig51TypedAsMoments(1000).aftLimits,
     };
-    expect(findProblemsBesideEmptyLists(withStations([envelope]))).toEqual([]);
+    expect(findProblemsBesideEmptyLists(withStations([envelope]))).toEqual([
+      beyondEveryArm(3100, 142.6),
+    ]);
   });
 
   it('checks nothing when the profile takes no loads', () => {
@@ -915,6 +938,7 @@ describe('findProfileProblems: envelope out of reach', () => {
       ['noLimitPointAtEmptyWeight', 1, 'forward'],
       ['noLimitPointAtEmptyWeight', 1, 'aft'],
       ['envelopeOutOfReach', 1, undefined],
+      ['aftLimitBeyondEveryArm', 1, undefined],
     ]);
   });
 
@@ -1262,6 +1286,8 @@ describe('findProfileProblems with an empty-weight CG range', () => {
       ...a675.fuelTanks,
       { id: 'aux', arm: 48, capacity: 30, unusableFuel: 0 },
     ],
+    // Ours: the aux tank burned first.
+    burnSequence: [{ tankIds: ['aux'] }, { tankIds: ['main'] }],
   };
 
   it('passes an empty CG within the range', () => {
@@ -1343,7 +1369,12 @@ describe('findProfileProblems with an empty-weight CG range', () => {
 describe('findProfileProblems: duplicate ids', () => {
   // TCDS A-675, p. 4: Item 312(a), a 5 gal aux tank at +48; 30 lb is ours.
   const aux: FuelTank = { id: 'aux', arm: 48, capacity: 30, unusableFuel: 0 };
-  const twoTanks: AircraftProfile = { ...a675, fuelTanks: [a675Main, aux] };
+  // Ours: the aux tank burned first.
+  const twoTanks: AircraftProfile = {
+    ...a675,
+    fuelTanks: [a675Main, aux],
+    burnSequence: [{ tankIds: ['aux'] }, { tankIds: ['main'] }],
+  };
 
   it('passes A-675 with every id once', () => {
     expect(findProfileProblems(twoTanks)).toEqual([]);
@@ -1461,6 +1492,7 @@ describe('findProfileProblems: duplicate ids', () => {
       ...a675,
       stations: [a675Baggage, a675Seats, a675Seats, a675Baggage],
       fuelTanks: [aux, a675Main, aux],
+      burnSequence: twoTanks.burnSequence,
       optionalEquipment: [filter, filter],
       combinedLimits: [limit, limit],
     };
@@ -1802,6 +1834,8 @@ describe('findProfileProblems: moment tables', () => {
     };
     expect(findProfileProblems(profile).map(({ code }) => code)).toEqual([
       'envelopeOutOfReach',
+      'aftLimitBeyondEveryArm',
+      'aftLimitBeyondEveryArm',
       'unknownStation',
       'unknownStation',
       'momentTableBelowCapacity',
@@ -2002,6 +2036,8 @@ describe('findProfileProblems: lateral envelopes', () => {
         'duplicateLateralCategory',
         'unknownLateralCategory',
         'lateralEnvelopeBelowCgEnvelope',
+        'missingLateralEnvelope',
+        'noLateralLimitPointAtLowestWeight',
         'lateralEnvelopeWithoutLateralData',
       ].includes(code),
     );
@@ -2048,6 +2084,15 @@ describe('findProfileProblems: lateral envelopes', () => {
         severity: 'error',
         category: 'normal',
         lateralEnvelopeIndexes: [0, 1],
+      },
+      {
+        code: 'noLateralLimitPointAtLowestWeight',
+        severity: 'warning',
+        lateralEnvelopeIndex: 0,
+        category: 'normal',
+        line: 'left',
+        lowestWeight: 2250,
+        cgLowestWeight: 1600,
       },
     ]);
   });
@@ -2097,6 +2142,98 @@ describe('findProfileProblems: lateral envelopes', () => {
         cgMaxWeight: 2250,
       },
     ]);
+  });
+
+  it('finds a CG envelope with no lateral envelope in its category', () => {
+    const [cgEnvelope] = helicopter.cgEnvelopes;
+    if (cgEnvelope === undefined) {
+      throw new Error('missing fixture');
+    }
+    const profile: AircraftProfile = {
+      ...helicopter,
+      cgEnvelopes: [cgEnvelope, { ...cgEnvelope, category: 'utility' }],
+    };
+    expect(lateralProblems(profile)).toEqual([
+      {
+        code: 'missingLateralEnvelope',
+        severity: 'error',
+        envelopeIndex: 1,
+        category: 'utility',
+      },
+    ]);
+  });
+
+  it('finds nothing with an empty list of lateral envelopes', () => {
+    expect(lateralProblems({ ...helicopter, lateralEnvelopes: [] })).toEqual(
+      [],
+    );
+  });
+
+  it('warns of a lateral line that starts above its CG envelope', () => {
+    // Ours: the left line starting at 1,800 lb, where the CG envelope starts
+    // at 1,600 lb.
+    const profile: AircraftProfile = {
+      ...helicopter,
+      lateralEnvelopes: [
+        {
+          category: 'normal',
+          leftLimits: [
+            { weight: 1800, lateralArm: -2 },
+            { weight: 2250, lateralArm: -2 },
+          ],
+          rightLimits: [
+            { weight: 1600, lateralArm: 2 },
+            { weight: 2250, lateralArm: 2 },
+          ],
+        },
+      ],
+    };
+    expect(lateralProblems(profile)).toEqual([
+      {
+        code: 'noLateralLimitPointAtLowestWeight',
+        severity: 'warning',
+        lateralEnvelopeIndex: 0,
+        category: 'normal',
+        line: 'left',
+        lowestWeight: 1800,
+        cgLowestWeight: 1600,
+      },
+    ]);
+  });
+
+  it('passes a lateral line that starts at basic empty weight', () => {
+    // Ours: the CG envelope from 1,500 lb, the lateral lines from the
+    // 1,545 lb basic empty weight.
+    const [cgEnvelope] = helicopter.cgEnvelopes;
+    if (cgEnvelope === undefined) {
+      throw new Error('missing fixture');
+    }
+    const profile: AircraftProfile = {
+      ...helicopter,
+      cgEnvelopes: [
+        {
+          ...cgEnvelope,
+          forwardLimits: [
+            { weight: 1500, arm: 92 },
+            ...cgEnvelope.forwardLimits,
+          ],
+        },
+      ],
+      lateralEnvelopes: [
+        {
+          category: 'normal',
+          leftLimits: [
+            { weight: 1545, lateralArm: -2 },
+            { weight: 2250, lateralArm: -2 },
+          ],
+          rightLimits: [
+            { weight: 1545, lateralArm: 2 },
+            { weight: 2250, lateralArm: 2 },
+          ],
+        },
+      ],
+    };
+    expect(lateralProblems(profile)).toEqual([]);
   });
 
   it('finds lateral envelopes on a profile without lateral data, once', () => {
@@ -2532,6 +2669,8 @@ describe('findProfileProblems with minimum weights', () => {
       { id: 'main', arm: 108.6, capacity: 101.4, unusableFuel: 0 },
       { id: 'aux', arm: 103.8, capacity: 56.4, unusableFuel: 0 },
     ],
+    // Ours: both tanks in one step, the proportional burn stated.
+    burnSequence: [{ tankIds: ['main', 'aux'] }],
     optionalEquipment: [
       { id: 'right-door', weight: 5.2, arm: 77.5, inBasicEmptyWeight: true },
     ],
@@ -2602,6 +2741,8 @@ describe('findProfileProblems with minimum weights', () => {
       { id: 'main', arm: 106.0, capacity: 177, unusableFuel: 0 },
       { id: 'aux', arm: 102.0, capacity: 102, unusableFuel: 0 },
     ],
+    // Ours: both tanks in one step, the proportional burn stated.
+    burnSequence: [{ tankIds: ['main', 'aux'] }],
     optionalEquipment: [
       {
         id: 'forward-right-door',
@@ -2728,8 +2869,8 @@ describe('findProfileProblems with minimum weights', () => {
             { weight: top, arm: 92.0 },
           ],
           aftLimits: [
-            { weight: 1460, arm: 110.0 },
-            { weight: top, arm: 110.0 },
+            { weight: 1460, arm: 106.0 },
+            { weight: top, arm: 106.0 },
           ],
         },
       ],
@@ -2938,5 +3079,286 @@ describe('findProfileProblems: no CG range', () => {
         lighterThanAirClass: 'balloon',
       },
     ]);
+  });
+});
+
+describe('findProfileProblems: aft limit beyond every arm', () => {
+  const aftLimitsAt = (arm: number): CgEnvelope => ({
+    ...a675Normal,
+    aftLimits: [
+      { weight: 640, arm },
+      { weight: 1150, arm },
+    ],
+  });
+  const beyondEveryArm = (weight: number, aftmostArm: number) => ({
+    code: 'aftLimitBeyondEveryArm',
+    severity: 'warning',
+    envelopeIndex: 0,
+    category: 'normal',
+    weight,
+    arm: 207,
+    aftmostArm,
+  });
+
+  it('finds an aft limit typed ten times too large', () => {
+    // Ours: 207 for +20.7. The baggage at +45 is the aftmost arm.
+    expect(
+      findProfileProblems({ ...a675, cgEnvelopes: [aftLimitsAt(207)] }),
+    ).toEqual([beyondEveryArm(640, 45), beyondEveryArm(1150, 45)]);
+  });
+
+  it('measures from the empty CG with removable equipment taken off', () => {
+    // Ours: A-675 with seats only, at +19, and a 40 lb item at -19 in basic
+    // empty weight. Without it the aircraft is 600 lb at 11,640 / 600 = +19.4.
+    const profile: AircraftProfile = {
+      ...a675,
+      stations: [{ ...a675Seats, arm: 19 }],
+      optionalEquipment: [
+        { id: 'battery', weight: 40, arm: -19, inBasicEmptyWeight: true },
+      ],
+      cgEnvelopes: [aftLimitsAt(207)],
+    };
+    expect(
+      findProfileProblems(profile).filter(
+        ({ code }) => code === 'aftLimitBeyondEveryArm',
+      ),
+    ).toEqual([
+      beyondEveryArm(640, 11640 / 600),
+      beyondEveryArm(1150, 11640 / 600),
+    ]);
+  });
+
+  it('allows for an aft gear retraction moment change', () => {
+    // Ours: seats at +19, so only gear-up moment reaches the +20.7 limit:
+    // 19 + 2,000 / 1,150 = 20.74.
+    const profile: AircraftProfile = {
+      ...a675,
+      stations: [{ ...a675Seats, arm: 19 }],
+    };
+    const codes = (value: AircraftProfile) =>
+      findProfileProblems(value)
+        .map(({ code }) => code)
+        .filter((code) => code === 'aftLimitBeyondEveryArm');
+    expect(codes(profile)).toEqual([
+      'aftLimitBeyondEveryArm',
+      'aftLimitBeyondEveryArm',
+    ]);
+    expect(codes({ ...profile, gearRetractionMomentChange: 2000 })).toEqual([]);
+  });
+
+  it('finds a line straight in arm that passes the gear-up bound between its points', () => {
+    // Ours: seats at +19 and an aft line from +22.1 at 640 lb to +20.7 at
+    // 1,150 lb, each point within 19 + 2,000 / W. Between them the line is
+    // furthest past the bound where its slope is -2,000 / W², at about 853.6 lb.
+    const slope = (20.7 - 22.1) / (1150 - 640);
+    const weight = Math.sqrt(-2000 / slope);
+    const profile: AircraftProfile = {
+      ...a675,
+      stations: [{ ...a675Seats, arm: 19 }],
+      gearRetractionMomentChange: 2000,
+      cgEnvelopes: [
+        {
+          ...a675Normal,
+          aftLimits: [
+            { weight: 640, arm: 22.1 },
+            { weight: 1150, arm: 20.7 },
+          ],
+        },
+      ],
+    };
+    expect(
+      findProfileProblems(profile).filter(
+        ({ code }) => code === 'aftLimitBeyondEveryArm',
+      ),
+    ).toEqual([
+      {
+        code: 'aftLimitBeyondEveryArm',
+        severity: 'warning',
+        envelopeIndex: 0,
+        category: 'normal',
+        weight,
+        arm: 22.1 + slope * (weight - 640),
+        aftmostArm: 19 + 2000 / weight,
+      },
+    ]);
+  });
+});
+
+describe('findProfileProblems: undrainable oil with no oil station', () => {
+  it('warns when empty weight has only undrainable oil and no station holds oil', () => {
+    expect(
+      findProfileProblems({ ...a675, oilInEmptyWeight: 'undrainable' }),
+    ).toEqual([
+      { code: 'undrainableOilWithoutOilStation', severity: 'warning' },
+    ]);
+  });
+
+  it('passes an oil station', () => {
+    // Ours: 7.5 lb of oil at -19.
+    const profile: AircraftProfile = {
+      ...a675,
+      oilInEmptyWeight: 'undrainable',
+      stations: [
+        ...a675.stations,
+        {
+          type: 'aircraftItem',
+          id: 'oil',
+          arm: -19,
+          contents: 'oil',
+          fixedWeight: 7.5,
+        },
+      ],
+    };
+    expect(findProfileProblems(profile)).toEqual([]);
+  });
+});
+
+describe('findProfileProblems: optional equipment over empty weight', () => {
+  it('finds equipment weighing as much as basic empty weight', () => {
+    // Ours: 600 lb typed for 6 lb, beside a 40 lb item, both in empty weight.
+    const profile: AircraftProfile = {
+      ...a675,
+      optionalEquipment: [
+        { id: 'radio', weight: 600, arm: 10, inBasicEmptyWeight: true },
+        { id: 'battery', weight: 40, arm: 15, inBasicEmptyWeight: true },
+      ],
+    };
+    expect(
+      findProfileProblems(profile).filter(
+        ({ code }) => code === 'optionalEquipmentOverEmptyWeight',
+      ),
+    ).toEqual([
+      {
+        code: 'optionalEquipmentOverEmptyWeight',
+        severity: 'error',
+        totalWeight: 640,
+        basicEmptyWeight: 640,
+      },
+    ]);
+  });
+
+  it('passes equipment lighter than basic empty weight', () => {
+    const profile: AircraftProfile = {
+      ...a675,
+      optionalEquipment: [
+        { id: 'radio', weight: 6, arm: 10, inBasicEmptyWeight: true },
+      ],
+    };
+    expect(findProfileProblems(profile)).toEqual([]);
+  });
+
+  it('passes equipment not in basic empty weight, however heavy', () => {
+    // Ours: floats and skis that only add weight when installed.
+    const profile: AircraftProfile = {
+      ...a675,
+      optionalEquipment: [
+        { id: 'floats', weight: 350, arm: 15, inBasicEmptyWeight: false },
+        { id: 'skis', weight: 360, arm: 15, inBasicEmptyWeight: false },
+      ],
+    };
+    expect(findProfileProblems(profile)).toEqual([]);
+  });
+});
+
+describe('findProfileProblems: burn order', () => {
+  // TCDS A-675, p. 4: Item 312(a), a 5 gal aux tank at +48; 30 lb is ours.
+  const aux: FuelTank = { id: 'aux', arm: 48, capacity: 30, unusableFuel: 0 };
+
+  it('warns of tanks at different arms with no burn sequence', () => {
+    expect(
+      findProfileProblems({ ...a675, fuelTanks: [a675Main, aux] }),
+    ).toEqual([{ code: 'noBurnSequence', severity: 'warning' }]);
+  });
+
+  it('passes tanks at one arm with no burn sequence', () => {
+    // Ours: left and right tanks at A-675's -10.
+    expect(
+      findProfileProblems({
+        ...a675,
+        fuelTanks: [
+          { ...a675Main, id: 'left', capacity: 36 },
+          { ...a675Main, id: 'right', capacity: 36 },
+        ],
+      }),
+    ).toEqual([]);
+  });
+
+  it('warns of two tanks on the same moment table, whose arm changes with quantity', () => {
+    // Ours: A-675's tank as a table at -10, two of them. Loaded unequally,
+    // the order they burn in moves the CG.
+    const tabled: FuelTank = {
+      id: 'left',
+      capacity: 36,
+      unusableFuel: 0,
+      momentTable: [
+        { weight: 0, moment: 0 },
+        { weight: 36, moment: -360 },
+      ],
+    };
+    expect(
+      findProfileProblems({
+        ...a675,
+        fuelTanks: [tabled, { ...tabled, id: 'right' }],
+      }),
+    ).toEqual([{ code: 'noBurnSequence', severity: 'warning' }]);
+    expect(
+      findProfileProblems({
+        ...a675,
+        fuelTanks: [tabled, { ...tabled, id: 'right' }],
+        burnSequence: [{ tankIds: ['left', 'right'] }],
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe('findProfileProblems: moment table that turns back', () => {
+  // Ours: A-675's tank as a table at -10, rows in any order.
+  const tableTank = (momentAt50: number): FuelTank => ({
+    id: 'main',
+    capacity: 72,
+    unusableFuel: 0,
+    momentTable: [
+      { weight: 72, moment: -720 },
+      { weight: 30, moment: -300 },
+      { weight: 50, moment: momentAt50 },
+    ],
+  });
+
+  it('finds the rows where the moment turns back', () => {
+    // -50 typed for -500.
+    expect(
+      findProfileProblems({ ...a675, fuelTanks: [tableTank(-50)] }),
+    ).toEqual([
+      {
+        code: 'momentTableNotMonotonic',
+        severity: 'warning',
+        tankId: 'main',
+        fromWeight: 30,
+        toWeight: 50,
+      },
+    ]);
+  });
+
+  it('passes the table typed right', () => {
+    expect(
+      findProfileProblems({ ...a675, fuelTanks: [tableTank(-500)] }),
+    ).toEqual([]);
+  });
+});
+
+describe('hasProfileErrors', () => {
+  it('is true only with an error', () => {
+    expect(hasProfileErrors([])).toBe(false);
+    expect(hasProfileErrors([{ severity: 'warning' }])).toBe(false);
+    expect(
+      hasProfileErrors(
+        findProfileProblems({
+          ...a675,
+          combinedLimits: [
+            { id: 'cabin', stationIds: ['seats', 'bagage'], maxWeight: 400 },
+          ],
+        }),
+      ),
+    ).toBe(true);
   });
 });

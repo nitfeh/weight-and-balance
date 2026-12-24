@@ -83,6 +83,25 @@ describe('parseProfileFile', () => {
     expect(parseProfileFile(a675File)).toEqual({
       status: 'parsed',
       file: a675File,
+      hasErrors: false,
+    });
+  });
+
+  it('says when the profile has an error-level problem', () => {
+    // Ours: a combined limit naming a station A-675 doesn't have.
+    const file: ProfileFile = {
+      ...a675File,
+      profile: {
+        ...a675,
+        combinedLimits: [
+          { id: 'cabin', stationIds: ['seats', 'bagage'], maxWeight: 400 },
+        ],
+      },
+    };
+    expect(parseProfileFile(file)).toEqual({
+      status: 'parsed',
+      file,
+      hasErrors: true,
     });
   });
 
@@ -311,7 +330,11 @@ describe('findProfileFileProblems', () => {
       ],
     };
     const file: ProfileFile = { ...a675File, profile };
-    expect(parseProfileFile(file)).toEqual({ status: 'parsed', file });
+    expect(parseProfileFile(file)).toEqual({
+      status: 'parsed',
+      file,
+      hasErrors: false,
+    });
     expect(findProfileFileProblems(file)).toEqual([]);
 
     const withoutMaxWeights: ProfileFile = {

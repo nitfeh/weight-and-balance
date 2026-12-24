@@ -1,4 +1,4 @@
-import { assertAmount, assertCgEnvelopes } from '@/assertions.js';
+import { assertAmount, assertCgEnvelopes, assertFinite } from '@/assertions.js';
 import { findLimitLineValue } from '@/limit-line.js';
 import { findMomentIndex } from '@/moment-index.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
@@ -67,12 +67,15 @@ export function findUncurtailedCgLimits(
 export type EnvelopeStatus =
   'within' | 'forwardOfLimit' | 'aftOfLimit' | 'aboveEnvelope';
 
-/** Returns where a weight and CG arm fall against an envelope, comparing exactly. */
+/** Returns where a weight and CG arm fall against an envelope, comparing exactly. Throws a RangeError for a weight that is negative or not finite, or a CG arm that is not finite. */
 export function findEnvelopeStatus(
   envelope: CgEnvelope,
   weight: number,
   arm: number,
 ): EnvelopeStatus {
+  assertFinite('Weight', weight);
+  assertAmount('Weight', weight);
+  assertFinite('CG arm', arm);
   const limits = findCgLimits(envelope, weight);
   if (limits === undefined) {
     return 'aboveEnvelope';
@@ -116,7 +119,7 @@ export interface EnvelopeCheck {
   cgMargins?: CgMargins;
 }
 
-/** Returns the status of a weight and CG arm against an envelope, with the weight margin to its maximum weight and the CG margins. */
+/** Returns the status of a weight and CG arm against an envelope, with the weight margin to its maximum weight and the CG margins. Throws a RangeError as findEnvelopeStatus does. */
 export function checkCgEnvelope(
   envelope: CgEnvelope,
   weight: number,
@@ -136,7 +139,7 @@ export function checkCgEnvelope(
   return check;
 }
 
-/** Returns the check of a weight and CG arm against each of the profile's envelopes, in profile order. Throws a RangeError on a profile with no CG envelope whose aircraft isCgRangeOptional says must have one. */
+/** Returns the check of a weight and CG arm against each of the profile's envelopes, in profile order. Throws a RangeError as findEnvelopeStatus does, and on a profile with no CG envelope whose aircraft isCgRangeOptional says must have one. */
 export function checkCgEnvelopes(
   profile: AircraftProfile,
   weight: number,

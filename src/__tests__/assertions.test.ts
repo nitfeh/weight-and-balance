@@ -5,6 +5,7 @@ import {
   assertCategory,
   assertCgEnvelopes,
   assertDensityFits,
+  assertFinite,
 } from '@/assertions.js';
 
 describe('assertAmount', () => {
@@ -23,6 +24,23 @@ describe('assertAmount', () => {
       assertAmount('Weight', amount);
     }).toThrow(new RangeError(`Weight ${amount} is not zero or more`));
   });
+});
+
+describe('assertFinite', () => {
+  it.each([0, -1, 22.5])('accepts %s', (value) => {
+    expect(() => {
+      assertFinite('CG arm', value);
+    }).not.toThrow();
+  });
+
+  it.each([Number.NaN, Infinity, -Infinity])(
+    'refuses %s, naming it',
+    (value) => {
+      expect(() => {
+        assertFinite('CG arm', value);
+      }).toThrow(new RangeError(`CG arm ${value} is not a finite number`));
+    },
+  );
 });
 
 describe('assertDensityFits', () => {

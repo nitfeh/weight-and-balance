@@ -731,6 +731,36 @@ describe('findViolations: lateral envelopes', () => {
     );
   });
 
+  it('finds an error at zero fuel when the profile limits the CG there', () => {
+    expect(
+      findViolations(
+        { ...md500, isCgLimitedAtZeroFuel: true },
+        everyPhaseAt(2100, 104.5, -2.5),
+        [],
+      ).map(({ severity }) => severity),
+    ).toEqual(['error', 'warning', 'error', 'error']);
+  });
+
+  it('finds a zero fuel weight above the envelopes an error when the profile limits the CG there', () => {
+    const phases = everyPhaseAt(2100, 104.5, 0);
+    const find = (profile: AircraftProfile) =>
+      findViolations(
+        profile,
+        { ...phases, zeroFuel: lateralPhase(2551, 104.5, 0) },
+        [],
+      )
+        .filter(({ code }) => code.startsWith('above'))
+        .map(({ code, severity }) => [code, severity]);
+    expect(find(md500)).toEqual([
+      ['aboveEnvelope', 'warning'],
+      ['aboveLateralEnvelope', 'warning'],
+    ]);
+    expect(find({ ...md500, isCgLimitedAtZeroFuel: true })).toEqual([
+      ['aboveEnvelope', 'error'],
+      ['aboveLateralEnvelope', 'error'],
+    ]);
+  });
+
   it('finds a lateral CG right of the limit', () => {
     const [violation] = findViolations(
       md500,
@@ -740,6 +770,46 @@ describe('findViolations: lateral envelopes', () => {
     expect(violation?.code).toBe('rightOfLimit');
     expect(violation?.limit).toBe(3.5);
     expect(violation?.excess).toBeCloseTo(0.1, 10);
+  });
+
+  // Every comparison with NaN is false, so a NaN CG would find no violation.
+  it('throws for a phase with a NaN CG arm or lateral CG arm, or a negative weight', () => {
+    const phases = everyPhaseAt(2100, 104.5, -2);
+    const takeoff = lateralPhase(2100, 104.5, -2);
+    expect(() =>
+      findViolations(
+        md500,
+        { ...phases, takeoff: { ...takeoff, arm: Number.NaN } },
+        [],
+      ),
+    ).toThrow(new RangeError('CG arm NaN is not a finite number'));
+    expect(() =>
+      findViolations(
+        md500,
+        { ...phases, landing: { ...takeoff, lateralArm: Number.NaN } },
+        [],
+      ),
+    ).toThrow(new RangeError('Lateral CG arm NaN is not a finite number'));
+    expect(() =>
+      findViolations(
+        md500,
+        { ...phases, zeroFuel: { ...takeoff, weight: -100 } },
+        [],
+      ),
+    ).toThrow(new RangeError('Weight -100 is not zero or more'));
+  });
+
+  it('treats an empty list of lateral envelopes as none', () => {
+    const at: LoadingPhase = { weight: 2100, moment: 2100 * 104, arm: 104 };
+    const phases: LoadingPhases = {
+      zeroFuel: at,
+      ramp: at,
+      takeoff: at,
+      landing: at,
+    };
+    expect(
+      findViolations({ ...md500, lateralEnvelopes: [] }, phases, []),
+    ).toEqual([]);
   });
 
   it('finds nothing on the limit or forward of the taper', () => {
@@ -2219,5 +2289,17 @@ describe('findViolations with no CG range', () => {
 
   it('throws on an aircraft that has a CG range', () => {
     expect(() => violationsOf(airplane, crewAndHourOfFuel)).toThrow(noRange);
+  });
+
+  // With no CG range to compare it with, a NaN arm would otherwise pass.
+  it('throws for a phase with a NaN CG arm', () => {
+    const phases = findLoadingPhases(trike, crewAndHourOfFuel);
+    expect(() =>
+      findViolations(
+        trike,
+        { ...phases, takeoff: { ...phases.takeoff, arm: Number.NaN } },
+        crewAndHourOfFuel.loads,
+      ),
+    ).toThrow(new RangeError('CG arm NaN is not a finite number'));
   });
 });

@@ -151,7 +151,7 @@ const maxWeightNames = {
 } as const;
 
 /**
- * Returns the most payload a planned flight can carry (FAA-H-8083-1B p. 9‑10): the least of each limit's maximum weight less the fuel aboard at its phase (ramp fuel at the ramp, takeoff fuel at takeoff, reserve fuel at landing, none at zero fuel, and at a destination alternate's landing the reserve fuel less its alternate fuel) and less the operating weight: the basic operating weight plus `aircraftItemLoads`, the loads at aircraft items holding oil or unusable fuel, which are not payload. The limits are the maximum zero-fuel weight when the profile has one, the maximum ramp, takeoff and landing weights, the departure's and the destination's maximum weight when the options give them, at takeoff and landing the top of each envelope and lateral envelope in the category, and each alternate's aerodrome maximum weight when it has one (ICAO Annex 6, 5.2.7). An alternate's other weight limits never cap the payload before the destination's. The payload goes inside the aircraft, so a maximum external-load gross weight never applies. CG, station and combined limits, floor loads and the maximum landing weight line are not counted: they depend on where the payload goes, which findViolations judges on the loading. On a profile with no CG envelope, the category is left out, and there are no envelope tops.
+ * Returns the most payload a planned flight can carry (FAA-H-8083-1B p. 9‑10): the least of each limit's maximum weight less the fuel aboard at its phase (ramp fuel at the ramp, takeoff fuel at takeoff, reserve fuel at landing, none at zero fuel, and at a destination alternate's landing the reserve fuel less its alternate fuel) and less the operating weight: the basic operating weight plus `aircraftItemLoads`, the loads at aircraft items holding oil or unusable fuel, which are not payload. A loading's fuel plan, as findLoadingFuelPlan gives one, is taken as it is, with its `ballastFuel` aboard at every phase, zero fuel included. The limits are the maximum zero-fuel weight when the profile has one, the maximum ramp, takeoff and landing weights, the departure's and the destination's maximum weight when the options give them, at takeoff and landing the top of each envelope and lateral envelope in the category, and each alternate's aerodrome maximum weight when it has one (ICAO Annex 6, 5.2.7). An alternate's other weight limits never cap the payload before the destination's. The payload goes inside the aircraft, so a maximum external-load gross weight never applies. CG, station and combined limits, floor loads and the maximum landing weight line are not counted: they depend on where the payload goes, which findViolations judges on the loading. On a profile with no CG envelope, the category is left out, and there are no envelope tops.
  * The figures are differences of the profile's numbers, not rounded, and a display should round them down. Rounded down or not, a loading of exactly the payload can be a unit in the last place over a limit, as any loading exactly at a limit can.
  * Throws a RangeError for an unknown equipment id, the first problem findFuelPlanProblems finds with the options' alternates, a category with no envelope, no category on a profile with CG envelopes, a profile with no CG envelope whose aircraft isCgRangeOptional says must have one, and an aircraft item load that findLoadProblems finds a problem with or that is not at an aircraft item holding oil or unusable fuel.
  */
@@ -180,12 +180,14 @@ export function findMaximumPayload(
   if (problem !== undefined) {
     throw new RangeError(`Fuel plan: ${problem.code}`);
   }
-  const plan = resolveFuelPlan(fuelPlan);
+  // A loading's plan keeps its own amounts; its ballast fuel is never burned.
+  const plan = 'rampFuel' in fuelPlan ? fuelPlan : resolveFuelPlan(fuelPlan);
+  const ballastFuel = plan.ballastFuel ?? 0;
   const fuelAboard = {
-    zeroFuel: 0,
-    ramp: plan.rampFuel,
-    takeoff: plan.takeoffFuel,
-    landing: plan.reserveFuel,
+    zeroFuel: ballastFuel,
+    ramp: plan.rampFuel + ballastFuel,
+    takeoff: plan.takeoffFuel + ballastFuel,
+    landing: plan.reserveFuel + ballastFuel,
   };
 
   const planLimits = findPlanLimits(profile, category, {
@@ -210,7 +212,7 @@ export function findMaximumPayload(
               maxWeight,
               payload:
                 maxWeight -
-                (plan.reserveFuel - alternateFuel) -
+                (plan.reserveFuel - alternateFuel + ballastFuel) -
                 operatingWeight,
             },
           ],
@@ -218,7 +220,7 @@ export function findMaximumPayload(
   const limits = [...planLimits, ...alternateLimits];
   const payload = Math.min(...limits.map((limit) => limit.payload));
 
-  const zeroFuel = operatingWeight + Math.max(payload, 0);
+  const zeroFuel = operatingWeight + ballastFuel + Math.max(payload, 0);
   const ramp = zeroFuel + plan.rampFuel;
   const takeoff = ramp - plan.startAndTaxiFuel;
   const landing = takeoff - plan.tripFuel;

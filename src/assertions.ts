@@ -9,6 +9,13 @@ export function assertAmount(name: string, amount: number): void {
   }
 }
 
+/** Throws a RangeError when the value is NaN or infinite. */
+export function assertFinite(name: string, value: number): void {
+  if (!Number.isFinite(value)) {
+    throw new RangeError(`${name} ${value} is not a finite number`);
+  }
+}
+
 /** Throws a RangeError when the density's weight unit isn't the profile's. */
 export function assertDensityFits(
   profile: Pick<AircraftProfile, 'weightUnit'>,

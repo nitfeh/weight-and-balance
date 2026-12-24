@@ -1,6 +1,6 @@
 {
   "name": "@nitfeh/weight-and-balance",
-  "version": "0.48.0",
+  "version": "0.49.0",
   "description": "The TypeScript engine behind Nitfeh's weight and balance.",
   "license": "GPL-3.0-only",
   "type": "module",
@@ -8,7 +8,8 @@
   "exports": {
     ".": {
       "types": "./dist/weight-and-balance.d.ts",
-      "import": "./dist/weight-and-balance.js"
+      "import": "./dist/weight-and-balance.js",
+      "default": "./dist/weight-and-balance.js"
     }
   },
   "files": [
@@ -41,7 +42,7 @@
     "lint": "eslint",
     "format": "prettier --write .",
     "test": "vitest",
-    "test:run": "vitest run --passWithNoTests",
+    "test:run": "vitest run",
     "prepublishOnly": "pnpm test:run && pnpm build",
     "prepare": "husky"
   },

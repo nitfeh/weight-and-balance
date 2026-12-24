@@ -12,7 +12,7 @@ export const sourceDocumentSchema = z.enum([
 ]);
 export type SourceDocument = z.infer<typeof sourceDocumentSchema>;
 
-/** A part of a profile a citation can back. `emptyWeight` is basic empty weight, its arm, its lateral arm and the oil it includes; `maxWeights` is the weight limits: the ramp, takeoff, landing, zero-fuel and external-load gross maximums, the maximum landing weight line and the minimum weight; `curtailments` is the curtailment on any CG envelope. */
+/** A part of a profile a citation can back. `emptyWeight` is basic empty weight, its arm, its lateral arm and the oil it includes; `maxWeights` is the weight limits: the ramp, takeoff, landing, zero-fuel and external-load gross maximums, the maximum landing weight line and the minimum weight; `cgEnvelopes` covers `isCgLimitedAtZeroFuel` too; `curtailments` is the curtailment on any CG envelope. */
 export const profilePartSchema = z.enum([
   'emptyWeight',
   'emptyWeightCgRange',

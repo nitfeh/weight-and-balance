@@ -160,18 +160,8 @@ describe('checkStationWeights', () => {
     expect(checks.combinedLimits[0]?.weightMargin).toBe(160);
   });
 
-  it('leaves out loads at unknown stations and unknown stations in a combined limit', () => {
-    const profile: AircraftProfile = {
-      ...fig51,
-      combinedLimits: [
-        {
-          id: 'baggage',
-          stationIds: ['baggage-a', 'hat-shelf'],
-          maxWeight: 160,
-        },
-      ],
-    };
-    const checks = checkStationWeights(profile, [
+  it('leaves out loads at unknown stations', () => {
+    const checks = checkStationWeights(fig51, [
       { stationId: 'baggage-a', kind: 'object', weight: 40 },
       { stationId: 'hat-shelf', kind: 'object', weight: 500 },
     ]);
@@ -180,6 +170,28 @@ describe('checkStationWeights', () => {
       weight: 40,
       weightMargin: 120,
     });
+  });
+
+  it('throws for a combined limit naming an unknown station', () => {
+    // Ours: a misspelled station would leave its weight out of the sum.
+    const profile: AircraftProfile = {
+      ...fig51,
+      combinedLimits: [
+        {
+          id: 'baggage',
+          stationIds: ['baggage-a', 'bagage-b'],
+          maxWeight: 160,
+        },
+      ],
+    };
+    expect(() =>
+      checkStationWeights(profile, [
+        { stationId: 'baggage-a', kind: 'object', weight: 100 },
+        { stationId: 'baggage-b', kind: 'object', weight: 60 },
+      ]),
+    ).toThrow(
+      new RangeError('Combined limit "baggage" names no station "bagage-b"'),
+    );
   });
 
   it('gives empty lists when no station or combined limit has a maximum', () => {

@@ -1,4 +1,4 @@
-import { assertCgEnvelopes } from '@/assertions.js';
+import { assertAmount, assertCgEnvelopes, assertFinite } from '@/assertions.js';
 import { findLimitLineValue } from '@/limit-line.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import type {
@@ -66,13 +66,17 @@ export function findLateralLimits(
 export type LateralEnvelopeStatus =
   'within' | 'leftOfLimit' | 'rightOfLimit' | 'aboveEnvelope';
 
-/** Returns where a weight, longitudinal CG arm and lateral CG arm fall against a lateral envelope, comparing exactly. */
+/** Returns where a weight, longitudinal CG arm and lateral CG arm fall against a lateral envelope, comparing exactly. Throws a RangeError for a weight that is negative or not finite, or a CG arm or lateral CG arm that is not finite. */
 export function findLateralEnvelopeStatus(
   envelope: AnyLateralEnvelope,
   weight: number,
   arm: number,
   lateralArm: number,
 ): LateralEnvelopeStatus {
+  assertFinite('Weight', weight);
+  assertAmount('Weight', weight);
+  assertFinite('CG arm', arm);
+  assertFinite('Lateral CG arm', lateralArm);
   const limits = findLateralLimits(envelope, weight, arm);
   if (limits === undefined) {
     return 'aboveEnvelope';
@@ -117,7 +121,7 @@ export interface LateralEnvelopeCheck {
   lateralMargins?: LateralMargins;
 }
 
-/** Returns the status of a weight, longitudinal CG arm and lateral CG arm against a lateral envelope, with the weight margin to its maximum weight and the lateral margins. */
+/** Returns the status of a weight, longitudinal CG arm and lateral CG arm against a lateral envelope, with the weight margin to its maximum weight and the lateral margins. Throws a RangeError as findLateralEnvelopeStatus does. */
 export function checkLateralEnvelope(
   envelope: AnyLateralEnvelope,
   weight: number,
@@ -138,7 +142,7 @@ export function checkLateralEnvelope(
   return check;
 }
 
-/** Returns the check of a weight, longitudinal CG arm and lateral CG arm against each of the profile's lateral envelopes, in profile order. Throws a RangeError on a profile with no CG envelope whose aircraft isCgRangeOptional says must have one. */
+/** Returns the check of a weight, longitudinal CG arm and lateral CG arm against each of the profile's lateral envelopes, in profile order. Throws a RangeError as findLateralEnvelopeStatus does, and on a profile with no CG envelope whose aircraft isCgRangeOptional says must have one. */
 export function checkLateralEnvelopes(
   profile: AircraftProfile,
   weight: number,

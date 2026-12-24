@@ -621,6 +621,56 @@ describe('findCautions: lateral envelopes', () => {
     ).toEqual([]);
   });
 
+  it('throws for a phase with no lateral CG, with or without a lateral threshold', () => {
+    const at = phase(2100, 2100 * 104);
+    const phases: LoadingPhases = {
+      zeroFuel: at,
+      ramp: at,
+      takeoff: at,
+      landing: at,
+    };
+    const noLateralCg = new RangeError(
+      'The profile has lateral envelopes but the phase has no lateral CG',
+    );
+    expect(() => findCautions(md500, phases, [], { cgArm: 0.1 })).toThrow(
+      noLateralCg,
+    );
+    expect(() => findCautions(md500, phases, [], { lateralArm: 0.25 })).toThrow(
+      noLateralCg,
+    );
+  });
+
+  it('treats an empty list of lateral envelopes as none', () => {
+    const at = phase(2100, 2100 * 104);
+    const phases: LoadingPhases = {
+      zeroFuel: at,
+      ramp: at,
+      takeoff: at,
+      landing: at,
+    };
+    expect(
+      findCautions({ ...md500, lateralEnvelopes: [] }, phases, [], {
+        cgArm: 0.1,
+        lateralArm: 0.25,
+      }),
+    ).toEqual([]);
+  });
+
+  it('throws for a phase with a NaN lateral CG arm', () => {
+    const phases = everyPhaseAt(2100, 104.5, -1.8);
+    expect(() =>
+      findCautions(
+        md500,
+        {
+          ...phases,
+          takeoff: { ...phases.takeoff, lateralArm: Number.NaN },
+        },
+        [],
+        { lateralArm: 0.25 },
+      ),
+    ).toThrow(new RangeError('Lateral CG arm NaN is not a finite number'));
+  });
+
   it('checks weight bands again with the gear retracted', () => {
     // Ours: +1,050 lb-in moves 2,100 lb from 104.0 to 104.5 in.
     const cautions = findCautions(

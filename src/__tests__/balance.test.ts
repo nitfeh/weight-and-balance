@@ -9,6 +9,7 @@ import {
   checkCgPath,
   findCategoryBalances,
   findLoadingPhases,
+  findTemporaryBallast,
   findViolations,
 } from '@/weight-and-balance.js';
 
@@ -151,6 +152,73 @@ describe('findCategoryBalances', () => {
     ]);
   });
 
+  // Hand-worked: 2,000 lb at +46.5, aft of the +46 limit, with 100 lb of fuel
+  // in a tank at +10. Takeoff is 94,000 / 2,100 = +44.76 and landing, 40 lb
+  // burned, 93,600 / 2,060 = +45.44.
+  describe('a CG out of limits at zero fuel alone', () => {
+    const profile: AircraftProfile = {
+      weightUnit: 'lb',
+      lengthUnit: 'in',
+      basicEmptyWeight: 2000,
+      basicEmptyArm: 46.5,
+      maxRampWeight: 2500,
+      maxTakeoffWeight: 2500,
+      maxLandingWeight: 2500,
+      stations: [{ type: 'cargo', id: 'nose', arm: 10, maxWeight: 100 }],
+      fuelTanks: [{ id: 'main', arm: 10, capacity: 100, unusableFuel: 0 }],
+      cgEnvelopes: [
+        {
+          category: 'normal',
+          forwardLimits: [{ weight: 2500, arm: 40 }],
+          aftLimits: [{ weight: 2500, arm: 46 }],
+        },
+      ],
+    };
+    const loading: Loading = {
+      installedEquipmentIds: [],
+      loads: [],
+      fuelLoads: [{ tankId: 'main', weight: 100, basis: 'usable' }],
+      startAndTaxiFuel: 0,
+      fuelBurned: 40,
+    };
+
+    it.each([
+      ['a warning, in balance, with no field', undefined, 'warning', true],
+      ['a warning, in balance, when false', false, 'warning', true],
+      ['an error, out of balance, when true', true, 'error', false],
+    ] as const)('is %s', (_, isCgLimitedAtZeroFuel, severity, isInBalance) => {
+      const limited: AircraftProfile = {
+        ...profile,
+        ...(isCgLimitedAtZeroFuel !== undefined && { isCgLimitedAtZeroFuel }),
+      };
+      expect(
+        findViolations(limited, findLoadingPhases(limited, loading), []),
+      ).toMatchObject([{ code: 'aftOfLimit', phase: 'zeroFuel', severity }]);
+      expect(findCategoryBalances(limited, loading)).toEqual([
+        { category: 'normal', isInBalance },
+      ]);
+    });
+
+    // 1,000 / 36 lb brings zero fuel to +46: (93,000 + 10w) / (2,000 + w).
+    it('is cleared by ballast for the flight limits only when limited', () => {
+      const find = (from: AircraftProfile) =>
+        findTemporaryBallast(
+          from,
+          loading,
+          'nose',
+          'normal',
+          'withinFlightLimits',
+        );
+      expect(find(profile)).toMatchObject({ status: 'found', weight: 0 });
+      const limited = find({ ...profile, isCgLimitedAtZeroFuel: true });
+      expect(limited.status).toBe('found');
+      expect(limited.status === 'found' && limited.weight).toBeCloseTo(
+        1000 / 36,
+        9,
+      );
+    });
+  });
+
   // Hand-worked: everything at +45, a normal envelope topping out at
   // 2,550 lb, a utility envelope topping out at 2,200 lb, a 2,558 lb ramp
   // limit and a 2,450 lb zero-fuel limit.
@@ -250,6 +318,67 @@ describe('findCategoryBalances', () => {
       expect(findCategoryBalances(profile, [])).toEqual([
         { category: 'normal', isInBalance: true },
         { category: 'utility', isInBalance: true },
+      ]);
+    });
+
+    // A misspelt category must not drop the error: it can't be matched to
+    // one envelope, so it counts against them all.
+    it('puts every category out of balance for an error in a category no envelope has', () => {
+      expect(
+        findCategoryBalances(profile, [
+          {
+            code: 'leftOfLimit',
+            severity: 'error',
+            phase: 'takeoff',
+            category: 'Normal',
+            limit: -1,
+            actual: -1.5,
+            excess: 0.5,
+          },
+        ]),
+      ).toEqual([
+        { category: 'normal', isInBalance: false },
+        { category: 'utility', isInBalance: false },
+      ]);
+    });
+
+    it('leaves every category in balance for a warning in a category no envelope has', () => {
+      expect(
+        findCategoryBalances(profile, [
+          {
+            code: 'leftOfLimit',
+            severity: 'warning',
+            phase: 'zeroFuel',
+            category: 'Normal',
+            limit: -1,
+            actual: -1.5,
+            excess: 0.5,
+          },
+        ]),
+      ).toEqual([
+        { category: 'normal', isInBalance: true },
+        { category: 'utility', isInBalance: true },
+      ]);
+    });
+
+    it('puts every category out of balance for a path check in a category no envelope has', () => {
+      expect(
+        findCategoryBalances(
+          profile,
+          [],
+          [
+            { category: 'normal', stretchesOutside: [] },
+            {
+              category: 'Utility',
+              stretchesOutside: [
+                { status: 'aftOfLimit', fromFuelUsed: 10, toFuelUsed: 20 },
+              ],
+            },
+          ],
+        ),
+      ).toEqual([
+        { category: 'normal', isInBalance: false },
+        { category: 'utility', isInBalance: false },
       ]);
     });
   });
@@ -428,6 +557,19 @@ describe('findCategoryBalances: lateral envelopes', () => {
     expect(findCategoryBalances(md500, phases, [])).toEqual([
       { category: 'normal', isInBalance: true },
     ]);
+  });
+
+  it('puts every category out of balance for a lateral envelope in a category no envelope has', () => {
+    const misspelt: AircraftProfile = {
+      ...md500,
+      lateralEnvelopes: md500.lateralEnvelopes?.map((envelope) => ({
+        ...envelope,
+        category: 'Normal',
+      })),
+    };
+    expect(
+      findCategoryBalances(misspelt, everyPhaseAt(2100, 104.5, -2.5), []),
+    ).toEqual([{ category: 'normal', isInBalance: false }]);
   });
 });
 
@@ -772,6 +914,57 @@ describe('findCategoryBalances with the CG path', () => {
     expect(
       findCategoryBalances(noseFirst, phases, noseFirstLoading.loads),
     ).toEqual([{ category: 'normal', isInBalance: true }]);
+  });
+
+  // The pilot 14 in left: -2,380 lb-in, -1.18 in at takeoff (2,020 lb) and
+  // -1.34 in at landing (1,770 lb), left of ±1 in limits all the way.
+  // The lateral envelope's category is misspelt: it counts against every
+  // category rather than none.
+  it('finds a loading out of balance against a lateral envelope in a category no envelope has', () => {
+    const misspelt: AircraftProfile = {
+      ...noseFirst,
+      basicEmptyLateralArm: 0,
+      stations: [
+        { type: 'seat', id: 'pilot', arm: 37, lateralArm: -14 },
+        { type: 'cargo', id: 'baggage', arm: 95, lateralArm: 0 },
+      ],
+      fuelTanks: [
+        { id: 'nose', arm: 0, lateralArm: 0, capacity: 300, unusableFuel: 0 },
+        { id: 'tail', arm: 80, lateralArm: 0, capacity: 300, unusableFuel: 0 },
+      ],
+      lateralEnvelopes: [
+        {
+          category: 'Normal',
+          leftLimits: [
+            { weight: 1000, lateralArm: -1 },
+            { weight: 2500, lateralArm: -1 },
+          ],
+          rightLimits: [
+            { weight: 1000, lateralArm: 1 },
+            { weight: 2500, lateralArm: 1 },
+          ],
+        },
+      ],
+    };
+    const loading: Loading = {
+      ...noseFirstLoading,
+      loads: [{ stationId: 'pilot', kind: 'person', weight: 170 }],
+    };
+    expect(checkCgPath(misspelt, loading)).toEqual([
+      {
+        category: 'normal',
+        stretchesOutside: [],
+        lateralStretchesOutside: [
+          { status: 'leftOfLimit', fromFuelUsed: 0, toFuelUsed: 250 },
+        ],
+      },
+    ]);
+    expect(findCategoryBalances(misspelt, loading)).toEqual([
+      { category: 'normal', isInBalance: false },
+    ]);
+    expect(findLoadingBalances(misspelt, loading)).toEqual([
+      { category: 'normal', isInBalance: false },
+    ]);
   });
 
   it('finds a loading that stays within in balance', () => {

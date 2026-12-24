@@ -121,7 +121,7 @@ function markBeforeTakeoff<
     .sort((a, b) => a.fromFuelUsed - b.fromFuelUsed);
 }
 
-/** Returns every stretch of a CG path over which it is outside an envelope, from its first point to its last, which needn't be the ramp and landing. Weight and moment change in a straight line between neighbouring points, and weight falls by the fuel used. Before takeoff, or all the way when `isAtTopInFlight`, a weight above the envelope's maximum weight is checked against the CG limits at that maximum weight. A point on a limit is within. */
+/** Returns every stretch of a CG path over which it is outside an envelope, from its first point to its last, which needn't be the ramp and landing. Weight and moment change in a straight line between neighbouring points. Before takeoff, or all the way when `isAtTopInFlight`, a weight above the envelope's maximum weight is checked against the CG limits at that maximum weight. A point on a limit is within. */
 export function findStretchesOutside(
   envelope: CgEnvelope,
   path: readonly CgPathPoint[],
@@ -162,7 +162,7 @@ export function findStretchesOutside(
   const cuts = new Set([
     ...path.map(({ fuelUsed }) => fuelUsed),
     takeoffFuelUsed,
-    ...limitWeights.map((weight) => first.fuelUsed + (first.weight - weight)),
+    ...findWeightCrossings(path, limitWeights),
   ]);
   const pieces = [...cuts]
     .filter(
@@ -204,6 +204,23 @@ export function findStretchesOutside(
   return stretches;
 }
 
+/** The fuel used strictly between neighbouring points of a CG path at which its weight, straight in fuel used between them, equals one of some weights. */
+function findWeightCrossings(
+  path: readonly CgPathPoint[],
+  weights: readonly number[],
+): number[] {
+  return path.flatMap((lower, index) => {
+    const upper = path[index + 1];
+    if (upper === undefined || upper.weight === lower.weight) {
+      return [];
+    }
+    return weights
+      .map((weight) => (weight - lower.weight) / (upper.weight - lower.weight))
+      .filter((t) => t > 0 && t < 1)
+      .map((t) => lower.fuelUsed + t * (upper.fuelUsed - lower.fuelUsed));
+  });
+}
+
 /** The fuel used strictly inside a piece at which the CG arm equals a limit. Within a piece, weight and moment are straight lines in fuel used. A limit straight in arm makes moment − limit arm × weight a quadratic; a limit straight in moment makes it a straight line. */
 function findLimitCrossings(
   envelope: CgEnvelope,
@@ -215,10 +232,15 @@ function findLimitCrossings(
   const start = interpolatePath(path, from);
   const end = interpolatePath(path, to);
   const maxWeight = findEnvelopeMaxWeight(envelope);
-  const limitsAt = (weight: number) =>
-    findCgLimits(envelope, isAtTop ? Math.min(weight, maxWeight) : weight);
-  const startLimits = limitsAt(start.weight);
-  const endLimits = limitsAt(end.weight);
+  // A piece is cut where the weight reaches the envelope's top, so it lies wholly above the top or wholly below it. Its middle says which: an end's weight can be a rounding error either side of the top.
+  const isAboveTop = (start.weight + end.weight) / 2 > maxWeight;
+  if (isAboveTop && !isAtTop) {
+    return [];
+  }
+  const startWeight = Math.min(start.weight, maxWeight);
+  const endWeight = Math.min(end.weight, maxWeight);
+  const startLimits = findCgLimits(envelope, startWeight);
+  const endLimits = findCgLimits(envelope, endWeight);
   if (startLimits === undefined || endLimits === undefined) {
     return [];
   }
@@ -227,19 +249,15 @@ function findLimitCrossings(
   const momentChange = end.moment - start.moment;
   // A curtailment adds a moment to a line that is straight in arm, so the line is read without it and the moment taken off, unless the limits are held at the top, where they are constant.
   const { curtailment, ...uncurtailed } = envelope;
-  const isHeld = isAtTop && Math.min(start.weight, end.weight) >= maxWeight;
   const limitPairs: [number, number, number][] =
-    curtailment === undefined || isHeld || envelope.interpolation === 'moment'
+    curtailment === undefined ||
+    isAboveTop ||
+    envelope.interpolation === 'moment'
       ? [
           [startLimits.forwardArm, endLimits.forwardArm, 0],
           [startLimits.aftArm, endLimits.aftArm, 0],
         ]
-      : findUncurtailedPairs(
-          uncurtailed,
-          isAtTop ? Math.min(start.weight, maxWeight) : start.weight,
-          isAtTop ? Math.min(end.weight, maxWeight) : end.weight,
-          curtailment,
-        );
+      : findUncurtailedPairs(uncurtailed, startWeight, endWeight, curtailment);
 
   return limitPairs.flatMap(([startArm, endArm, shift]) => {
     if (envelope.interpolation === 'moment') {
@@ -375,7 +393,7 @@ function toPoint(
   };
 }
 
-/** Returns every stretch of a CG path over which its lateral CG is outside a lateral envelope, as findStretchesOutside does for an envelope: weight, moment and lateral moment change in a straight line between neighbouring points, weight falls by the fuel used, and before takeoff, or all the way when `isAtTopInFlight`, a weight above the envelope's maximum weight is checked against the lateral limits at that maximum weight. A point on a limit is within. Throws a RangeError for a point with no lateral moment. */
+/** Returns every stretch of a CG path over which its lateral CG is outside a lateral envelope, as findStretchesOutside does for an envelope: weight, moment and lateral moment change in a straight line between neighbouring points, and before takeoff, or all the way when `isAtTopInFlight`, a weight above the envelope's maximum weight is checked against the lateral limits at that maximum weight. A point on a limit is within. Throws a RangeError for a point with no lateral moment. */
 export function findLateralStretchesOutside(
   envelope: AnyLateralEnvelope,
   path: readonly CgPathPoint[],
@@ -485,7 +503,7 @@ export function findLateralPathCuts(
     ...new Set([
       ...path.map(({ fuelUsed }) => fuelUsed),
       ...extraCuts,
-      ...limitWeights.map((weight) => first.fuelUsed + (first.weight - weight)),
+      ...findWeightCrossings(path, limitWeights),
       ...armCuts,
     ]),
   ]

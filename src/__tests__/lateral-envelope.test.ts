@@ -199,6 +199,37 @@ describe('lateral limits by weight', () => {
     );
     expect(findLateralMargins(envelope, 2201, 95, 0)).toBeUndefined();
   });
+
+  // Every comparison with NaN is false, so these would otherwise be within.
+  it.each([
+    [
+      'a NaN lateral CG arm',
+      2203,
+      94.4,
+      Number.NaN,
+      'Lateral CG arm NaN is not a finite number',
+    ],
+    [
+      'an infinite lateral CG arm',
+      2203,
+      94.4,
+      Number.NEGATIVE_INFINITY,
+      'Lateral CG arm -Infinity is not a finite number',
+    ],
+    ['a NaN CG arm', 2203, Number.NaN, 0, 'CG arm NaN is not a finite number'],
+    ['a NaN weight', Number.NaN, 94.4, 0, 'Weight NaN is not a finite number'],
+    ['a negative weight', -100, 94.4, 0, 'Weight -100 is not zero or more'],
+  ] as const)(
+    'throws a RangeError for %s',
+    (_, weight, arm, lateralArm, message) => {
+      expect(() =>
+        findLateralEnvelopeStatus(fig83, weight, arm, lateralArm),
+      ).toThrow(new RangeError(message));
+      expect(() =>
+        checkLateralEnvelope(fig83, weight, arm, lateralArm),
+      ).toThrow(new RangeError(message));
+    },
+  );
 });
 
 describe('lateral limits in weight bands', () => {

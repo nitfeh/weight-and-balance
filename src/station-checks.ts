@@ -35,7 +35,7 @@ export interface StationWeightChecks {
   combinedLimits: CombinedLimitCheck[];
 }
 
-/** Checks the weight at each station that has a maximum, and across each combined limit, in profile order. A station's weight is its fixed weight plus every load placed there. Loads at unknown stations are left out. When a seat has a minimum weight, also checks each seat's minimum in profile order against its fixed weight and the person loads placed there; objects, ballast among them, don't count. A weight equal to its maximum or minimum is within it. */
+/** Checks the weight at each station that has a maximum, and across each combined limit, in profile order. A station's weight is its fixed weight plus every load placed there. Loads at unknown stations are left out; a combined limit naming an unknown station throws a RangeError, since its weight can't be summed. When a seat has a minimum weight, also checks each seat's minimum in profile order against its fixed weight and the person loads placed there; objects, ballast among them, don't count. A weight equal to its maximum or minimum is within it. */
 export function checkStationWeights(
   profile: AircraftProfile,
   loads: readonly Load[],
@@ -65,10 +65,15 @@ export function checkStationWeights(
 
   const combinedLimits = (profile.combinedLimits ?? []).map(
     ({ id, stationIds, maxWeight }) => {
-      const weight = stationIds.reduce(
-        (sum, stationId) => sum + (stationWeights.get(stationId) ?? 0),
-        0,
-      );
+      const weight = stationIds.reduce((sum, stationId) => {
+        const stationWeight = stationWeights.get(stationId);
+        if (stationWeight === undefined) {
+          throw new RangeError(
+            `Combined limit "${id}" names no station "${stationId}"`,
+          );
+        }
+        return sum + stationWeight;
+      }, 0);
       return { combinedLimitId: id, ...checkWeight(weight, maxWeight) };
     },
   );

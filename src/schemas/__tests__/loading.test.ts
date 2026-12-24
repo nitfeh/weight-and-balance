@@ -51,7 +51,7 @@ describe('loadingSchema', () => {
       fuelLoads: [{ tankId: 'main', weight: 492 }],
     });
     expect(parsed.fuelLoads).toEqual([
-      { tankId: 'main', weight: 492, basis: 'total' },
+      { tankId: 'main', weight: 492, basis: 'usable' },
     ]);
   });
 

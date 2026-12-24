@@ -73,6 +73,10 @@ describe('findFuelProblems', () => {
     ['full total fuel', total('left', 630)],
     ['total fuel equal to the unusable fuel', total('left', 12)],
     ['no usable fuel', usable('left', 0)],
+    [
+      'parsed zero fuel with no basis',
+      fuelLoadSchema.parse({ tankId: 'left', weight: 0 }),
+    ],
   ])('accepts %s', (_, fuelLoad) => {
     expect(findFuelProblems(twin, [fuelLoad])).toEqual([]);
   });
@@ -100,8 +104,8 @@ describe('findFuelProblems', () => {
     ['usable fuel above usable capacity', usable('left', 618.0001)],
     ['total fuel above capacity', total('left', 630.0001)],
     [
-      'parsed fuel with no basis above capacity',
-      fuelLoadSchema.parse({ tankId: 'left', weight: 631 }),
+      'parsed fuel with no basis above usable capacity',
+      fuelLoadSchema.parse({ tankId: 'left', weight: 619 }),
     ],
   ])('reports %s', (_, fuelLoad) => {
     expect(findFuelProblems(twin, [fuelLoad])).toEqual([
@@ -112,10 +116,6 @@ describe('findFuelProblems', () => {
   it.each([
     ['total fuel below the unusable fuel', total('left', 11.9)],
     ['zero total fuel', total('left', 0)],
-    [
-      'parsed fuel with no basis below the unusable fuel',
-      fuelLoadSchema.parse({ tankId: 'left', weight: 0 }),
-    ],
   ])('reports %s', (_, fuelLoad) => {
     expect(findFuelProblems(twin, [fuelLoad])).toEqual([
       { code: 'belowUnusableFuel', loadIndex: 0, tankId: 'left' },
@@ -157,11 +157,46 @@ describe('resolveUsableFuel', () => {
     ]);
   });
 
-  it('treats parsed fuel with no basis as total fuel', () => {
+  it('treats parsed fuel with no basis as usable fuel', () => {
     const fuelLoad = fuelLoadSchema.parse({ tankId: 'left', weight: 432 });
     expect(resolveUsableFuel(twin, [fuelLoad])).toEqual([
-      { tankId: 'left', weight: 420, unusableSubtracted: 12 },
+      { tankId: 'left', weight: 432, unusableSubtracted: 0 },
     ]);
+  });
+
+  it('treats unparsed fuel with no basis as usable fuel', () => {
+    const fuelLoad = { tankId: 'left', weight: 618 } as FuelLoad;
+    expect(findFuelProblems(twin, [fuelLoad])).toEqual([]);
+    expect(resolveUsableFuel(twin, [fuelLoad])).toEqual([
+      { tankId: 'left', weight: 618, unusableSubtracted: 0 },
+    ]);
+  });
+
+  it('finds the problems of unparsed fuel with no basis as usable fuel', () => {
+    const find = (weight: number, profile = twin) =>
+      findFuelProblems(profile, [{ tankId: 'left', weight } as FuelLoad]).map(
+        ({ code }) => code,
+      );
+    expect(find(619)).toEqual(['overCapacity']);
+    expect(find(0)).toEqual([]);
+
+    // A moment table that stops at 200 lb of usable fuel.
+    const shortTable: AircraftProfile = {
+      ...twin,
+      fuelTanks: [
+        {
+          id: 'left',
+          capacity: 630,
+          unusableFuel: 12,
+          momentTable: [
+            { weight: 0, moment: 0 },
+            { weight: 200, moment: 12200 },
+          ],
+        },
+      ],
+    };
+    expect(find(200, shortTable)).toEqual([]);
+    expect(find(205, shortTable)).toEqual(['outsideMomentTable']);
   });
 
   it('gives no usable fuel for total fuel equal to the unusable fuel', () => {

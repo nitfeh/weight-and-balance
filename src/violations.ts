@@ -33,7 +33,7 @@ import type { AnyLateralEnvelope } from '@/schemas/lateral-envelope.js';
 import type { Load } from '@/schemas/load.js';
 import { checkStationWeights } from '@/station-checks.js';
 
-/** How serious a violation is. CG outside an envelope or a lateral envelope at zero fuel or ramp is a `warning`; every other violation is an `error`. */
+/** How serious a violation is. CG outside an envelope or a lateral envelope is a `warning` at the ramp, and at zero fuel unless the profile's `isCgLimitedAtZeroFuel` is true; every other violation is an `error`. */
 export type ViolationSeverity = 'error' | 'warning';
 
 /** A phase's weight above its maximum. `actual` is the weight on the landing gear, which leaves out external loads on a profile with a maximum external-load gross weight. `excess` is the weight minus the maximum. */
@@ -198,7 +198,7 @@ const phaseNames: readonly LoadingPhaseName[] = [
  * Returns every broken limit: for each phase in flight order, its maximum weight, at zero fuel the minimum weight when the profile has one, at takeoff and landing the aerodrome's maximum weight when the loading gives one and the maximum external-load gross weight, at landing the maximum landing weight line for each envelope in profile order, and then each envelope in profile order, and at takeoff and landing, when the profile has a gear retraction moment change, each envelope's CG limits again with the gear retracted; then each lateral envelope in profile order, and at takeoff and landing with the gear retracted, each lateral envelope in weight bands again; then each destination alternate's landing in the loading's order, as the destination's landing but for the profile's maximum weights, the external-load gross weight and the envelopes' tops, which its lighter weight never breaks first; the maximum landing weight line is checked there, since it moves with the CG; then each station's maximum in profile order, each seat's minimum in profile order, and each combined limit in profile order; then the average floor load of each station with a floor area and a maximum floor load in profile order, and the floor load of each load with a contact area at a station with a maximum floor load in load order. A load at such a station with no contact area is not checked on its own: checkFloorLoads lists it and findCautions reports it. A phase's weight is not checked at zero fuel when the profile has no maximum zero-fuel weight. The minimum weight is checked against zero fuel weight less the weight on the cargo hooks, since an external load can be released and no landing is lighter, but for rounding; a seat's minimum counts its fixed weight and its person loads, not objects. The maximum landing weight line is checked gear down, with the landing's whole weight and CG, for an envelope the landing is not above, and only where it is below the profile's maximum landing weight, or anywhere when that maximum leaves out an external load the landing carries: elsewhere a landing over the line is over that maximum too. A ramp weight above an envelope's or a lateral envelope's top is checked against the limits at that top, and so is any phase's weight, gear up too, with an external load on a profile with a maximum external-load gross weight when that top is at or above the phase's maximum weight. An empty list means every limit holds.
  * A violation at a destination alternate's landing has `phase: 'landing'` and its `alternateIndex`: an app telling the destination's landing from an alternate's must read both.
  * On a profile with no CG envelope, no CG limit is checked: the profile gives no CG range.
- * Throws a RangeError for a phase with no lateral CG when the profile has lateral envelopes, and on a profile with no CG envelope whose aircraft isCgRangeOptional says must have one.
+ * Throws a RangeError for a phase whose weight is negative or not finite, or whose CG arm or lateral CG arm is not finite, for a phase with no lateral CG when the profile has lateral envelopes, for a combined limit that names a station the profile doesn't have, and on a profile with no CG envelope whose aircraft isCgRangeOptional says must have one.
  */
 export function findViolations(
   profile: AircraftProfile,
@@ -281,7 +281,10 @@ export function findViolations(
     );
 
     const severity: ViolationSeverity =
-      phase === 'zeroFuel' || phase === 'ramp' ? 'warning' : 'error';
+      phase === 'ramp' ||
+      (phase === 'zeroFuel' && profile.isCgLimitedAtZeroFuel !== true)
+        ? 'warning'
+        : 'error';
 
     profile.cgEnvelopes.forEach((envelope, index) => {
       const envelopeCheck = check.envelopes[index];

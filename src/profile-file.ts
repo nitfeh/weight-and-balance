@@ -4,6 +4,7 @@ import {
   type ProfileProblem,
   type ProfileProblemSeverity,
   findProfileProblems,
+  hasProfileErrors,
 } from '@/profile-problems.js';
 import type { AircraftProfile } from '@/schemas/aircraft-profile.js';
 import {
@@ -16,10 +17,11 @@ import {
   profilePartSchema,
 } from '@/schemas/source-citation.js';
 
-/** A profile file read and valid. */
+/** A profile file read and valid by its schema. `hasErrors` is true when `findProfileFileProblems` finds an error-level problem, so the profile shouldn't be used to judge a loading until it is fixed. */
 export interface ParsedProfileFile {
   status: 'parsed';
   file: ProfileFile;
+  hasErrors: boolean;
 }
 
 /** A profile file in a format newer than this package reads. */
@@ -38,7 +40,7 @@ export interface InvalidProfileFile {
 export type ProfileFileParseResult =
   ParsedProfileFile | UnsupportedProfileFormatVersion | InvalidProfileFile;
 
-/** Reads a profile file. A `formatVersion` that is an integer above `profileFormatVersion` is reported as unsupported before anything else is checked; any other mistake, a bad version included, is `invalid`. Never throws. */
+/** Reads a profile file. A `formatVersion` that is an integer above `profileFormatVersion` is reported as unsupported before anything else is checked; any other mistake, a bad version included, is `invalid`. A file the schema accepts is `parsed`, with `hasErrors` set when its profile has an error-level problem. Never throws. */
 export function parseProfileFile(input: unknown): ProfileFileParseResult {
   const formatVersion = findFormatVersion(input);
   if (
@@ -51,7 +53,11 @@ export function parseProfileFile(input: unknown): ProfileFileParseResult {
 
   const result = profileFileSchema.safeParse(input);
   return result.success
-    ? { status: 'parsed', file: result.data }
+    ? {
+        status: 'parsed',
+        file: result.data,
+        hasErrors: hasProfileErrors(findProfileFileProblems(result.data)),
+      }
     : { status: 'invalid', error: result.error };
 }
 

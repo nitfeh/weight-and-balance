@@ -102,10 +102,12 @@ function isWithinGoal(
     );
     return (
       counted.length === 0 &&
-      checkCgPath(profile, loading)
+      checkCgPath(profile, loading, {
+        toFuelExhausted: goal === 'withinAllLimits',
+      })
         .filter(({ category }) => category === 'normal')
-        .every(({ stretchesOutside }) =>
-          stretchesOutside.every(
+        .every(({ stretchesOutside, lateralStretchesOutside = [] }) =>
+          [...stretchesOutside, ...lateralStretchesOutside].every(
             ({ toFuelUsed }) =>
               goal === 'withinFlightLimits' &&
               toFuelUsed <= loading.startAndTaxiFuel,
@@ -200,8 +202,8 @@ describe('findPermanentBallast: FAA p. 7-8', () => {
   });
 
   it('finds the same weight for the envelope, whose forward limit is +33.0 below 2,250 lb', () => {
-    expect(result.envelope.status).toBe('found');
-    if (result.envelope.status !== 'found') {
+    expect(result.envelope.status).toBe('adverseLoadingOutside');
+    if (result.envelope.status !== 'adverseLoadingOutside') {
       return;
     }
     expect(result.envelope.weight).toBeCloseTo(1500.8 / 195, 12);
@@ -209,7 +211,7 @@ describe('findPermanentBallast: FAA p. 7-8', () => {
   });
 
   it('runs the adverse-loading check on the ballasted empty weight (FAA p. 7-7)', () => {
-    if (result.envelope.status !== 'found') {
+    if (result.envelope.status !== 'adverseLoadingOutside') {
       throw new Error('expected an envelope result');
     }
     const [normal] = result.envelope.adverseLoadings.envelopes;
@@ -219,8 +221,29 @@ describe('findPermanentBallast: FAA p. 7-8', () => {
     expect(normal?.aft.check.cgMargins?.aft).toBeCloseTo(2.1243018330896, 9);
   });
 
+  it('calls the ballast outside for a legal loading the FAA rule leaves out', () => {
+    // Ours: a front passenger and full fuel, 340 lb at +34 and 528 lb at
+    // +48.2 on 1,883.70 lb at +33.0, make 2,751.70 lb at +36.04, 1.62 in
+    // forward of the +37.66 limit at that weight.
+    if (result.envelope.status !== 'adverseLoadingOutside') {
+      throw new Error('expected an envelope result');
+    }
+    const [normal] = result.envelope.mostAdverseLoadings.envelopes;
+    expect(result.envelope.mostAdverseLoadings.rule).toBe('everyCombination');
+    expect(normal?.forward.loading.loads).toEqual([
+      { stationId: 'front', kind: 'person', weight: 170 },
+      { stationId: 'front', kind: 'person', weight: 170 },
+    ]);
+    expect(normal?.forward.weight).toBeCloseTo(2751.69641025641, 9);
+    expect(normal?.forward.check.status).toBe('forwardOfLimit');
+    expect(normal?.forward.check.cgMargins?.forward).toBeCloseTo(
+      -1.6226645001150857,
+      9,
+    );
+  });
+
   it('runs it on the basic empty weight with the ballast in it', () => {
-    if (result.envelope.status !== 'found') {
+    if (result.envelope.status !== 'adverseLoadingOutside') {
       throw new Error('expected an envelope result');
     }
     const weight = 1876 + result.envelope.weight;
@@ -289,7 +312,7 @@ describe('findPermanentBallast: other arms', () => {
 
   it('needs none when the empty-weight CG is already within', () => {
     const result = findPermanentBallast(
-      { ...fig713, basicEmptyArm: 34 },
+      { ...fig713, basicEmptyArm: 36 },
       {
         installedEquipmentIds: [],
         arm: 228,
@@ -383,7 +406,7 @@ describe('findPermanentBallast: other arms', () => {
       category: 'normal',
       adverseLoading,
     });
-    if (result.envelope.status === 'none') {
+    if (!('adverseLoadings' in result.envelope)) {
       throw new Error('expected an envelope result');
     }
     const weight = 1896 + result.envelope.weight;
@@ -490,7 +513,12 @@ describe('findTemporaryBallast', () => {
     const units = { weightUnit: 'kg', lengthUnit: 'mm' } as const;
     const result = findTemporaryBallast(
       convertProfile(fig76, units),
-      convertLoading(fig76, noseHeavy, units),
+      convertLoading(
+        fig76,
+        noseHeavy,
+        { weightUnit: 'lb', lengthUnit: 'in' },
+        units,
+      ),
       'baggage-b',
       'normal',
       'withinFlightLimits',
@@ -533,7 +561,13 @@ describe('findTemporaryBallast', () => {
       'normal',
       'withinFlightLimits',
     );
-    expect(result).toEqual({ status: 'found', weight: 0, loading: light });
+    // Up to baggage B's 60 lb maximum still meets it.
+    expect(result).toEqual({
+      status: 'found',
+      weight: 0,
+      maxWeight: 60,
+      loading: light,
+    });
     expect(result.status === 'found' && result.loading).toBe(light);
   });
 
@@ -1253,7 +1287,8 @@ describe('findBallastFuel', () => {
   it('returns the loading unchanged when no ballast fuel is needed', () => {
     const balanced: Loading = { ...aftHeavy, loads: [] };
     expect(findBallastFuel(jet, balanced, ['left', 'right'], 'normal')).toEqual(
-      { status: 'found', weight: 0, loading: balanced },
+      // The 1,160 lb the tanks still hold meets it as well.
+      { status: 'found', weight: 0, maxWeight: 1160, loading: balanced },
     );
   });
 
@@ -2196,7 +2231,7 @@ describe('findPermanentBallast with a floor load', () => {
   it('finds the ballast with the cargo area at the weight its floor holds', () => {
     const result = findPermanentBallast(profile, options);
     expect(result.envelope.status).toBe('found');
-    if (result.envelope.status === 'none') {
+    if (!('adverseLoadings' in result.envelope)) {
       return;
     }
     expect(result.envelope.weight).toBeCloseTo(20, 12);
@@ -2545,7 +2580,7 @@ describe('ballast with minimum weights', () => {
       status: 'adverseLoadingNotJudged',
       weight: 0,
     });
-    if (result.envelope.status === 'none') {
+    if (!('adverseLoadings' in result.envelope)) {
       return;
     }
     const [adverse] = result.envelope.adverseLoadings.envelopes;
@@ -2603,7 +2638,7 @@ describe('ballast with minimum weights', () => {
     });
 
     expect(result.envelope.status).toBe('adverseLoadingOutside');
-    if (result.envelope.status === 'none') {
+    if (!('adverseLoadings' in result.envelope)) {
       return;
     }
     const [adverse] = result.envelope.adverseLoadings.envelopes;
@@ -2849,63 +2884,63 @@ describe('findTemporaryBallast with a lateral excursion in flight', () => {
   // 150 lb burned from the left and then 150 lb from the right, lateral limits
   // ±5. The lateral CG is worst when the left burn ends: 15,000 lb-in right at
   // 2,250 lb. Ballast 30 left brings it to +5 at 3,750 / 35 lb.
-  it('finds the ballast that keeps the lateral CG path within', () => {
-    const profile: AircraftProfile = {
-      weightUnit: 'lb',
-      lengthUnit: 'in',
-      basicEmptyWeight: 2000,
-      basicEmptyArm: 85,
-      basicEmptyLateralArm: 0,
-      maxRampWeight: 3000,
-      maxTakeoffWeight: 3000,
-      maxLandingWeight: 3000,
-      stations: [{ type: 'cargo', id: 'locker', arm: 85, lateralArm: -30 }],
-      fuelTanks: [
-        { id: 'L', arm: 85, lateralArm: -100, capacity: 200, unusableFuel: 0 },
-        { id: 'R', arm: 85, lateralArm: 100, capacity: 200, unusableFuel: 0 },
-      ],
-      burnSequence: [
-        { tankIds: ['L'], weight: 150 },
-        { tankIds: ['R'], weight: 150 },
-      ],
-      cgEnvelopes: [
-        {
-          category: 'normal',
-          forwardLimits: [
-            { weight: 1500, arm: 80 },
-            { weight: 3000, arm: 80 },
-          ],
-          aftLimits: [
-            { weight: 1500, arm: 90 },
-            { weight: 3000, arm: 90 },
-          ],
-        },
-      ],
-      lateralEnvelopes: [
-        {
-          category: 'normal',
-          leftLimits: [
-            { weight: 1500, lateralArm: -5 },
-            { weight: 3000, lateralArm: -5 },
-          ],
-          rightLimits: [
-            { weight: 1500, lateralArm: 5 },
-            { weight: 3000, lateralArm: 5 },
-          ],
-        },
-      ],
-    };
-    const loading: Loading = {
-      installedEquipmentIds: [],
-      loads: [],
-      fuelLoads: [
-        { tankId: 'L', weight: 200, basis: 'usable' },
-        { tankId: 'R', weight: 200, basis: 'usable' },
-      ],
-      startAndTaxiFuel: 0,
-      fuelBurned: 300,
-    };
+  const profile: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 2000,
+    basicEmptyArm: 85,
+    basicEmptyLateralArm: 0,
+    maxRampWeight: 3000,
+    maxTakeoffWeight: 3000,
+    maxLandingWeight: 3000,
+    stations: [{ type: 'cargo', id: 'locker', arm: 85, lateralArm: -30 }],
+    fuelTanks: [
+      { id: 'L', arm: 85, lateralArm: -100, capacity: 200, unusableFuel: 0 },
+      { id: 'R', arm: 85, lateralArm: 100, capacity: 200, unusableFuel: 0 },
+    ],
+    burnSequence: [
+      { tankIds: ['L'], weight: 150 },
+      { tankIds: ['R'], weight: 150 },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1500, arm: 80 },
+          { weight: 3000, arm: 80 },
+        ],
+        aftLimits: [
+          { weight: 1500, arm: 90 },
+          { weight: 3000, arm: 90 },
+        ],
+      },
+    ],
+    lateralEnvelopes: [
+      {
+        category: 'normal',
+        leftLimits: [
+          { weight: 1500, lateralArm: -5 },
+          { weight: 3000, lateralArm: -5 },
+        ],
+        rightLimits: [
+          { weight: 1500, lateralArm: 5 },
+          { weight: 3000, lateralArm: 5 },
+        ],
+      },
+    ],
+  };
+  const loading: Loading = {
+    installedEquipmentIds: [],
+    loads: [],
+    fuelLoads: [
+      { tankId: 'L', weight: 200, basis: 'usable' },
+      { tankId: 'R', weight: 200, basis: 'usable' },
+    ],
+    startAndTaxiFuel: 0,
+    fuelBurned: 300,
+  };
 
+  it('finds the ballast that keeps the lateral CG path within', () => {
     const result = findTemporaryBallast(
       profile,
       loading,
@@ -2925,5 +2960,370 @@ describe('findTemporaryBallast with a lateral excursion in flight', () => {
         lateralStretchesOutside: [],
       },
     ]);
+  });
+
+  it('applies a lateral envelope whose category no CG envelope has', () => {
+    const misspelt: AircraftProfile = {
+      ...profile,
+      lateralEnvelopes: (profile.lateralEnvelopes ?? []).map((envelope) => ({
+        ...envelope,
+        category: 'Normal',
+      })),
+    };
+    const result = findTemporaryBallast(
+      misspelt,
+      loading,
+      'locker',
+      'normal',
+      'withinFlightLimits',
+    );
+    expect(result.status === 'found' && result.weight).toBeCloseTo(
+      3750 / 35,
+      9,
+    );
+  });
+});
+
+describe('ballast: the most that still meets the goal', () => {
+  it('gives the most temporary ballast before the landing weight is over', () => {
+    // Ours: a 2,568 lb landing limit leaves 2,568 - 2,532 = 36 lb for
+    // ballast, just above the 35.85 lb the CG needs.
+    const profile: AircraftProfile = { ...fig76, maxLandingWeight: 2568 };
+    const result = findTemporaryBallast(
+      profile,
+      noseHeavy,
+      'baggage-a',
+      'normal',
+      'withinFlightLimits',
+    );
+    expect(result.status).toBe('found');
+    if (result.status !== 'found') {
+      return;
+    }
+    expect(result.weight).toBeCloseTo(35.85055346644135, 9);
+    expect(result.maxWeight).toBe(36);
+    for (const weight of [result.weight, 35.9, result.maxWeight]) {
+      expect(
+        isWithinGoal(
+          profile,
+          withObject(noseHeavy, 'baggage-a', weight),
+          'withinFlightLimits',
+        ),
+      ).toBe(true);
+    }
+    expect(
+      isWithinGoal(
+        profile,
+        withObject(noseHeavy, 'baggage-a', 36 * (1 + 1e-12)),
+        'withinFlightLimits',
+      ),
+    ).toBe(false);
+  });
+
+  it('gives the station maximum when every weight up to it meets the goal', () => {
+    const result = findTemporaryBallast(
+      fig76,
+      noseHeavy,
+      'baggage-a',
+      'normal',
+      'withinFlightLimits',
+    );
+    expect(result.status === 'found' && result.maxWeight).toBe(100);
+  });
+});
+
+describe('findTemporaryBallast: within all limits to flight fuel exhausted', () => {
+  // Ours: the nose tank burns first, then the aft tank. With the nose tank
+  // empty and the aft tank full, 2,290 lb at 113,090 lb-in plus ballast at
+  // +10 stays within +47 from 5,460 ÷ 37 = 147.57 lb, past landing.
+  const profile: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1700,
+    basicEmptyArm: 42,
+    maxRampWeight: 3000,
+    maxTakeoffWeight: 3000,
+    maxLandingWeight: 3000,
+    stations: [
+      { type: 'seatRow', id: 'front', arm: 37, seats: 2 },
+      { type: 'cargo', id: 'nose', arm: 10, maxWeight: 150 },
+      { type: 'cargo', id: 'bag', arm: 95, maxWeight: 200 },
+    ],
+    fuelTanks: [
+      { id: 'fwd', arm: 0, capacity: 160, unusableFuel: 0 },
+      { id: 'aft', arm: 80, capacity: 300, unusableFuel: 0 },
+    ],
+    burnSequence: [{ tankIds: ['fwd'] }, { tankIds: ['aft'] }],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1500, arm: 35 },
+          { weight: 3000, arm: 35 },
+        ],
+        aftLimits: [
+          { weight: 1500, arm: 47 },
+          { weight: 3000, arm: 47 },
+        ],
+      },
+    ],
+  };
+  const loading: Loading = {
+    installedEquipmentIds: [],
+    loads: [
+      { stationId: 'front', kind: 'person', weight: 170 },
+      { stationId: 'bag', kind: 'object', weight: 120 },
+    ],
+    fuelLoads: [
+      { tankId: 'fwd', weight: 150, basis: 'usable' },
+      { tankId: 'aft', weight: 300, basis: 'usable' },
+    ],
+    startAndTaxiFuel: 5,
+    fuelBurned: 95,
+  };
+
+  it('needs more than the planned landing asks for', () => {
+    const toLanding = findTemporaryBallast(
+      profile,
+      loading,
+      'nose',
+      'normal',
+      'withinFlightLimits',
+    );
+    const toExhausted = findTemporaryBallast(
+      profile,
+      loading,
+      'nose',
+      'normal',
+      'withinAllLimits',
+    );
+    expect(toLanding.status === 'found' && toLanding.weight).toBeCloseTo(
+      84.05405405405351,
+      9,
+    );
+    expect(toExhausted.status).toBe('found');
+    if (toExhausted.status !== 'found') {
+      return;
+    }
+    expect(toExhausted.weight).toBeCloseTo(5460 / 37, 9);
+    expectLeast(
+      profile,
+      loading,
+      'nose',
+      'withinAllLimits',
+      toExhausted.weight,
+    );
+  });
+
+  it('throws for a goal it does not know', () => {
+    const unknownGoal = 'withinFlightLimit' as string;
+    expect(() =>
+      findTemporaryBallast(
+        profile,
+        loading,
+        'nose',
+        'normal',
+        unknownGoal as TemporaryBallastGoal,
+      ),
+    ).toThrow(RangeError);
+  });
+});
+
+describe('findPermanentBallast: adverse loadings', () => {
+  const options = {
+    installedEquipmentIds: [],
+    arm: 100,
+    category: 'normal',
+    adverseLoading,
+  };
+
+  it('calls the ballast outside when the gear retraction takes an adverse loading aft', () => {
+    // Ours: 800 lb-in aft when the gear retracts puts Fig. 7-10's 3,074 lb
+    // at 141,648.24 ÷ 3,074 = +46.08 at takeoff, aft of +46.0.
+    const result = findPermanentBallast(
+      { ...fig76, maxLandingWeight: 3100, gearRetractionMomentChange: 800 },
+      options,
+    );
+    expect(result.envelope.status).toBe('adverseLoadingOutside');
+    if (result.envelope.status !== 'adverseLoadingOutside') {
+      return;
+    }
+    expect(result.envelope.weight).toBe(0);
+    const [normal] = result.envelope.adverseLoadings.envelopes;
+    expect(normal?.aft.check.status).toBe('within');
+    expect(normal?.aft.violations).toEqual([
+      expect.objectContaining({
+        code: 'aftOfLimit',
+        phase: 'takeoff',
+        isGearUp: true,
+      }),
+    ]);
+  });
+
+  it('fills a station with no maximum weight before calling the ballast found', () => {
+    // Ours: baggage B with no maximum and no combined limit. The FAA rule
+    // leaves it empty and lists it; the pilot, minimum fuel and 939 lb in it
+    // make 3,100 lb at +60.66.
+    const { combinedLimits: _combinedLimits, ...withoutLimit } = fig76;
+    const unbounded: AircraftProfile = {
+      ...withoutLimit,
+      stations: fig76.stations.map(
+        (station): AircraftProfile['stations'][number] =>
+          station.id === 'baggage-b'
+            ? { type: 'cargo', id: 'baggage-b', arm: 116 }
+            : station,
+      ),
+    };
+    const result = findPermanentBallast(unbounded, options);
+    expect(result.envelope.status).toBe('adverseLoadingOutside');
+    if (result.envelope.status !== 'adverseLoadingOutside') {
+      return;
+    }
+    const [rule] = result.envelope.adverseLoadings.envelopes;
+    expect(rule?.aft.check.status).toBe('within');
+    expect(rule?.aft.unboundedStationIds).toEqual(['baggage-b']);
+    const [most] = result.envelope.mostAdverseLoadings.envelopes;
+    expect(most?.aft.weight).toBe(3100);
+    expect(most?.aft.arm).toBeCloseTo(60.65988387096775, 10);
+    expect(most?.aft.check.status).toBe('aftOfLimit');
+  });
+
+  it('keeps the weight and the range when the adverse loadings cannot be found', () => {
+    // Ours: tables from 60 lb, above the 57.5 lb minimum fuel share.
+    const tabled = (id: string): AircraftProfile['fuelTanks'][number] => ({
+      id,
+      capacity: 276,
+      unusableFuel: 12,
+      momentTable: [
+        { weight: 60, moment: 60 * 48.2 },
+        { weight: 264, moment: 264 * 48.2 },
+      ],
+    });
+    const result = findPermanentBallast(
+      { ...fig713, fuelTanks: [tabled('left'), tabled('right')] },
+      { ...options, arm: 228 },
+    );
+    expect(result.emptyWeightCgRange?.status).toBe('found');
+    expect(result.envelope).toMatchObject({
+      status: 'adverseLoadingError',
+      error: 'Usable fuel 57.5 in tank "left" is outside its moment table',
+    });
+    expect(
+      result.envelope.status !== 'none' && result.envelope.weight,
+    ).toBeCloseTo(1500.8 / 195, 12);
+  });
+
+  it.each([
+    ['an arm that is not a number', { arm: Number.NaN }],
+    ['an infinite arm', { arm: Number.POSITIVE_INFINITY }],
+    ['a lateral arm that is not a number', { lateralArm: Number.NaN }],
+  ])('throws for %s', (_, change) => {
+    expect(() =>
+      findPermanentBallast(fig713, { ...options, ...change }),
+    ).toThrow(RangeError);
+  });
+});
+
+describe('findPermanentBallast: minimum fuel, cargo hooks and options', () => {
+  // Ours, as in the adverse-loading tests: 1,300 lb at +40, a front row at
+  // +37, 120 lb tanks at +20 and +70 and 60 lb of minimum fuel.
+  const twoTanks: AircraftProfile = {
+    weightUnit: 'lb',
+    lengthUnit: 'in',
+    basicEmptyWeight: 1300,
+    basicEmptyArm: 40,
+    maxRampWeight: 2500,
+    maxTakeoffWeight: 2500,
+    maxLandingWeight: 2500,
+    stations: [
+      { type: 'seatRow', id: 'front', arm: 37, seats: 2 },
+      { type: 'cargo', id: 'bag', arm: 80, maxWeight: 100 },
+    ],
+    fuelTanks: [
+      { id: 'fwd', arm: 20, capacity: 120, unusableFuel: 0 },
+      { id: 'aft', arm: 70, capacity: 120, unusableFuel: 0 },
+    ],
+    cgEnvelopes: [
+      {
+        category: 'normal',
+        forwardLimits: [
+          { weight: 1200, arm: 33 },
+          { weight: 2500, arm: 36 },
+        ],
+        aftLimits: [
+          { weight: 1200, arm: 44 },
+          { weight: 2500, arm: 44 },
+        ],
+      },
+    ],
+  };
+  const options = {
+    installedEquipmentIds: [],
+    arm: 0,
+    category: 'normal',
+    adverseLoading: {
+      pilotStationId: 'front',
+      occupantWeight: 170,
+      minimumFuel: 60,
+    },
+  };
+  // A 300 lb hook at +40, the CG, and one tank at +40.
+  const withHook: AircraftProfile = {
+    ...twoTanks,
+    stations: [
+      { type: 'seatRow', id: 'front', arm: 37, seats: 2 },
+      { type: 'cargoHook', id: 'hook', arm: 40, maxWeight: 300 },
+    ],
+    fuelTanks: [{ id: 'main', arm: 40, capacity: 120, unusableFuel: 0 }],
+  };
+
+  it('calls the ballast outside when the minimum fuel all in the aft tank is aft of the limit', () => {
+    const result = findPermanentBallast(twoTanks, options);
+    expect(result.envelope).toMatchObject({
+      status: 'adverseLoadingOutside',
+      weight: 0,
+    });
+  });
+
+  it('finds the ballast with a cargo hook loaded', () => {
+    expect(findPermanentBallast(withHook, options).envelope).toMatchObject({
+      status: 'found',
+      weight: 0,
+    });
+  });
+
+  it('doesn’t judge a cargo hook whose external load can take the gross weight past the search', () => {
+    expect(
+      findPermanentBallast(
+        { ...withHook, maxExternalLoadGrossWeight: 2800 },
+        options,
+      ).envelope.status,
+    ).toBe('adverseLoadingNotJudged');
+  });
+
+  it('doesn’t judge the ballast when the pilot and minimum fuel alone are over maximum takeoff weight', () => {
+    expect(
+      findPermanentBallast(
+        {
+          ...twoTanks,
+          maxRampWeight: 1500,
+          maxTakeoffWeight: 1500,
+          maxLandingWeight: 1500,
+        },
+        options,
+      ).envelope,
+    ).toMatchObject({ status: 'adverseLoadingNotJudged', weight: 0 });
+  });
+
+  it.each([
+    [
+      'an unknown pilot station',
+      { pilotStationId: 'cockpit', minimumFuel: 60 },
+    ],
+    ['neither minimum fuel nor METO horsepower', { pilotStationId: 'front' }],
+  ])('throws for %s rather than giving adverseLoadingError', (_, adverse) => {
+    expect(() =>
+      findPermanentBallast(twoTanks, { ...options, adverseLoading: adverse }),
+    ).toThrow(RangeError);
   });
 });

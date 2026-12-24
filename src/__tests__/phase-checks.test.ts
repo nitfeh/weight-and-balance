@@ -447,6 +447,23 @@ describe('checkLoadingPhases: lateral envelopes', () => {
     expect(takeoff).not.toHaveProperty('lateralEnvelopes');
   });
 
+  it('treats an empty list of lateral envelopes as none', () => {
+    const { lateralEnvelopes: _, ...withoutLateral } = md500;
+    const at: LoadingPhase = { weight: 2100, moment: 2100 * 104, arm: 104 };
+    const phases: LoadingPhases = {
+      zeroFuel: at,
+      ramp: at,
+      takeoff: at,
+      landing: at,
+    };
+    const checks = checkLoadingPhases(
+      { ...withoutLateral, lateralEnvelopes: [] },
+      phases,
+    );
+    expect(checks).toEqual(checkLoadingPhases(withoutLateral, phases));
+    expect(checks.takeoff).not.toHaveProperty('lateralEnvelopes');
+  });
+
   it('throws for a phase with no lateral CG', () => {
     const at: LoadingPhase = { weight: 2100, moment: 2100 * 104, arm: 104 };
     expect(() =>
@@ -457,6 +474,42 @@ describe('checkLoadingPhases: lateral envelopes', () => {
         landing: at,
       }),
     ).toThrow(RangeError);
+  });
+});
+
+describe('checkLoadingPhases: phases that are not numbers', () => {
+  // A caller's own phases, each of which an envelope would otherwise find
+  // within, since every comparison with NaN is false.
+  const phases = everyPhaseAt(2100, 104, 0);
+  const at = lateralPhase(2100, 104, 0);
+  it.each<[string, LoadingPhases]>([
+    [
+      'a NaN takeoff CG arm',
+      { ...phases, takeoff: { ...at, arm: Number.NaN } },
+    ],
+    [
+      'an infinite landing CG arm',
+      { ...phases, landing: { ...at, arm: Number.POSITIVE_INFINITY } },
+    ],
+    ['a NaN ramp weight', { ...phases, ramp: { ...at, weight: Number.NaN } }],
+    [
+      'a negative zero fuel weight',
+      { ...phases, zeroFuel: { ...at, weight: -100 } },
+    ],
+    [
+      'a NaN takeoff lateral CG arm',
+      { ...phases, takeoff: { ...at, lateralArm: Number.NaN } },
+    ],
+    [
+      'a NaN alternate landing CG arm',
+      { ...phases, alternateLandings: [{ ...at, arm: Number.NaN }] },
+    ],
+  ])('throws a RangeError for %s', (_, bad) => {
+    expect(() => checkLoadingPhases(md500, bad)).toThrow(RangeError);
+  });
+
+  it('checks the same phases when they are numbers', () => {
+    expect(() => checkLoadingPhases(md500, phases)).not.toThrow();
   });
 });
 

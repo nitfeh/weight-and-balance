@@ -597,6 +597,97 @@ describe('findFuelPlanProblems', () => {
     ]);
   });
 
+  // Ours: 20 lb of ramp fuel less 10 lb of start and taxi fuel is not the
+  // 190 lb of takeoff fuel, and 190 lb less 100 lb of trip fuel is not 0.
+  it("finds a loading plan's amounts that disagree, and nothing else", () => {
+    const plan = {
+      rampFuel: 20,
+      startAndTaxiFuel: 10,
+      takeoffFuel: 190,
+      tripFuel: 100,
+      reserveFuel: 0,
+    };
+    expect(
+      findFuelPlanProblems(twoTanks, plan, { fillOrder: [['ghost']] }),
+    ).toEqual([{ code: 'amountsDisagree', ...plan }]);
+    expect(
+      findFuelPlanProblems(twoTanks, { ...plan, rampFuel: 200 }),
+    ).toMatchObject([{ code: 'amountsDisagree' }]);
+    expect(
+      findFuelPlanProblems(twoTanks, {
+        rampFuel: 100,
+        startAndTaxiFuel: 10,
+        takeoffFuel: 90,
+        tripFuel: 60,
+        reserveFuel: 30,
+      }),
+    ).toEqual([]);
+  });
+
+  // Ours: 4.9 lb + 26.2 lb is 31.1 lb, but 31.1 lb - 4.9 lb is
+  // 26.200000000000003 lb; resolveFuelPlan's sums still agree.
+  it.each<[string, FuelPlan]>([
+    ['trip fuel', { startAndTaxiFuel: 4.9, takeoffFuel: 26.2, tripFuel: 12.1 }],
+    [
+      'reserve fuel',
+      { startAndTaxiFuel: 4.9, takeoffFuel: 26.2, reserveFuel: 14.1 },
+    ],
+    [
+      'no takeoff fuel',
+      { startAndTaxiFuel: 4.9, tripFuel: 12.1, reserveFuel: 14.1 },
+    ],
+  ])("finds no disagreement in resolveFuelPlan's plan with %s", (_, plan) => {
+    const resolved = resolveFuelPlan(plan);
+    expect(resolved.takeoffFuel).not.toBe(
+      resolved.rampFuel - resolved.startAndTaxiFuel,
+    );
+    expect(findFuelPlanProblems(twoTanks, resolved)).toEqual([]);
+  });
+
+  it.each<[string, AircraftProfile, Loading]>([
+    ['Fig. 6-6', twin, fig66],
+    ['two tanks', twoTanks, twoTankLoading],
+    [
+      'odd amounts',
+      twoTanks,
+      {
+        ...twoTankLoading,
+        fuelLoads: [
+          { tankId: 'main', weight: 101.37, basis: 'usable' },
+          { tankId: 'aux', weight: 33.3, basis: 'usable' },
+        ],
+        startAndTaxiFuel: 7.1,
+        fuelBurned: 100.5,
+      },
+    ],
+  ])(
+    "finds no disagreement in findLoadingFuelPlan's plan for %s",
+    (_, profile, loading) => {
+      expect(
+        findFuelPlanProblems(profile, findLoadingFuelPlan(profile, loading)),
+      ).toEqual([]);
+    },
+  );
+
+  it("finds a loading plan's ramp fuel and ballast fuel over every tank's usable fuel", () => {
+    const plan = (ballastFuel: number) => ({
+      rampFuel: 150,
+      startAndTaxiFuel: 6,
+      takeoffFuel: 144,
+      tripFuel: 90,
+      reserveFuel: 54,
+      ballastFuel,
+    });
+    expect(findFuelPlanProblems(twoTanks, plan(40))).toEqual([
+      {
+        code: 'rampFuelOverUsableCapacity',
+        rampFuel: 150,
+        usableCapacity: 140,
+      },
+    ]);
+    expect(findFuelPlanProblems(twoTanks, plan(30))).toEqual([]);
+  });
+
   it('finds unknown and repeated tanks in the fill order', () => {
     expect(
       findFuelPlanProblems(twoTanks, twoTankPlan, {

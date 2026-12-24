@@ -114,20 +114,21 @@ function findFuelProblemCode(
   }
   listedTankIds.add(tank.id);
 
-  if (fuelLoad.basis === 'usable') {
-    if (fuelLoad.weight > tank.capacity - tank.unusableFuel) {
+  if (fuelLoad.basis === 'total') {
+    if (fuelLoad.weight > tank.capacity) {
       return 'overCapacity';
     }
-  } else if (fuelLoad.weight > tank.capacity) {
+    if (fuelLoad.weight < tank.unusableFuel) {
+      return 'belowUnusableFuel';
+    }
+  } else if (fuelLoad.weight > tank.capacity - tank.unusableFuel) {
     return 'overCapacity';
-  } else if (fuelLoad.weight < tank.unusableFuel) {
-    return 'belowUnusableFuel';
   }
 
   const usableWeight =
-    fuelLoad.basis === 'usable'
-      ? fuelLoad.weight
-      : fuelLoad.weight - tank.unusableFuel;
+    fuelLoad.basis === 'total'
+      ? fuelLoad.weight - tank.unusableFuel
+      : fuelLoad.weight;
   return isWithinMomentTable(tank, usableWeight)
     ? undefined
     : 'outsideMomentTable';
@@ -227,7 +228,7 @@ export function resolveUsableFuel(
 
   return fuelLoads.map(({ tankId, weight, basis }) => {
     const unusableSubtracted =
-      basis === 'usable' ? 0 : (tanks.get(tankId)?.unusableFuel ?? 0);
+      basis === 'total' ? (tanks.get(tankId)?.unusableFuel ?? 0) : 0;
     return { tankId, weight: weight - unusableSubtracted, unusableSubtracted };
   });
 }

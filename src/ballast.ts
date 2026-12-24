@@ -1,5 +1,7 @@
 import {
+  type AdverseLoading,
   type AdverseLoadings,
+  assertAdverseLoadingOptions,
   findAdverseLoadings,
 } from '@/adverse-loadings.js';
 import {
@@ -26,7 +28,7 @@ import {
 } from '@/cg-path-stretches.js';
 import type { CgPathPoint } from '@/cg-path.js';
 import { checkEmptyWeightCgRange } from '@/empty-weight-cg-range.js';
-import { isCheckedAtEnvelopeTop } from '@/external-load.js';
+import { hasCargoHook, isCheckedAtEnvelopeTop } from '@/external-load.js';
 import { checkFloorLoads } from '@/floor-loading.js';
 import {
   findMomentTableRange,
@@ -67,10 +69,11 @@ import { checkStationWeights } from '@/station-checks.js';
 import { type Violation, findViolations } from '@/violations.js';
 import { findBallastWeight } from '@/weight-shift.js';
 
-/** The least ballast weight that meets the goal, and the loading with it aboard. A weight of zero means the loading meets the goal as it is, and `loading` is the loading given. */
+/** The least ballast weight that meets the goal, and the loading with it aboard. A weight of zero means the loading meets the goal as it is, and `loading` is the loading given. `maxWeight` is the most ballast that still meets it with no weight found between the two that doesn't: a weight rounded up for display must not pass it. */
 export interface BallastFound {
   status: 'found';
   weight: number;
+  maxWeight: number;
   loading: Loading;
 }
 
@@ -97,25 +100,34 @@ export interface EmptyWeightCgRangeBallastFound {
   emptyWeight: EmptyWeight;
 }
 
-/** The least permanent ballast that brings the empty weight within the category's envelopes, the empty weight with it aboard, and the adverse loadings checked with it (FAA p. 7-7). `found` when the category's adverse loadings are within its envelopes too. `adverseLoadingOutside` when one that isn't below a minimum is outside: the empty weight is within the envelopes, but this ballast doesn't make every legal loading so. `adverseLoadingNotJudged` when none is outside but at least one is below a minimum and so was not judged: the most forward or most aft legal loading is then unknown, and a legal loading may still be outside. */
+/** The least permanent ballast that brings the empty weight within the category's envelopes, the empty weight with it aboard, and the adverse loadings checked with it (FAA p. 7-7): `adverseLoadings` by the rule asked for, and `mostAdverseLoadings` by `everyCombination`, the same object when that is the rule. An adverse loading is within when its check is `within` and it has no violations. `found` when every one is within: then no loading at takeoff with that equipment, a pilot at the occupant weight and occupants of at most it is outside the category's uncurtailed limits. `adverseLoadingOutside` when one that isn't below a minimum is outside: the empty weight is within the envelopes, but this ballast doesn't make every legal loading so, unless the loading found breaks a combined limit that overlaps another. `adverseLoadingNotJudged` when none is outside but a legal loading may still be: the rule's loading is below a minimum, the most adverse one is below a minimum and outside, the category has a lateral envelope in weight bands, whose most left and most right loadings aren't searched, the profile has a cargo hook and a maximum external-load gross weight, which lets a loading weigh more than the search goes, or an adverse loading is `isOverMaxWeight`, so that no legal loading exists. */
 export interface EnvelopeBallast {
   status: 'found' | 'adverseLoadingOutside' | 'adverseLoadingNotJudged';
   weight: number;
   emptyWeight: EmptyWeight;
   adverseLoadings: AdverseLoadings;
+  mostAdverseLoadings: AdverseLoadings;
+}
+
+/** The least permanent ballast that brings the empty weight within the category's envelopes and the empty weight with it aboard, when findAdverseLoadings throws for the adverse loadings: `error` is its message, and whether every legal loading is within is unknown. */
+export interface EnvelopeBallastNotChecked {
+  status: 'adverseLoadingError';
+  weight: number;
+  emptyWeight: EmptyWeight;
+  error: string;
 }
 
 /** Permanent ballast for an empty weight: the empty weight without it, the ballast for the empty-weight CG range when the profile has one, and the ballast for the category's envelopes. `none` means no weight at the ballast's arm meets that target. */
 export interface PermanentBallast {
   emptyWeight: EmptyWeight;
   emptyWeightCgRange?: EmptyWeightCgRangeBallastFound | { status: 'none' };
-  envelope: EnvelopeBallast | { status: 'none' };
+  envelope: EnvelopeBallast | EnvelopeBallastNotChecked | { status: 'none' };
 }
 
 /**
- * Returns the least temporary ballast at a station that brings a loading within one envelope category's limits for a goal, with the loading carrying it as an object load. `withinFlightLimits` clears every error, and the CG path from takeoff to the last landing, the farthest destination alternate's when the loading has alternates; `withinAllLimits` clears every warning as well, and the whole CG path to the last landing. The CG path is checked as checkCgPath checks it: gear down, gear up from takeoff on, and against the category's lateral envelope. Envelope and lateral-envelope violations of other categories are left out. Each weight is judged by findViolations and checkCgPath; the least is a weight they pass, with none found below it that passes, its boundary narrowed until the next floating-point number down fails. Within the checks' rounding, a few dozen units in the last place, passing and failing can alternate, so a weight a little lower may pass too.
+ * Returns the least temporary ballast at a station that brings a loading within one envelope category's limits for a goal, with the loading carrying it as an object load. `withinFlightLimits` clears every error, and the CG path from takeoff to the last landing, the farthest destination alternate's when the loading has alternates. `withinAllLimits` clears every warning as well, and holds until flight fuel is exhausted, as findBallastFuel does: the CG at zero fuel gear up too, the zero fuel weight against the maximum landing weight line, and the whole CG path from the ramp until no usable fuel is left, as checkCgPath checks it with `toFuelExhausted`. The CG path is checked as checkCgPath checks it: gear down, gear up from takeoff on, and against the category's lateral envelope and any lateral envelope whose category no CG envelope has. Envelope and lateral-envelope violations of other categories are left out. Each weight is judged by findViolations and checkCgPath; the least is a weight they pass, with none found below it that passes, its boundary narrowed until the next floating-point number down fails. Within the checks' rounding, a few dozen units in the last place, passing and failing can alternate, so a weight a little lower may pass too. `maxWeight` is found the same way upward.
  * Returns `blocked` with the violations the ballast can't change when another station, a combined limit without the station, another station's average floor load or a load's floor load is over its maximum, or a seat is below its minimum: ballast is an object, which a seat's minimum doesn't count. Ballast counts in zero fuel weight, so it can clear the minimum weight. The ballast load has no contact area, so its own floor load is not checked; its weight counts in the station's average floor load.
- * Throws a RangeError for any problem findLoadingPhases throws for, when the category has no envelope, and when the station is unknown, isn't a seat, seat row or cargo station, has a fixed weight, or is a seat or seat row with no free seat.
+ * Throws a RangeError for any problem findLoadingPhases throws for, when the category has no envelope, for an unknown goal, and when the station is unknown, isn't a seat, seat row or cargo station, has a fixed weight, or is a seat or seat row with no free seat.
  */
 export function findTemporaryBallast(
   profile: AircraftProfile,
@@ -125,6 +137,10 @@ export function findTemporaryBallast(
   goal: TemporaryBallastGoal,
 ): BallastResult {
   assertCategory(profile, category);
+  const givenGoal: string = goal;
+  if (givenGoal !== 'withinFlightLimits' && givenGoal !== 'withinAllLimits') {
+    throw new RangeError(`No temporary ballast goal "${givenGoal}"`);
+  }
   const station = findBallastStation(profile, loading, stationId);
   const phases = findLoadingPhases(profile, loading);
 
@@ -184,10 +200,11 @@ export function findTemporaryBallast(
     isCounted:
       goal === 'withinFlightLimits'
         ? (violation) =>
-            violation.severity === 'error' && isInCategory(violation, category)
-        : (violation) => isInCategory(violation, category),
+            violation.severity === 'error' &&
+            isInCategory(profile, violation, category)
+        : (violation) => isInCategory(profile, violation, category),
     isFlightPathOnly: goal === 'withinFlightLimits',
-    isToFuelExhausted: false,
+    isToFuelExhausted: goal === 'withinAllLimits',
   };
 
   return solveBallast(
@@ -295,7 +312,7 @@ export function findBallastFuel(
     isCounted: (violation) =>
       (violation.severity === 'error' ||
         ('phase' in violation && violation.phase === 'zeroFuel')) &&
-      isInCategory(violation, category),
+      isInCategory(profile, violation, category),
     isFlightPathOnly: true,
     isToFuelExhausted: true,
   };
@@ -314,20 +331,29 @@ export function findBallastFuel(
 
 /**
  * Returns the permanent ballast at an arm for an empty weight with the given optional equipment installed: the least weight, and the most, that brings the empty-weight CG within the profile's empty-weight CG range, and the least that brings the empty weight within the category's envelopes and lateral envelopes, with no curtailment, with the adverse loadings run on the empty weight carrying it and that equipment (FAA pp. 7-7 and 7-8). Ballast becomes part of the basic empty weight. Each weight is judged by checkEmptyWeightCgRange or the envelopes' limits; the least and the most are weights they pass, each boundary narrowed until the next floating-point number past it fails. Within the checks' rounding, a few dozen units in the last place, passing and failing can alternate, so a weight a little past either may pass too.
- * The envelope ballast is sized on the empty weight alone. Its status is `found` only when every one of the category's adverse loadings is within its envelopes as well. An adverse loading below a minimum weight is not a legal loading and is not judged. When one that is judged is outside, the status is `adverseLoadingOutside`, and that ballast doesn't make the aircraft acceptable to load; otherwise, when one was not judged, it is `adverseLoadingNotJudged`. The search doesn't look for a weight the adverse loadings pass.
- * Throws a RangeError when the category has no envelope, on a profile with lateral data when no lateral arm is given, for an id that names no item, and for any problem findAdverseLoadings throws for.
+ * The envelope ballast is sized on the empty weight alone, against the category's lateral envelopes and any whose category no CG envelope has. The adverse loadings are run by the rule asked for and by `everyCombination`, each judged gear down and gear up and against those lateral envelopes. Its status is `found` only when every one is within the category's limits: then, at takeoff with that equipment, a pilot at the occupant weight and occupants of at most it, no loading is outside the uncurtailed limits. An adverse loading below a minimum weight is not a legal loading and is not judged. When one that is judged is outside, the status is `adverseLoadingOutside`, and that ballast doesn't make the aircraft acceptable to load; otherwise, when a legal loading may still be outside, it is `adverseLoadingNotJudged`. When findAdverseLoadings throws for the profile, a moment table it fills outside or too many ways to fill them, it is `adverseLoadingError`, and the range ballast is still given. The adverse loadings are judged at takeoff alone: with `isCgLimitedAtZeroFuel`, a loading can still be out of limits at zero fuel, which findViolations finds for each loading. The search doesn't look for a weight the adverse loadings pass.
+ * Throws a RangeError when the category has no envelope, when the arm or lateral arm isn't finite, on a profile with lateral data when no lateral arm is given, for an id that names no item, and for any problem findAdverseLoadings throws for in the adverse-loading options.
  */
 export function findPermanentBallast(
   profile: AircraftProfile,
   options: PermanentBallastOptions,
 ): PermanentBallast {
   assertCategory(profile, options.category);
+  if (
+    !Number.isFinite(options.arm) ||
+    (options.lateralArm !== undefined && !Number.isFinite(options.lateralArm))
+  ) {
+    throw new RangeError(
+      `Ballast arm ${options.arm} or lateral arm ${String(options.lateralArm)} is not finite`,
+    );
+  }
   const isLateral = hasLateralData(profile);
   if (isLateral && options.lateralArm === undefined) {
     throw new RangeError(
       'The profile has lateral data but the ballast has no lateral arm',
     );
   }
+  assertAdverseLoadingOptions(profile, options.adverseLoading);
   const emptyWeight = findEmptyWeight(profile, options.installedEquipmentIds);
 
   const withBallast = (weight: number): AircraftProfile => {
@@ -390,8 +416,8 @@ export function findPermanentBallast(
       ({ curtailment: _curtailment, ...uncurtailed }): CgEnvelope =>
         uncurtailed,
     );
-  const lateralEnvelopes = (profile.lateralEnvelopes ?? []).filter(
-    (envelope) => envelope.category === options.category,
+  const lateralEnvelopes = (profile.lateralEnvelopes ?? []).filter((envelope) =>
+    isLateralInCategory(profile, envelope, options.category),
   );
   const findMarginsAt = (weight: number): Map<string, number> => {
     const margins = new Map<string, number>();
@@ -416,36 +442,76 @@ export function findPermanentBallast(
     findMarginsAt,
     Math.min(...envelopes.map(findEnvelopeMaxWeight)) - emptyWeight.weight,
   );
-  if (weight !== undefined) {
-    const adverseLoadings = findAdverseLoadings(
-      withEquipmentInBasicEmptyWeight(
-        withBallast(weight),
-        options.installedEquipmentIds,
-      ),
-      options.adverseLoading,
-    );
-    const categoryLoadings = adverseLoadings.envelopes
-      .filter(({ category }) => category === options.category)
-      .flatMap(({ forward, aft }) => [forward, aft]);
-    const isJudgedOutside = categoryLoadings.some(
-      ({ check, isBelowMinimum }) =>
-        isBelowMinimum !== true && check.status !== 'within',
-    );
-    const isAnyNotJudged = categoryLoadings.some(
-      ({ isBelowMinimum }) => isBelowMinimum === true,
-    );
-    result.envelope = {
-      status: isJudgedOutside
-        ? 'adverseLoadingOutside'
-        : isAnyNotJudged
-          ? 'adverseLoadingNotJudged'
-          : 'found',
-      weight,
-      emptyWeight: findBallastedEmptyWeight(weight),
-      adverseLoadings,
-    };
+  if (weight === undefined) {
+    return result;
   }
 
+  const ballasted = withEquipmentInBasicEmptyWeight(
+    withBallast(weight),
+    options.installedEquipmentIds,
+  );
+  let adverseLoadings: AdverseLoadings;
+  let mostAdverseLoadings: AdverseLoadings;
+  try {
+    adverseLoadings = findAdverseLoadings(ballasted, options.adverseLoading);
+    mostAdverseLoadings =
+      adverseLoadings.rule === 'everyCombination'
+        ? adverseLoadings
+        : findAdverseLoadings(ballasted, {
+            ...options.adverseLoading,
+            rule: 'everyCombination',
+          });
+  } catch (error) {
+    if (!(error instanceof RangeError)) {
+      throw error;
+    }
+    result.envelope = {
+      status: 'adverseLoadingError',
+      weight,
+      emptyWeight: findBallastedEmptyWeight(weight),
+      error: error.message,
+    };
+    return result;
+  }
+
+  const findCategoryLoadings = (loadings: AdverseLoadings): AdverseLoading[] =>
+    loadings.envelopes
+      .filter(({ category }) => category === options.category)
+      .flatMap(({ forward, aft, left, right }) =>
+        [forward, aft, left, right].flatMap((loading) =>
+          loading === undefined ? [] : [loading],
+        ),
+      );
+  const isOutside = ({ check, violations }: AdverseLoading): boolean =>
+    check.status !== 'within' || violations.length > 0;
+  const ruleLoadings = findCategoryLoadings(adverseLoadings);
+  const mostAdverse = findCategoryLoadings(mostAdverseLoadings);
+  const isJudged = (loading: AdverseLoading): boolean =>
+    loading.isBelowMinimum !== true && loading.isOverMaxWeight !== true;
+  const isJudgedOutside = [...ruleLoadings, ...mostAdverse].some(
+    (loading) => isJudged(loading) && isOutside(loading),
+  );
+  const isAnyNotJudged =
+    ruleLoadings.some(({ isBelowMinimum }) => isBelowMinimum === true) ||
+    [...ruleLoadings, ...mostAdverse].some(
+      ({ isOverMaxWeight }) => isOverMaxWeight === true,
+    ) ||
+    mostAdverse.some(
+      (loading) => loading.isBelowMinimum === true && isOutside(loading),
+    ) ||
+    (isLateral && lateralEnvelopes.some(isLateralBandEnvelope)) ||
+    (hasCargoHook(profile) && profile.maxExternalLoadGrossWeight !== undefined);
+  result.envelope = {
+    status: isJudgedOutside
+      ? 'adverseLoadingOutside'
+      : isAnyNotJudged
+        ? 'adverseLoadingNotJudged'
+        : 'found',
+    weight,
+    emptyWeight: findBallastedEmptyWeight(weight),
+    adverseLoadings,
+    mostAdverseLoadings,
+  };
   return result;
 }
 
@@ -480,13 +546,18 @@ function solveBallast(
   room: number,
   cgOnlyRoom: number,
 ): BallastResult {
-  const weight = findLeastPassingWeight(
-    (ballast) => isWithinGoal(profile, withBallast(ballast), goal),
-    (ballast) => findGoalMargins(profile, withBallast(ballast), goal),
-    room,
-  );
+  const isPassing = (ballast: number): boolean =>
+    isWithinGoal(profile, withBallast(ballast), goal);
+  const findMargins = (ballast: number): Map<string, number> =>
+    findGoalMargins(profile, withBallast(ballast), goal);
+  const weight = findLeastPassingWeight(isPassing, findMargins, room);
   if (weight !== undefined) {
-    return { status: 'found', weight, loading: withBallast(weight) };
+    return {
+      status: 'found',
+      weight,
+      maxWeight: findMostPassingWeight(isPassing, findMargins, weight, room),
+      loading: withBallast(weight),
+    };
   }
 
   const cgOnly: Goal = {
@@ -540,7 +611,7 @@ function isWithinGoal(
       ) &&
       (profile.lateralEnvelopes ?? []).every(
         (envelope) =>
-          envelope.category !== goal.category ||
+          !isLateralInCategory(profile, envelope, goal.category) ||
           findLateralPathStretches(
             profile,
             envelope,
@@ -673,7 +744,7 @@ function findGoalMargins(
         }
       });
       (profile.lateralEnvelopes ?? []).forEach((envelope, index) => {
-        if (envelope.category !== goal.category) {
+        if (!isLateralInCategory(profile, envelope, goal.category)) {
           return;
         }
         const isHeld = isAtTop(findLateralEnvelopeMaxWeight(envelope));
@@ -751,7 +822,7 @@ function findGoalMargins(
         }
       });
       (profile.lateralEnvelopes ?? []).forEach((envelope, index) => {
-        if (envelope.category !== goal.category) {
+        if (!isLateralInCategory(profile, envelope, goal.category)) {
           return;
         }
         const isHeld = isAtTop(findLateralEnvelopeMaxWeight(envelope));
@@ -819,7 +890,7 @@ function findGoalMargins(
       }
     });
     (profile.lateralEnvelopes ?? []).forEach((envelope, index) => {
-      if (envelope.category !== goal.category) {
+      if (!isLateralInCategory(profile, envelope, goal.category)) {
         return;
       }
       const isHeld =
@@ -893,10 +964,8 @@ function addCgMargins(
   if (!isHeld) {
     margins.set(`${key}:top`, maxWeight - point.weight);
   }
-  const limits = findCgLimits(
-    envelope,
-    isHeld ? Math.min(point.weight, maxWeight) : point.weight,
-  );
+  // Limits are read at the top for a weight above it, held or not: a path point interpolated to the top can come out a unit in the last place above it, and the margins then still exist for the search, which judges every weight by the checks themselves.
+  const limits = findCgLimits(envelope, Math.min(point.weight, maxWeight));
   if (limits !== undefined) {
     margins.set(
       `${key}:forward`,
@@ -923,7 +992,7 @@ function addLateralMargins(
   }
   const limits = findLateralLimits(
     envelope,
-    isHeld ? Math.min(point.weight, maxWeight) : point.weight,
+    Math.min(point.weight, maxWeight),
     point.arm,
   );
   const lateralMoment = point.lateralMoment ?? 0;
@@ -1188,6 +1257,27 @@ function findLeastPassingWeight(
   return undefined;
 }
 
+/** The most weight from a passing weight up to `room` that `isPassing` passes with no failing weight found between: the passing end of the first boundary above it, found as findLeastPassingWeight finds one, or `room` when none is found. */
+function findMostPassingWeight(
+  isPassing: (weight: number) => boolean,
+  findMargins: (weight: number) => Map<string, number>,
+  from: number,
+  room: number,
+): number {
+  const span = room - from;
+  if (!(span > 0) || !Number.isFinite(span)) {
+    return from;
+  }
+  const firstFailing = findLeastPassingWeight(
+    (offset) => !isPassing(from + offset),
+    (offset) => findMargins(from + offset),
+    span,
+  );
+  return firstFailing === undefined
+    ? room
+    : narrowBoundary(from + firstFailing, from, isPassing);
+}
+
 /** The passing end of the boundary between a failing weight and a passing one, on either side of it, narrowed until no number lies between them. */
 function narrowBoundary(
   failing: number,
@@ -1357,8 +1447,33 @@ function findBallastStation(
   return station;
 }
 
-function isInCategory(violation: Violation, category: string): boolean {
-  return !('category' in violation) || violation.category === category;
+/** Whether a violation counts against a category: it has none, it is the category's, or it is a lateral envelope's whose category no CG envelope has, which applies to every category. */
+function isInCategory(
+  profile: AircraftProfile,
+  violation: Violation,
+  category: string,
+): boolean {
+  return (
+    !('category' in violation) ||
+    violation.category === category ||
+    !profile.cgEnvelopes.some(
+      (envelope) => envelope.category === violation.category,
+    )
+  );
+}
+
+/** Whether a lateral envelope applies to a category: it is the category's, or its category is no CG envelope's. */
+function isLateralInCategory(
+  profile: AircraftProfile,
+  envelope: AnyLateralEnvelope,
+  category: string,
+): boolean {
+  return (
+    envelope.category === category ||
+    !profile.cgEnvelopes.some(
+      (cgEnvelope) => cgEnvelope.category === envelope.category,
+    )
+  );
 }
 
 /** The weight a loading can still take before a phase is over its maximum weight or an aerodrome's maximum weight. */
@@ -1396,7 +1511,7 @@ function findCgOnlyRoom(
         .filter((envelope) => envelope.category === category)
         .map(findEnvelopeMaxWeight),
       ...(profile.lateralEnvelopes ?? [])
-        .filter((envelope) => envelope.category === category)
+        .filter((envelope) => isLateralInCategory(profile, envelope, category))
         .map(findLateralEnvelopeMaxWeight),
     ) - zeroFuelWeight
   );

@@ -11,6 +11,7 @@ import {
   type RemainingPayloadLimit,
   type Violation,
   findLoadingFuel,
+  findLoadingFuelPlan,
   findLoadingPhases,
   findMaxLandingWeightOnLine,
   findMaximumPayload,
@@ -228,7 +229,11 @@ describe('findMaximumPayload', () => {
       takeoffFuel: 60000,
       tripFuel: 50000,
     };
-    const result = findMaximumPayload(faa910, planFor(plan));
+    const result = findMaximumPayload(faa910, {
+      installedEquipmentIds: [],
+      fuelPlan: plan,
+      category: 'transport',
+    });
 
     expect(result.payload).toBe(23500);
     expect(result.phaseWeights).toEqual({
@@ -673,6 +678,93 @@ describe('findMaximumPayload', () => {
         planFor({ startAndTaxiFuel: 1000, takeoffFuel: 69500, tripFuel: 100 }),
       ),
     ).toThrow(/rampFuelOverUsableCapacity/);
+  });
+
+  // Ours: a loading's plan carries 1,000 lb of ballast fuel, aboard at every
+  // phase, so each limit allows 1,000 lb less payload.
+  it("counts a loading plan's ballast fuel at every phase", () => {
+    const loading: Loading = {
+      installedEquipmentIds: [],
+      loads: [],
+      fuelLoads: [{ tankId: 'main', weight: 55000, basis: 'usable' }],
+      startAndTaxiFuel: 1000,
+      fuelBurned: 40000,
+      ballastFuel: [{ tankId: 'main', weight: 1000 }],
+    };
+    const plan = findLoadingFuelPlan(faa910, loading);
+    expect(plan.ballastFuel).toBe(1000);
+    const result = findMaximumPayload(faa910, {
+      installedEquipmentIds: [],
+      fuelPlan: plan,
+      category: 'transport',
+    });
+
+    expect(result.payload).toBe(26500);
+    expect(result.phaseWeights).toEqual({
+      zeroFuel: 128000,
+      ramp: 183000,
+      takeoff: 182000,
+      landing: 142000,
+    });
+    expect(limitsOf(result.limits)).toEqual([
+      ['maxZeroFuelWeight', 'zeroFuel', 36500, false],
+      ['maxRampWeight', 'ramp', 28500, false],
+      ['maxTakeoffWeight', 'takeoff', 28700, false],
+      ['envelopeMaxWeight', 'takeoff', 28700, false],
+      ['maxLandingWeight', 'landing', 26500, true],
+      ['envelopeMaxWeight', 'landing', 68700, false],
+    ]);
+    const withPayload = (weight: number): Loading => ({
+      ...loading,
+      loads: [{ stationId: 'cargo', kind: 'object', weight }],
+    });
+    expect(
+      findWeightViolations(faa910, withPayload(26500), 'transport'),
+    ).toEqual([]);
+    expect(
+      findWeightViolations(faa910, withPayload(26501), 'transport'),
+    ).toMatchObject([{ code: 'overMaxWeight', phase: 'landing', excess: 1 }]);
+  });
+
+  // Ours: 65,000 lb of ramp fuel and 6,000 lb of ballast fuel are 1,000 lb
+  // more than the 70,000 lb tank holds; 5,000 lb of ballast fuel fills it.
+  // Ours: ramp fuel of 20,000 lb less 1,000 lb of start and taxi fuel is not
+  // the 54,000 lb of takeoff fuel, which would understate the ramp weight.
+  it('throws for a loading plan whose amounts disagree', () => {
+    expect(() =>
+      findMaximumPayload(faa910, {
+        installedEquipmentIds: [],
+        fuelPlan: {
+          rampFuel: 20000,
+          startAndTaxiFuel: 1000,
+          takeoffFuel: 54000,
+          tripFuel: 40000,
+          reserveFuel: 14000,
+        },
+        category: 'transport',
+      }),
+    ).toThrow(/amountsDisagree/);
+  });
+
+  it("throws when a loading plan's ramp fuel and ballast fuel overfill the tanks", () => {
+    const withBallastFuel = (ballastFuel: number): MaximumPayloadOptions => ({
+      installedEquipmentIds: [],
+      fuelPlan: {
+        rampFuel: 65000,
+        startAndTaxiFuel: 1000,
+        takeoffFuel: 64000,
+        tripFuel: 40000,
+        reserveFuel: 24000,
+        ballastFuel,
+      },
+      category: 'transport',
+    });
+    expect(() => findMaximumPayload(faa910, withBallastFuel(6000))).toThrow(
+      /rampFuelOverUsableCapacity/,
+    );
+    expect(
+      findMaximumPayload(faa910, withBallastFuel(5000)).phaseWeights.ramp,
+    ).toBeLessThanOrEqual(185000);
   });
 });
 

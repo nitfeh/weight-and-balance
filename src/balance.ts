@@ -13,11 +13,11 @@ export interface CategoryBalance {
 }
 
 /**
- * Returns whether the loading is in balance in each envelope's category, in profile order. A category is out of balance when an error names it or names no category, or when its CG path check has a stretch outside, gear down, gear up or lateral, that is not marked `isBeforeTakeoff`; warnings, and stretches in taxi, leave it in balance.
+ * Returns whether the loading is in balance in each envelope's category, in profile order. A category is out of balance when an error names it, names no category, or names a category no envelope has, or when its CG path check, or one in a category no envelope has, has a stretch outside, gear down, gear up or lateral, that is not marked `isBeforeTakeoff`; warnings, and stretches in taxi, leave it in balance.
  * Takes the loading, and finds its phases, violations and CG path itself; or the violations findViolations returned with the CG path checks checkCgPath returned.
  * The forms that take the violations alone, or the phases and loads, can't see the CG path between the phases: they leave it out, so a loading whose CG leaves its limits in flight, as when a burn sequence empties a forward tank first, can be in balance by them. Use them only alongside checkCgPath.
- * On a profile with no CG envelope, returns one balance with no category, out of balance on any error: it judges the weight, seat, station, combined, floor and aerodrome limits, since the profile gives no CG range.
- * Throws a RangeError for any problem findLoadingPhases or checkCgPath throws for, and on a profile with no CG envelope whose aircraft isCgRangeOptional says must have one.
+ * On a profile with no CG envelope, returns one balance with no category, out of balance on any error or on any lateral path stretch outside that is not marked `isBeforeTakeoff`: it judges the weight, seat, station, combined, floor and aerodrome limits and the lateral envelopes, since the profile gives no CG range.
+ * Throws a RangeError for any problem findLoadingPhases, findViolations or checkCgPath throws for, and on a profile with no CG envelope whose aircraft isCgRangeOptional says must have one.
  */
 export function findCategoryBalances(
   profile: AircraftProfile,
@@ -61,18 +61,32 @@ export function findCategoryBalances(
   const errors = violations.filter(({ severity }) => severity === 'error');
 
   if (profile.cgEnvelopes.length === 0) {
-    return [{ isInBalance: errors.length === 0 }];
+    return [
+      {
+        isInBalance:
+          errors.length === 0 &&
+          !pathChecks.some((check) => isOutsideInFlight(check)),
+      },
+    ];
   }
+
+  const categories = new Set(
+    profile.cgEnvelopes.map(({ category }) => category),
+  );
+  const isForCategory = (named: string, category: string) =>
+    named === category || !categories.has(named);
 
   return profile.cgEnvelopes.map(({ category }) => ({
     category,
     isInBalance:
       !errors.some(
         (violation) =>
-          !('category' in violation) || violation.category === category,
+          !('category' in violation) ||
+          isForCategory(violation.category, category),
       ) &&
       !pathChecks.some(
-        (check) => check.category === category && isOutsideInFlight(check),
+        (check) =>
+          isForCategory(check.category, category) && isOutsideInFlight(check),
       ),
   }));
 }

@@ -12,6 +12,13 @@ describe('maximumPayloadOptionsSchema', () => {
     fuelPlan: { startAndTaxiFuel: 0, takeoffFuel: 54000, tripFuel: 40000 },
     category: 'transport',
   };
+  const loadingPlan = {
+    rampFuel: 54000,
+    startAndTaxiFuel: 0,
+    takeoffFuel: 54000,
+    tripFuel: 40000,
+    reserveFuel: 14000,
+  };
 
   it.each([
     ['the FAA plan', options],
@@ -38,6 +45,11 @@ describe('maximumPayloadOptionsSchema', () => {
       'no category, for a profile with no CG envelope',
       { installedEquipmentIds: [], fuelPlan: options.fuelPlan },
     ],
+    [
+      "a loading's fuel plan with ballast fuel",
+      { ...options, fuelPlan: { ...loadingPlan, ballastFuel: 1000 } },
+    ],
+    ["a loading's fuel plan with none", { ...options, fuelPlan: loadingPlan }],
   ])('accepts %s', (_, value) => {
     expect(maximumPayloadOptionsSchema.parse(value)).toEqual(value);
   });
@@ -52,6 +64,14 @@ describe('maximumPayloadOptionsSchema', () => {
         ...options,
         fuelPlan: { ...options.fuelPlan, reserveFuel: 14000 },
       },
+    ],
+    [
+      "a loading's fuel plan with negative ballast fuel",
+      { ...options, fuelPlan: { ...loadingPlan, ballastFuel: -1 } },
+    ],
+    [
+      "a loading's fuel plan with no reserve fuel",
+      { ...options, fuelPlan: { ...loadingPlan, reserveFuel: undefined } },
     ],
     [
       'a negative fuel amount',
